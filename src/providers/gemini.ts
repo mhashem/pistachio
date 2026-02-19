@@ -246,24 +246,38 @@ export class GeminiProvider implements LLMProvider {
   }
 
   private mapMessageToContent(m: Message): Content {
-    let role = 'user';
-    if (m.role === 'assistant') {
-      role = 'model';
-    }
-
-    const parts: Part[] = [];
+    // Tool result (from the agent after executing a function)
     if (m.role === 'tool') {
-      parts.push({
-        functionResponse: {
-          name: m.name!,
-          response: {result: m.content},
-        },
-      });
-      role = 'function';
-    } else {
-      parts.push({text: m.content});
+      return {
+        role: 'function',
+        parts: [
+          {
+            functionResponse: {
+              name: m.name!,
+              response: {result: m.content},
+            },
+          },
+        ],
+      };
     }
 
-    return {role, parts};
+    // Assistant message that requested tool calls — map to model functionCall parts
+    if (m.role === 'assistant' && m.tool_calls && m.tool_calls.length > 0) {
+      return {
+        role: 'model',
+        parts: m.tool_calls.map((tc) => ({
+          functionCall: {
+            name: tc.name,
+            args: tc.arguments,
+          },
+        })),
+      };
+    }
+
+    // Regular user or assistant text message
+    return {
+      role: m.role === 'assistant' ? 'model' : 'user',
+      parts: [{text: m.content}],
+    };
   }
 }
