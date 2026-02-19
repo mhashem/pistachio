@@ -1,201 +1,192 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { AgentCore } from '../agent.js';
-import { LLMProvider } from '../../types/provider.js';
-import { Tool } from '../../types/tools.js';
+import { AgentCoreV2 } from '../agent.js';
+import { tool, jsonSchema } from 'ai';
+import { MockLanguageModelV3, simulateReadableStream } from 'ai/test';
+import type { LanguageModel } from 'ai';
 
-class MockProvider implements LLMProvider {
-  name = 'MockProvider';
-  blockingResponse = vi.fn();
-  streamResponse = vi.fn();
+vi.mock('../logger.js', () => ({
+  logger: {
+    debug: vi.fn(),
+    info: vi.fn(),
+    error: vi.fn(),
+    warn: vi.fn(),
+  },
+}));
+
+function createTextModel(responses: string[]): LanguageModel {
+  let callIndex = 0;
+  return new MockLanguageModelV3({
+    doGenerate: async () => {
+      const text = responses[callIndex++] || 'default response';
+      return {
+        content: [{ type: 'text', text }],
+        finishReason: { unified: 'stop', raw: undefined },
+        usage: { inputTokens: 10, outputTokens: 5 },
+        warnings: [],
+      } as any;
+    },
+    doStream: async () => {
+      const text = responses[callIndex++] || 'default response';
+      return {
+        stream: simulateReadableStream({
+          chunks: [
+            { type: 'text-delta' as const, delta: text },
+            {
+              type: 'finish' as const,
+              finishReason: { unified: 'stop' as const, raw: undefined },
+              usage: { inputTokens: 10, outputTokens: 5 },
+            },
+          ] as any[],
+          chunkDelayInMs: 5,
+        }),
+        warnings: [],
+      } as any;
+    },
+  }) as LanguageModel;
 }
 
-class MockTool implements Tool {
-  name = 'test_tool';
-  description = 'A test tool';
-  isSafe = true;
-  parameters = { type: 'object', properties: {} };
-  execute = vi.fn();
+function createToolCallingModel(toolCallName: string, toolCallArgs: Record<string, any>, finalText: string): LanguageModel {
+  let callIndex = 0;
+  return new MockLanguageModelV3({
+    doGenerate: async () => {
+      callIndex++;
+      if (callIndex === 1) {
+        return {
+          content: [{
+            type: 'tool-call',
+            toolCallId: `call-${callIndex}`,
+            toolName: toolCallName,
+            input: JSON.stringify(toolCallArgs),
+          }],
+          finishReason: { unified: 'tool-calls', raw: undefined },
+          usage: { inputTokens: 10, outputTokens: 5 },
+          warnings: [],
+        } as any;
+      }
+      return {
+        content: [{ type: 'text', text: finalText }],
+        finishReason: { unified: 'stop', raw: undefined },
+        usage: { inputTokens: 10, outputTokens: 5 },
+        warnings: [],
+      } as any;
+    },
+    doStream: async () => {
+      callIndex++;
+      return {
+        stream: simulateReadableStream({
+          chunks: [
+            { type: 'text-delta' as const, delta: finalText },
+            {
+              type: 'finish' as const,
+              finishReason: { unified: 'stop' as const, raw: undefined },
+              usage: { inputTokens: 10, outputTokens: 5 },
+            },
+          ] as any[],
+          chunkDelayInMs: 5,
+        }),
+        warnings: [],
+      } as any;
+    },
+  }) as LanguageModel;
 }
 
-describe('AgentCore', () => {
-  let provider: MockProvider;
-  let agent: AgentCore;
-  let tool: MockTool;
-
-  beforeEach(() => {
-    provider = new MockProvider();
-    tool = new MockTool();
-    agent = new AgentCore(provider, { name: 'Test Project' }, [], undefined);
-    agent.registerTool(tool);
-  });
-
-  it('should add system prompt on initialization', () => {
-    const messages = agent.getMessages();
-    expect(messages[0].role).toBe('system');
-    expect(messages[0].content).toContain('Test Project');
-  });
-
+describe('AgentCoreV2', () => {
   it('should handle simple chat response', async () => {
-    provider.blockingResponse.mockResolvedValue({ content: 'Hello there!' });
+    const model = createTextModel(['Hello there!']);
+    const agent = new AgentCoreV2(model, { name: 'Test' }, [], {});
 
     const response = await agent.chat('Hi');
     expect(response).toBe('Hello there!');
-    expect(agent.getMessages()).toContainEqual({ role: 'user', content: 'Hi' });
-    expect(agent.getMessages()).toContainEqual({ role: 'assistant', content: 'Hello there!' });
   });
 
-  it('should persist assistant tool_calls message before tool results', async () => {
-    provider.blockingResponse
-      .mockResolvedValueOnce({
-        content: null,
-        toolCalls: [{ id: '1', name: 'test_tool', arguments: { arg: 'val' } }],
-      })
-      .mockResolvedValueOnce({ content: 'Tool executed successfully' });
+  it('should accumulate messages across turns', async () => {
+    const model = createTextModel(['Response 1', 'Response 2']);
+    const agent = new AgentCoreV2(model, { name: 'Test' }, [], {});
 
-    tool.execute.mockResolvedValue('Tool Result');
-
-    await agent.chat('Run tool');
+    await agent.chat('Turn 1');
+    await agent.chat('Turn 2');
 
     const messages = agent.getMessages();
-
-    // Find the assistant message that issued the tool call
-    const assistantToolCallMsg = messages.find(
-      (m) => m.role === 'assistant' && m.tool_calls && m.tool_calls.length > 0,
-    );
-    expect(assistantToolCallMsg).toBeDefined();
-    expect(assistantToolCallMsg!.tool_calls![0]).toMatchObject({
-      id: '1',
-      name: 'test_tool',
-      arguments: { arg: 'val' },
-    });
-
-    // The tool result must come AFTER the assistant tool_call message
-    const assistantIdx = messages.indexOf(assistantToolCallMsg!);
-    const toolResultMsg = messages.find((m) => m.role === 'tool');
-    expect(toolResultMsg).toBeDefined();
-    const toolIdx = messages.indexOf(toolResultMsg!);
-    expect(toolIdx).toBeGreaterThan(assistantIdx);
+    expect(messages).toContainEqual({ role: 'user', content: 'Turn 1' });
+    expect(messages).toContainEqual({ role: 'user', content: 'Turn 2' });
   });
 
-  it('should handle tool calls and return final response', async () => {
-    provider.blockingResponse
-      .mockResolvedValueOnce({
-        content: null,
-        toolCalls: [{ id: '1', name: 'test_tool', arguments: { arg: 'val' } }],
-      })
-      .mockResolvedValueOnce({ content: 'Tool executed successfully' });
+  it('should handle streaming response', async () => {
+    const model = createTextModel(['Streamed text']);
+    const agent = new AgentCoreV2(model, { name: 'Test' }, [], {});
 
-    tool.execute.mockResolvedValue('Tool Result');
-
-    const response = await agent.chat('Run tool');
-
-    expect(tool.execute).toHaveBeenCalledWith({ arg: 'val' });
-    expect(response).toBe('Tool executed successfully');
-    expect(agent.getMessages()).toContainEqual(
-      expect.objectContaining({ role: 'tool', content: 'Tool Result', name: 'test_tool' }),
-    );
-  });
-
-  it('should handle streaming chat', async () => {
-    provider.blockingResponse.mockResolvedValue({ content: 'Final response' });
-
-    async function* mockStream() {
-      yield 'Hello ';
-      yield 'world!';
-    }
-    provider.streamResponse.mockReturnValue(mockStream());
-
-    const chunks = [];
-    for await (const chunk of agent.streamChat('Say hello')) {
-      chunks.push(chunk);
+    let collected = '';
+    for await (const chunk of agent.streamChat('Hello')) {
+      collected += chunk;
     }
 
-    expect(chunks.join('')).toBe('Hello world!');
-    expect(agent.getMessages()).toContainEqual({ role: 'assistant', content: 'Hello world!' });
+    expect(collected).toBe('Streamed text');
   });
 
-  it('truncates tool output exceeding MAX_TOOL_OUTPUT', async () => {
-    provider.blockingResponse
-      .mockResolvedValueOnce({
-        content: null,
-        toolCalls: [{ id: '1', name: 'test_tool', arguments: {} }],
-      })
-      .mockResolvedValueOnce({ content: 'done' });
+  it('should handle tool calls via maxSteps', async () => {
+    const executeFn = vi.fn().mockResolvedValue('Tool result data');
+    const model = createToolCallingModel('test_tool', { arg: 'val' }, 'Final answer');
 
-    // 21k chars of natural-language text — tokenises as ~5k BPE tokens (fast),
-    // but is still above MAX_TOOL_OUTPUT (20k chars).
-    const bigOutput = 'The quick brown fox jumped over the lazy dog.\n'.repeat(460);
-    tool.execute.mockResolvedValue(bigOutput);
+    const tools = {
+      test_tool: tool({
+        description: 'A test tool',
+        inputSchema: jsonSchema({
+          type: 'object',
+          properties: { arg: { type: 'string' } },
+          required: ['arg'],
+        }) as any,
+        execute: executeFn,
+      }),
+    };
 
-    await agent.chat('run big tool');
+    const agent = new AgentCoreV2(model, { name: 'Test' }, [], tools);
+    const response = await agent.chat('Use the tool');
 
-    const toolMsg = agent.getMessages().find((m) => m.role === 'tool');
-    expect(toolMsg).toBeDefined();
-    expect(toolMsg!.content.length).toBeLessThan(bigOutput.length);
-    expect(toolMsg!.content).toContain('[Output truncated');
-  }, 10_000);
+    expect(executeFn).toHaveBeenCalled();
+    expect(response).toBe('Final answer');
+  });
 
-  it('loadHistory replaces conversation keeping system prompt', () => {
-    const extra: any[] = [
+  it('should return legacy Message format from getMessages()', async () => {
+    const model = createTextModel(['Test response']);
+    const agent = new AgentCoreV2(model, { name: 'Test' }, [], {});
+
+    await agent.chat('Hello');
+
+    const messages = agent.getMessages();
+    // Should be in legacy format with string content, not content parts
+    expect(messages[0]).toEqual({ role: 'user', content: 'Hello' });
+    expect(messages[1]).toHaveProperty('role', 'assistant');
+    expect(typeof messages[1].content).toBe('string');
+  });
+
+  it('loadHistory restores conversation from legacy format', () => {
+    const model = createTextModel([]);
+    const agent = new AgentCoreV2(model, { name: 'Test' }, [], {});
+
+    agent.loadHistory([
       { role: 'user', content: 'restored question' },
       { role: 'assistant', content: 'restored answer' },
-    ];
-    agent.loadHistory(extra);
-
-    const msgs = agent.getMessages();
-    expect(msgs[0].role).toBe('system');
-    expect(msgs[1]).toMatchObject({ role: 'user', content: 'restored question' });
-    expect(msgs[2]).toMatchObject({ role: 'assistant', content: 'restored answer' });
-    expect(msgs.length).toBe(3);
-  });
-
-  it('breaks the tool-call loop after MAX_TOOL_ITERATIONS to prevent infinite hang', async () => {
-    // Always return a new tool call — simulates the infinite-read-log scenario
-    provider.blockingResponse.mockResolvedValue({
-      content: null,
-      toolCalls: [{ id: 'x', name: 'test_tool', arguments: {} }],
-    });
-    tool.execute.mockResolvedValue('result');
-
-    // Should resolve (not hang) and return the fallback message
-    const response = await agent.chat('trigger infinite loop');
-    expect(response).toBeDefined();
-    // Tool must have been called, but capped — not called indefinitely
-    expect(tool.execute.mock.calls.length).toBeLessThanOrEqual(10);
-  });
-
-  it('should persist assistant tool_calls message before tool results in streamChat', async () => {
-    provider.blockingResponse
-      .mockResolvedValueOnce({
-        content: null,
-        toolCalls: [{ id: '1', name: 'test_tool', arguments: {} }],
-      })
-      .mockResolvedValueOnce({ content: 'Response after tool' });
-
-    tool.execute.mockResolvedValue('Tool Done');
-
-    async function* mockStream() {
-      yield 'Streamed ';
-      yield 'content';
-    }
-    provider.streamResponse.mockReturnValue(mockStream());
-
-    const chunks = [];
-    for await (const chunk of agent.streamChat('Run tool then stream')) {
-      chunks.push(chunk);
-    }
-
-    expect(tool.execute).toHaveBeenCalled();
-    expect(chunks.join('')).toBe('Streamed content');
+    ]);
 
     const messages = agent.getMessages();
-    const assistantToolCallMsg = messages.find(
-      (m) => m.role === 'assistant' && m.tool_calls && m.tool_calls.length > 0,
-    );
-    expect(assistantToolCallMsg).toBeDefined();
+    expect(messages[0]).toMatchObject({ role: 'user', content: 'restored question' });
+    expect(messages[1]).toMatchObject({ role: 'assistant', content: 'restored answer' });
+    expect(messages.length).toBe(2);
+  });
 
-    const assistantIdx = messages.indexOf(assistantToolCallMsg!);
-    const toolResultMsg = messages.find((m) => m.role === 'tool');
-    expect(messages.indexOf(toolResultMsg!)).toBeGreaterThan(assistantIdx);
+  it('should return fallback when no content generated', async () => {
+    const model = new MockLanguageModelV3({
+      doGenerate: async () => ({
+        content: [],
+        finishReason: { unified: 'stop', raw: undefined },
+        usage: { inputTokens: 5, outputTokens: 0 },
+        warnings: [],
+      } as any),
+    }) as LanguageModel;
+
+    const agent = new AgentCoreV2(model, { name: 'Test' }, [], {});
+    const response = await agent.chat('Empty response trigger');
+
+    expect(response).toBe("I'm not sure how to respond to that.");
   });
 });

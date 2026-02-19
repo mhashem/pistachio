@@ -1,6 +1,6 @@
 {
   "name": "pistachio",
-  "version": "0.1.4",
+  "version": "0.1.5",
   "description": "",
   "main": "dist/cli.js",
   "bin": {
@@ -34,8 +34,12 @@
     "vitest": "^4.0.18"
   },
   "dependencies": {
+    "@ai-sdk/anthropic": "^3.0.45",
+    "@ai-sdk/google": "^3.0.30",
+    "@ai-sdk/openai": "^3.0.30",
     "@anthropic-ai/sdk": "^0.77.0",
     "@google/generative-ai": "^0.24.1",
+    "ai": "^6.0.92",
     "chalk": "^5.6.2",
     "cli-highlight": "^2.1.11",
     "commander": "^14.0.3",
@@ -54,6 +58,7 @@
     "ora": "^9.3.0",
     "remark": "^15.0.1",
     "remark-parse": "^11.0.0",
-    "winston": "^3.19.0"
+    "winston": "^3.19.0",
+    "zod": "^4.3.6"
   }
 }
