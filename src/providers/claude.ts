@@ -1,6 +1,6 @@
 import Anthropic from '@anthropic-ai/sdk';
-import {LLMProvider, LLMResponse, Message, ToolCall, ToolDefinition} from '../types/provider.js';
-import {logger} from '../core/logger.js';
+import { LLMProvider, LLMResponse, Message, ToolCall, ToolDefinition } from '../types/provider.js';
+import { logger } from '../core/logger.js';
 
 export class ClaudeProvider implements LLMProvider {
   name = 'ClaudeProvider';
@@ -8,12 +8,12 @@ export class ClaudeProvider implements LLMProvider {
   private model: string;
 
   constructor(apiKey: string, model = 'claude-opus-4-6') {
-    this.client = new Anthropic({apiKey});
+    this.client = new Anthropic({ apiKey });
     this.model = model;
   }
 
   async blockingResponse(messages: Message[], tools?: ToolDefinition[]): Promise<LLMResponse> {
-    const {system, history} = this.splitMessages(messages);
+    const { system, history } = this.splitMessages(messages);
     logger.debug(`ClaudeProvider.blockingResponse: model=${this.model} messages=${history.length}`);
 
     const response = await this.client.messages.create({
@@ -28,7 +28,7 @@ export class ClaudeProvider implements LLMProvider {
   }
 
   async *streamResponse(messages: Message[], tools?: ToolDefinition[]): AsyncIterable<string> {
-    const {system, history} = this.splitMessages(messages);
+    const { system, history } = this.splitMessages(messages);
     logger.debug(`ClaudeProvider.streamResponse: model=${this.model} messages=${history.length}`);
 
     const stream = this.client.messages.stream({
@@ -40,10 +40,7 @@ export class ClaudeProvider implements LLMProvider {
     });
 
     for await (const event of stream) {
-      if (
-        event.type === 'content_block_delta' &&
-        event.delta.type === 'text_delta'
-      ) {
+      if (event.type === 'content_block_delta' && event.delta.type === 'text_delta') {
         yield event.delta.text;
       }
     }
@@ -111,6 +108,6 @@ export class ClaudeProvider implements LLMProvider {
       }
     }
 
-    return {content, toolCalls: toolCalls.length > 0 ? toolCalls : undefined};
+    return { content, toolCalls: toolCalls.length > 0 ? toolCalls : undefined };
   }
 }

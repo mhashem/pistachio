@@ -1,8 +1,8 @@
-import {beforeEach, describe, expect, it, vi} from 'vitest';
-import {GeminiProvider} from '../gemini';
-import {logger} from '../../core/logger';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { GeminiProvider } from '../gemini';
+import { logger } from '../../core/logger';
 import * as https from 'https';
-import {EventEmitter} from 'events';
+import { EventEmitter } from 'events';
 
 vi.mock('../../core/logger', () => ({
   logger: {
@@ -16,7 +16,7 @@ vi.mock('../../core/logger', () => ({
 vi.mock('https', async () => {
   const actual = await vi.importActual('https');
   return {
-    ...actual as any,
+    ...(actual as any),
     request: vi.fn(),
   };
 });
@@ -24,7 +24,8 @@ vi.mock('https', async () => {
 describe('GeminiProvider', () => {
   const apiKey = 'test-api-key';
   const model = 'gemini-1.5-pro';
-  const baseUrl = 'https://proxy.example.com/genai/v1/projects/test/locations/us-central1/publishers/google/models/gemini-2.5-flash:generateContent?%24alt=json%3Benum-encoding%3Dint';
+  const baseUrl =
+    'https://proxy.example.com/genai/v1/projects/test/locations/us-central1/publishers/google/models/gemini-2.5-flash:generateContent?%24alt=json%3Benum-encoding%3Dint';
 
   beforeEach(() => {
     vi.clearAllMocks();
@@ -33,7 +34,7 @@ describe('GeminiProvider', () => {
   it('should log more detailed error info on fetch failure', async () => {
     const provider = new GeminiProvider(apiKey, model, baseUrl);
     const mockError = new Error('fetch failed');
-    (mockError as any).cause = {code: 'ENOTFOUND', hostname: 'proxy.example.com'};
+    (mockError as any).cause = { code: 'ENOTFOUND', hostname: 'proxy.example.com' };
     (mockError as any).name = 'TypeError';
 
     const mockReq = new EventEmitter() as any;
@@ -42,7 +43,7 @@ describe('GeminiProvider', () => {
 
     (https.request as any).mockReturnValue(mockReq);
 
-    const messages = [{role: 'user' as const, content: 'Hello'}];
+    const messages = [{ role: 'user' as const, content: 'Hello' }];
 
     const promise = provider.blockingResponse(messages);
 
@@ -63,7 +64,7 @@ describe('GeminiProvider', () => {
             code: 'ENOTFOUND',
           }),
         }),
-      })
+      }),
     );
   });
 
@@ -84,14 +85,17 @@ describe('GeminiProvider', () => {
       callback(mockRes);
 
       process.nextTick(() => {
-        mockRes.emit('data', JSON.stringify({candidates: [{content: {parts: [{text: 'response'}]}}]}));
+        mockRes.emit(
+          'data',
+          JSON.stringify({ candidates: [{ content: { parts: [{ text: 'response' }] } }] }),
+        );
         mockRes.emit('end');
       });
 
       return mockReq;
     });
 
-    const messages = [{role: 'user' as const, content: 'Hello'}];
+    const messages = [{ role: 'user' as const, content: 'Hello' }];
     await provider.blockingResponse(messages);
 
     expect(https.request).toHaveBeenCalled();

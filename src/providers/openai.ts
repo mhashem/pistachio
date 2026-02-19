@@ -1,4 +1,4 @@
-import {LLMProvider, LLMResponse, Message, ToolCall, ToolDefinition} from '../types/provider.js';
+import { LLMProvider, LLMResponse, Message, ToolCall, ToolDefinition } from '../types/provider.js';
 import OpenAI from 'openai';
 
 export class OpenAIProvider implements LLMProvider {
@@ -7,7 +7,7 @@ export class OpenAIProvider implements LLMProvider {
   private model: string;
 
   constructor(apiKey: string, model: string = 'gpt-4o') {
-    this.client = new OpenAI({apiKey});
+    this.client = new OpenAI({ apiKey });
     this.model = model;
   }
 
@@ -45,7 +45,7 @@ export class OpenAIProvider implements LLMProvider {
       })
       .filter((tc): tc is ToolCall => tc !== undefined);
 
-    return {content, toolCalls};
+    return { content, toolCalls };
   }
 
   async *streamResponse(messages: Message[], _tools?: ToolDefinition[]): AsyncIterable<string> {
@@ -94,7 +94,7 @@ export class OpenAIProvider implements LLMProvider {
     return {
       role: m.role as 'system' | 'user' | 'assistant',
       content: m.content,
-      ...(m.name ? {name: m.name} : {}),
+      ...(m.name ? { name: m.name } : {}),
     };
   }
 }

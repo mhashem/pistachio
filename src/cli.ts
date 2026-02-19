@@ -38,6 +38,10 @@ const PISTACHIO_COLORS = ['#44aa44', '#cc3333', '#88cc88'];
 class GlobalSpinner {
   private instance: Ora | null = null;
 
+  get isRunning(): boolean {
+    return this.instance !== null;
+  }
+
   start(text: string): void {
     if (this.instance) return; // already running
     this.instance = ora({ text: chalk.dim(text), color: 'green' }).start();
@@ -51,10 +55,6 @@ class GlobalSpinner {
     if (!this.instance) return;
     this.instance.stop();
     this.instance = null;
-  }
-
-  get isRunning(): boolean {
-    return this.instance !== null;
   }
 }
 
@@ -94,7 +94,7 @@ const fetchUrl = (url: string): Promise<string> =>
     const mod = url.startsWith('https') ? require('https') : require('http');
     const req = mod.get(
       url,
-      {headers: {'User-Agent': `pistachio/${VERSION}`}, timeout: 15_000},
+      { headers: { 'User-Agent': `pistachio/${VERSION}` }, timeout: 15_000 },
       (res: any) => {
         if ((res.statusCode === 301 || res.statusCode === 302) && res.headers.location) {
           res.resume();
@@ -120,7 +120,10 @@ const fetchUrl = (url: string): Promise<string> =>
         res.on('error', reject);
       },
     );
-    req.on('timeout', () => { req.destroy(); reject(new Error(`Timeout — ${url}`)); });
+    req.on('timeout', () => {
+      req.destroy();
+      reject(new Error(`Timeout — ${url}`));
+    });
     req.on('error', reject);
   });
 
@@ -132,9 +135,7 @@ const fetchUrl = (url: string): Promise<string> =>
  * Unknown or inaccessible mentions are silently left as-is.
  * Returns the expanded string and a human-readable list of what was loaded.
  */
-const expandMentions = async (
-  input: string,
-): Promise<{expanded: string; loaded: string[]}> => {
+const expandMentions = async (input: string): Promise<{ expanded: string; loaded: string[] }> => {
   const root = process.cwd();
   let expanded = input;
   const loaded: string[] = [];
@@ -179,7 +180,7 @@ const expandMentions = async (
     }
   }
 
-  return {expanded, loaded};
+  return { expanded, loaded };
 };
 
 // ---------------------------------------------------------------------------
@@ -687,7 +688,7 @@ const startChat = async (options: { provider?: string }) => {
         console.log(`  ${chalk.green('/settings')}  Change provider, model, or preferences`);
         console.log(`  ${chalk.green('exit')}       Quit Pistachio`);
         console.log(chalk.dim('\n  Tip: end a line with \\ to continue on the next line\n'));
-        console.log(chalk.dim('  Tip: use @path/to/file to inline a file\'s content\n'));
+        console.log(chalk.dim("  Tip: use @path/to/file to inline a file's content\n"));
         continue;
       }
 
@@ -696,7 +697,7 @@ const startChat = async (options: { provider?: string }) => {
           console.log(chalk.dim('\n  Nothing to export yet.\n'));
         } else {
           const sessionsDir = path.join(process.cwd(), '.agent', 'sessions');
-          await fsPromises.mkdir(sessionsDir, {recursive: true});
+          await fsPromises.mkdir(sessionsDir, { recursive: true });
 
           const ts = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
           const base = path.join(sessionsDir, `session-${ts}`);
@@ -713,7 +714,10 @@ const startChat = async (options: { provider?: string }) => {
           md += `| **Workspace** | ${displayCwd} |\n`;
           md += `| **Turns** | ${conversationHistory.length} |\n\n---\n\n`;
           for (const entry of conversationHistory) {
-            const time = entry.timestamp.toLocaleTimeString([], {hour: '2-digit', minute: '2-digit'});
+            const time = entry.timestamp.toLocaleTimeString([], {
+              hour: '2-digit',
+              minute: '2-digit',
+            });
             const label = entry.role === 'user' ? `**You** · ${time}` : `**✦ Pistachio** · ${time}`;
             md += `### ${label}\n\n${entry.content}\n\n---\n\n`;
           }
@@ -731,11 +735,19 @@ const startChat = async (options: { provider?: string }) => {
               timestamp: e.timestamp.toISOString(),
             })),
           };
-          await fsPromises.writeFile(`${base}.json`, JSON.stringify(resumePayload, null, 2), 'utf-8');
+          await fsPromises.writeFile(
+            `${base}.json`,
+            JSON.stringify(resumePayload, null, 2),
+            'utf-8',
+          );
 
           const rel = path.relative(process.cwd(), `${base}.md`);
           console.log(chalk.green(`\n  ${figures.tick} Exported → ${chalk.white(rel)}`));
-          console.log(chalk.dim(`             ${path.relative(process.cwd(), `${base}.json`)} (resume sidecar)\n`));
+          console.log(
+            chalk.dim(
+              `             ${path.relative(process.cwd(), `${base}.json`)} (resume sidecar)\n`,
+            ),
+          );
         }
         continue;
       }
@@ -745,7 +757,10 @@ const startChat = async (options: { provider?: string }) => {
         let jsonFiles: string[] = [];
         try {
           const all = await fsPromises.readdir(sessionsDir);
-          jsonFiles = all.filter((f) => f.endsWith('.json')).sort().reverse(); // newest first
+          jsonFiles = all
+            .filter((f) => f.endsWith('.json'))
+            .sort()
+            .reverse(); // newest first
         } catch {
           // directory doesn't exist yet
         }
@@ -755,13 +770,16 @@ const startChat = async (options: { provider?: string }) => {
         } else {
           rl.pause();
           try {
-            const {chosen} = await inquirer.prompt<{chosen: string}>([
+            const { chosen } = await inquirer.prompt<{ chosen: string }>([
               {
                 type: 'list',
                 name: 'chosen',
                 message: 'Choose a session to resume:',
                 choices: jsonFiles.map((f) => ({
-                  name: f.replace('session-', '').replace('.json', '').replace(/T(\d+)-(\d+)-(\d+)$/, ' $1:$2:$3'),
+                  name: f
+                    .replace('session-', '')
+                    .replace('.json', '')
+                    .replace(/T(\d+)-(\d+)-(\d+)$/, ' $1:$2:$3'),
                   value: f,
                 })),
               },
@@ -786,7 +804,9 @@ const startChat = async (options: { provider?: string }) => {
 
             console.log(
               chalk.green(`\n  ${figures.tick} Session resumed`) +
-                chalk.dim(` — ${conversationHistory.length} turns loaded from ${payload.provider}\n`),
+                chalk.dim(
+                  ` — ${conversationHistory.length} turns loaded from ${payload.provider}\n`,
+                ),
             );
           } catch (err: unknown) {
             const msg = err instanceof Error ? err.message : String(err);
@@ -831,7 +851,7 @@ const startChat = async (options: { provider?: string }) => {
       ctrlCDuringRun = 0;
 
       // Expand @file mentions before sending to the LLM
-      const {expanded: expandedInput, loaded: loadedFiles} = await expandMentions(trimmedInput);
+      const { expanded: expandedInput, loaded: loadedFiles } = await expandMentions(trimmedInput);
       if (loadedFiles.length > 0) {
         for (const f of loadedFiles) {
           process.stdout.write(chalk.dim(`  ↳ loaded: ${chalk.white(f)}\n`));

@@ -1,16 +1,19 @@
 # Pistachio
 
-Pistachio is a prototype AI Code Agent CLI built with TypeScript. It is designed to be an extensible, LLM-agnostic developer assistant that
+Pistachio is a prototype AI Code Agent CLI built with TypeScript. It is designed to be an extensible, LLM-agnostic
+developer assistant that
 understands project context and leverages a modular "Skill" system.
 
 ## 🚀 Intent
 
 The primary goal of Pistachio is to provide a production-grade, interactive CLI that can:
 
-- **Understand Context:** Automatically discover and ingest project-specific documentation from `.agent/` and `.agents/` directories.
+- **Understand Context:** Automatically discover and ingest project-specific documentation from `.agent/` and `.agents/`
+  directories.
 - **Execute Skills:** Perform complex workflows defined in `SKILLS.md` using a structured guidance system.
 - **Interact with Workspace:** Safely read/write files and execute shell commands with user confirmation.
-- **Remain Flexible:** Swap between different LLM providers (starting with Gemini 1.5 Pro) without changing the core orchestration logic.
+- **Remain Flexible:** Swap between different LLM providers (starting with Gemini 1.5 Pro) without changing the core
+  orchestration logic.
 
 ## 🏗 Architecture
 

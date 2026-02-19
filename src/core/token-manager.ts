@@ -1,6 +1,6 @@
-import {getEncoding} from 'js-tiktoken';
-import {Message} from '../types/provider.js';
-import {logger} from './logger.js';
+import { getEncoding } from 'js-tiktoken';
+import { Message } from '../types/provider.js';
+import { logger } from './logger.js';
 
 export class TokenManager {
   private encoding = getEncoding('cl100k_base');

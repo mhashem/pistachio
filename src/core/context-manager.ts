@@ -1,6 +1,6 @@
 import * as fs from 'fs/promises';
 import * as path from 'path';
-import {ProjectContext, Skill} from '../types/agent';
+import { ProjectContext, Skill } from '../types/agent';
 import ignore from 'ignore';
 
 export class ContextManager {
@@ -26,6 +26,14 @@ export class ContextManager {
     this.projectContext.fileTree = await this.getFileTree(workspaceRoot);
   }
 
+  getProjectContext(): ProjectContext {
+    return this.projectContext;
+  }
+
+  getSkills(): Skill[] {
+    return this.skills;
+  }
+
   private async getFileTree(dir: string): Promise<string> {
     const ig = ignore();
     ig.add(['node_modules', '.git', '.agent', 'dist', '.DS_Store']);
@@ -39,10 +47,10 @@ export class ContextManager {
 
     const buildTree = async (currentDir: string, prefix = ''): Promise<string> => {
       let result = '';
-      const files = await fs.readdir(currentDir, {withFileTypes: true});
+      const files = await fs.readdir(currentDir, { withFileTypes: true });
       const relativePath = path.relative(dir, currentDir);
 
-      const filteredFiles = files.filter(f => {
+      const filteredFiles = files.filter((f) => {
         const filePath = path.join(relativePath, f.name);
         return !ig.ignores(filePath) && !ig.ignores(filePath + '/');
       });
@@ -51,9 +59,9 @@ export class ContextManager {
         const file = filteredFiles[i];
         const isLast = i === filteredFiles.length - 1;
         const connector = isLast ? '└── ' : '├── ';
-        
+
         result += `${prefix}${connector}${file.name}${file.isDirectory() ? '/' : ''}\n`;
-        
+
         if (file.isDirectory()) {
           const newPrefix = prefix + (isLast ? '    ' : '│   ');
           result += await buildTree(path.join(currentDir, file.name), newPrefix);
@@ -63,14 +71,6 @@ export class ContextManager {
     };
 
     return await buildTree(dir);
-  }
-
-  getProjectContext(): ProjectContext {
-    return this.projectContext;
-  }
-
-  getSkills(): Skill[] {
-    return this.skills;
   }
 
   private async processAgentDir(dirPath: string): Promise<void> {
@@ -118,9 +118,9 @@ export class ContextManager {
     for (const section of sections.slice(1)) {
       const lines = section.split('\n');
       const name = lines[0]?.trim().replace(/^\[|\]$/g, '') || 'Unknown Skill';
-      
+
       const fullSection = lines.join('\n');
-      
+
       // Extract Description (content between ### Description and the next ### or end)
       let description = '';
       const descMatch = fullSection.match(/### Description\s+([\s\S]*?)(?=###|$)/i);
@@ -140,7 +140,10 @@ export class ContextManager {
         const instructionsIndex = lines.findIndex((l) => l.toLowerCase().includes('instructions'));
         if (instructionsIndex !== -1) {
           description = lines.slice(1, instructionsIndex).join(' ').trim();
-          instructions = lines.slice(instructionsIndex + 1).join('\n').trim();
+          instructions = lines
+            .slice(instructionsIndex + 1)
+            .join('\n')
+            .trim();
         } else {
           description = lines.slice(1).join('\n').trim();
         }
