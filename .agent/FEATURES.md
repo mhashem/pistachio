@@ -3,7 +3,7 @@
 Single source of truth for **what is currently implemented and shipped**.
 Updated at the end of every sprint.
 
-*Version: 0.1.1 · Last Updated: 2026-02-19 (Sprint 4)*
+*Version: 0.1.2 · Last Updated: 2026-02-19 (Sprint 5)*
 
 ---
 
@@ -31,7 +31,7 @@ Updated at the end of every sprint.
 | Markdown rendering        | `marked` + `marked-terminal`; code blocks, bold, lists, blockquotes                                     |
 | Gradient banner           | Slant ASCII + green/red gradient (`figlet`, `gradient-string`)                                          |
 | `GlobalSpinner` singleton | Single `ora` instance; tool wrappers stop/resume it to prevent TTY garbling                             |
-| Readline prompt           | `❯ ` prompt; 100-entry ↑/↓ history; full-width `─` separator per turn                                   |
+| Raw-mode input            | `LineEditor` + `setRawMode(true)`; Delete, arrows, Home/End, Alt+word-jump all correct; 100-entry ↑/↓ history |
 | Multi-line input          | End line with `\` → continues on `...` prompt; lines joined with `\n` before send                       |
 | Session header            | Workspace, provider, `.env` var count                                                                   |
 | Response footer           | `Worked for Xs` timing after every turn                                                                 |
@@ -93,7 +93,7 @@ Updated at the end of every sprint.
 |---------------------------|------------------------------------------------------------------------------------------------------------------|
 | `@file` mention           | `@src/foo.ts` inlines file as fenced code block; sandboxed + 50k truncation; `↳ loaded:` indicator               |
 | `@url` mention            | `@https://...` fetches URL and inlines content; same 50k truncation; `↳ fetched:` indicator                      |
-| Multi-line input          | `\` at line end → `...` continuation prompt; lines joined with `\n` before send                                  |
+| Multi-line input          | **Shift+Enter** inserts newline in buffer; Enter submits; `LineEditor` manages multi-row state                   |
 | `/export`                 | Saves `.agent/sessions/session-TIMESTAMP.md` + `.json` sidecar; sidecar contains full `Message[]` for resume     |
 | `/resume`                 | Lists `.agent/sessions/*.json`; restores `agent.messages` + `conversationHistory`; uses `rl.pause/resume`        |
 | Tool output truncation    | `MAX_TOOL_OUTPUT = 20,000` chars; applied in `AgentCore.truncateToolOutput()` for both `chat()` + `streamChat()` |

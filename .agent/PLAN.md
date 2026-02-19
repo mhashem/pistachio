@@ -2,7 +2,7 @@
 
 Updated at the end of every sprint to reflect reality, not aspirations.
 
-**Current version:** `0.1.1` · **Patch increments each sprint**
+**Current version:** `0.1.2` · **Patch increments each sprint**
 
 ---
 
@@ -95,10 +95,26 @@ Tool output truncation (`MAX_TOOL_OUTPUT`), `@url` mentions, session resume (`/r
 | 4 | `AgentCore.loadHistory()` method                       | ✅      |
 | 5 | FEATURES.md + PLAN.md fully synced                     | ✅      |
 
-## 📝 Sprint 5 — Planned
+### Sprint 5 — v0.1.2
 
-| # | Item                                                   | Priority |
-|---|--------------------------------------------------------|----------|
-| 1 | Plugin system — load custom tools from `.agent/tools/` | Medium   |
-| 2 | `@url` if not in Sprint 4                              | Medium   |
-| 3 | Conversation branching / fork                          | Low      |
+TDD raw-mode input: `LineEditor` (31 tests), `collectInput` via `setRawMode`, Shift+Enter, Delete (BUG-010) + right-arrow (BUG-011) fixed, single-keypress HITL.
+
+---
+
+## 📝 Sprint 5 — Done ✅
+
+| # | Item | Status |
+|---|---|---|
+| 1 | `LineEditor` pure buffer class (31 unit tests, TDD) | ✅ |
+| 2 | Raw-mode `collectInput` — fixes Delete + right-arrow | ✅ |
+| 3 | Shift+Enter multi-line input | ✅ |
+| 4 | Single-keypress HITL confirmation | ✅ |
+| 5 | Remove readline interface dependency | ✅ |
+
+## 📝 Sprint 6 — Next
+
+| # | Item | Priority |
+|---|---|---|
+| 1 | Plugin system — load custom tools from `.agent/tools/` | Medium |
+| 2 | Conversation branching / fork | Low |
+| 3 | `@mention` auto-complete (Tab to list files/URLs) | Medium |

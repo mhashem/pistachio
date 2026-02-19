@@ -249,12 +249,36 @@ These four bugs predate the current development session and are documented in fu
 
 ---
 
-*Last updated: 2026-02-19 · 9 bugs tracked · 9 resolved · 0 open*
+*Last updated: 2026-02-19 · 11 bugs tracked · 11 resolved · 0 open*
 
 ---
 
 > **Versioning note:** From v0.1.0 onward the patch number increments with every sprint. New bugs will be tracked here
 > as BUG-009, BUG-010, etc.
+
+---
+
+## BUG-010 · Delete key (forward-delete) broken in readline-based input
+
+**Date:** 2026-02-19 · **Severity:** High · **Fixed in:** v0.1.2
+
+**Symptoms:** `⌦ Delete` either did nothing or deleted the wrong character.
+
+**Root Cause:** `chalk.green.bold('❯ ')` in `rl.setPrompt()` contains invisible ANSI bytes. readline measured the raw byte length (not visual width) when tracking cursor position, so its internal `col` counter was wrong. Forward-delete used this miscounted offset to choose which character to remove.
+
+**Fix:** Replaced `readline.createInterface` with raw-mode keypress handling + `LineEditor`. `LineEditor` tracks `col` as a plain integer in the buffer object — no terminal state, no drift.
+
+---
+
+## BUG-011 · Right-arrow cursor movement desynced from actual position
+
+**Date:** 2026-02-19 · **Severity:** High · **Fixed in:** v0.1.2
+
+**Symptoms:** `→` moved the terminal cursor visually but subsequent inserts/deletes hit the wrong column.
+
+**Root Cause:** Same ANSI-code cursor miscounting as BUG-010. Right-arrow updated the internal counter, but since the counter started from a wrong baseline, every subsequent operation was off-by-N.
+
+**Fix:** Same as BUG-010 — `LineEditor.moveRight()` increments `this.col` in the buffer, completely independent of terminal state.
 
 ---
 

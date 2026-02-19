@@ -2,6 +2,75 @@
 
 ---
 
+## v0.1.2 — Raw-mode input: Delete key, right arrow, Shift+Enter
+**Date:** 2026-02-19
+**Approach:** TDD — tests written RED before implementation, then GREEN after.
+
+---
+
+### Root cause of BUG-010 and BUG-011
+
+`readline.createInterface` in cooked-mode uses `rl.setPrompt()` to draw the prompt. When the prompt string contains ANSI colour escape codes (as `chalk.green.bold('❯ ')` does), readline's internal cursor column counter is miscalculated because it measures the raw string length including invisible bytes, not the visual character width. This caused:
+
+- **BUG-010 (Delete key):** Forward-delete (`Fn+⌫`) operated at the wrong column — either deleting the wrong character or doing nothing.
+- **BUG-011 (Right arrow):** Moving the cursor right updated the terminal cursor visually but readline's internal `col` counter was wrong, so the next insert or backspace hit the wrong position.
+
+Additionally, cooked-mode readline cannot distinguish `Shift+Enter` from plain `Enter` — the terminal driver sends identical bytes for both.
+
+---
+
+### Fix: raw-mode `collectInput` + `LineEditor`
+
+**`src/core/line-editor.ts`** *(new)*
+
+Pure in-memory buffer class. Zero terminal I/O — fully unit-testable.
+
+```
+insert(char)          → insert at cursor
+backspace()           → delete before cursor  (⌫)
+deleteForward()       → delete AT cursor      (⌦ — BUG-010 fix)
+newline()             → split line at cursor  (Shift+Enter)
+moveLeft/Right()      → cursor movement       (BUG-011 fix)
+moveUp/Down()         → row movement
+moveToLineStart/End() → Home / End
+moveWordLeft/Right()  → Alt+Left / Alt+Right
+deleteToLineStart/End()→ Ctrl+U / Ctrl+K
+setContent(text)      → load text (history navigation)
+reset()               → clear buffer
+```
+
+**`src/cli.ts` changes**
+
+| Removed | Replaced with |
+|---|---|
+| `readline.createInterface(rl)` | Raw mode via `process.stdin.setRawMode(true)` |
+| `rl.setPrompt / rl.prompt()` | Direct `process.stdout.write` with `readline.moveCursor/cursorTo/clearLine` |
+| `rl.once('line', ...)` in HITL | Single-keypress `onKeypress` listener — y confirms instantly, no Enter needed |
+| `rl.pause/resume` in /settings + /resume | Removed — not needed since raw mode is always OFF when inquirer runs |
+| `\` continuation | **Shift+Enter** (key.shift + key.name === 'return') |
+
+**Keyboard bindings in `collectInput`:**
+
+| Key | Action |
+|---|---|
+| `Enter` | Submit message |
+| `Shift+Enter` | New line |
+| `⌫ Backspace` | Delete before cursor |
+| `⌦ Delete` | Delete at cursor ✅ (was broken) |
+| `←` / `→` | Cursor left / right ✅ (was broken) |
+| `↑` / `↓` | History navigation (single-line) or row movement (multi-line) |
+| `Alt+←` / `Alt+→` | Word left / right |
+| `Home` / `Ctrl+A` | Start of line |
+| `End` / `Ctrl+E` | End of line |
+| `Ctrl+U` | Delete to start of line |
+| `Ctrl+K` | Delete to end of line |
+| `Ctrl+C` | Clear buffer (if non-empty) or exit |
+| `Ctrl+D` | EOF on empty buffer |
+
+**Tests:** 31 cases in `src/core/__tests__/line-editor.test.ts` (new). Written RED before implementation. All 68 suite tests green after.
+
+---
+
 ## v0.2.35 — Sprint 4: Tool truncation, @url mentions, session resume
 
 **Date:** 2026-02-19
