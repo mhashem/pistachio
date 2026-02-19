@@ -1,0 +1,46 @@
+import Conf from 'conf';
+
+interface ConfigSchema {
+  apiKey?: string;
+  model: string;
+  provider: string;
+  theme: 'dark' | 'light';
+  autoConfirmTools: boolean;
+  allowInsecureTLS: boolean;
+  proxy?: string;
+}
+
+const schema: any = {
+  apiKey: {
+    type: 'string',
+  },
+  model: {
+    type: 'string',
+    default: 'gemini-1.5-pro',
+  },
+  provider: {
+    type: 'string',
+    default: 'gemini',
+  },
+  theme: {
+    type: 'string',
+    enum: ['dark', 'light'],
+    default: 'dark',
+  },
+  autoConfirmTools: {
+    type: 'boolean',
+    default: false,
+  },
+  allowInsecureTLS: {
+    type: 'boolean',
+    default: false,
+  },
+  proxy: {
+    type: 'string',
+  },
+};
+
+export const config = new Conf<ConfigSchema>({
+  projectName: 'pistachio',
+  schema,
+});
