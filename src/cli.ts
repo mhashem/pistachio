@@ -24,11 +24,12 @@ import figures from 'figures';
 import * as readline from 'readline';
 import * as fsPromises from 'fs/promises';
 import * as path from 'path';
+import {LineEditor} from './core/line-editor.js';
 
 // Suppress dotenv's own console output; we surface env info in the session header.
 const dotenvResult = dotenv.config({ quiet: true } as any);
 
-const VERSION = '0.2.35';
+const VERSION = '0.2.36';
 const PISTACHIO_COLORS = ['#44aa44', '#cc3333', '#88cc88'];
 
 // ---------------------------------------------------------------------------
@@ -380,66 +381,241 @@ const startChat = async (options: { provider?: string }) => {
     }
 
     // -------------------------------------------------------------------
-    // Persistent readline — gives us arrow-key history and clean control
+    // Raw-mode input — LineEditor replaces readline.createInterface.
+    // Fixes BUG-010 (Delete key) and BUG-011 (right arrow) which were caused
+    // by readline's cursor tracker being confused by ANSI colour codes in
+    // rl.setPrompt(). Also enables Shift+Enter for multi-line input.
     // -------------------------------------------------------------------
-    const rl = readline.createInterface({
-      input: process.stdin,
-      output: process.stdout,
-      historySize: 100,
-      terminal: true,
+
+    // Enable keypress event decoding on stdin (idempotent).
+    readline.emitKeypressEvents(process.stdin);
+
+    // Guarantee the terminal is restored on any exit path.
+    process.on('exit', () => {
+      if (process.stdin.isTTY) {
+        try {
+          process.stdin.setRawMode(false);
+        } catch {
+          /* ignore — tty may already be gone */
+        }
+      }
     });
 
-    // Prevent readline auto-exit on stdin EOF; we handle it ourselves.
-    rl.on('close', () => {});
+    // Persistent input history (survives across collectInput calls).
+    const inputHistory: string[] = [];
+
+    // Visual constants — raw ANSI-free widths for cursor math.
+    const PROMPT_STR = chalk.green.bold('❯ ');
+    const CONT_STR = chalk.dim('  ');
+    const PROMPT_VW = 2; // visual width of '❯ '
+    const CONT_VW = 2;   // visual width of '  '
 
     /**
-     * Collects one logical user message, supporting multi-line input.
+     * Collect one logical user message using raw mode + LineEditor.
      *
-     * End a line with  \  to continue on the next line (shell-style continuation).
-     * A line without a trailing  \  submits the whole buffer.
-     * Returns null when stdin closes (EOF).
-     *
-     * Example:
-     *   ❯ Refactor the TokenManager to \
-     *   ... support per-provider token budgets and \
-     *   ... add a verbose logging mode
-     *   → submits three lines joined with \n
+     * • Arrow keys, Delete, and Backspace track cursor position correctly.
+     * • Shift+Enter inserts a newline into the buffer (multi-line message).
+     * • Up / Down navigates the session input history.
+     * • Alt+Left / Alt+Right jump by word.
+     * • Ctrl+A/E → Home/End; Ctrl+U/K → delete to start/end; Ctrl+W → delete word.
      */
-    const collectInput = (): Promise<string | null> =>
-      new Promise((resolve) => {
-        const lines: string[] = [];
+    const collectInput = (): Promise<string | null> => {
+      // Non-TTY fallback (pipes, CI).
+      if (!process.stdin.isTTY) {
+        return new Promise((resolve) => {
+          const tmp = readline.createInterface({input: process.stdin});
+          process.stdout.write('\n' + getSeparator() + '\n' + PROMPT_STR);
+          tmp.once('line', (line) => {
+            tmp.close();
+            resolve(line);
+          });
+          tmp.once('close', () => resolve(null));
+        });
+      }
 
-        const askLine = (isFirst: boolean): void => {
-          if (isFirst) {
-            process.stdout.write('\n' + getSeparator() + '\n');
-            rl.setPrompt(chalk.green.bold('❯ '));
-          } else {
-            rl.setPrompt(chalk.dim('... '));
-          }
-          rl.prompt();
+      return new Promise((resolve) => {
+        const editor = new LineEditor();
+        let drawnRows = 0;
+        let histIdx = -1;
+        let savedDraft = '';
 
-          const onLine = (line: string) => {
-            rl.removeListener('close', onClose);
-            if (line.endsWith('\\')) {
-              lines.push(line.slice(0, -1)); // strip the backslash
-              askLine(false);
-            } else {
-              lines.push(line);
-              rl.setPrompt(chalk.green.bold('❯ ')); // reset for next turn
-              resolve(lines.join('\n'));
+        process.stdin.setRawMode(true);
+
+        // ---- Rendering --------------------------------------------------
+
+        const redraw = (): void => {
+          const lines = editor.text.split('\n');
+          const {row, col} = editor.getCursor();
+
+          // Clear previously drawn area
+          if (drawnRows > 0) {
+            if (drawnRows > 1) readline.moveCursor(process.stdout, 0, -(drawnRows - 1));
+            readline.cursorTo(process.stdout, 0);
+            for (let i = 0; i < drawnRows; i++) {
+              readline.clearLine(process.stdout, 0);
+              if (i < drawnRows - 1) readline.moveCursor(process.stdout, 0, 1);
             }
-          };
-          const onClose = () => {
-            rl.removeListener('line', onLine);
-            resolve(null);
-          };
+            if (drawnRows > 1) readline.moveCursor(process.stdout, 0, -(drawnRows - 1));
+            readline.cursorTo(process.stdout, 0);
+          }
 
-          rl.once('line', onLine);
-          rl.once('close', onClose);
+          // Draw all lines
+          for (let i = 0; i < lines.length; i++) {
+            if (i > 0) process.stdout.write('\n');
+            process.stdout.write((i === 0 ? PROMPT_STR : CONT_STR) + lines[i]);
+          }
+          drawnRows = lines.length;
+
+          // Position cursor
+          const prefixVW = row === 0 ? PROMPT_VW : CONT_VW;
+          const rowsFromBottom = lines.length - 1 - row;
+          if (rowsFromBottom > 0) readline.moveCursor(process.stdout, 0, -rowsFromBottom);
+          readline.cursorTo(process.stdout, prefixVW + col);
         };
 
-        askLine(true);
+        // ---- Lifecycle --------------------------------------------------
+
+        const cleanup = (): void => {
+          process.stdin.removeListener('keypress', onKeypress);
+          if (process.stdin.isTTY) process.stdin.setRawMode(false);
+        };
+
+        const submit = (text: string): void => {
+          if (text.trim()) {
+            inputHistory.push(text);
+            if (inputHistory.length > 100) inputHistory.shift();
+          }
+          cleanup();
+          process.stdout.write('\n');
+          resolve(text);
+        };
+
+        // ---- Keypress handler -------------------------------------------
+
+        const onKeypress = (_str: string | undefined, key: readline.Key): void => {
+          if (!key) return;
+
+          // Exit / Cancel
+          if (key.ctrl && key.name === 'c') {
+            if (editor.text !== '') {
+              editor.reset();
+              histIdx = -1;
+              redraw();
+            } else {
+              cleanup();
+              process.stdout.write(chalk.dim(`\n${figures.tick} Goodbye!\n\n`));
+              process.exit(0);
+            }
+            return;
+          }
+
+          if (key.ctrl && key.name === 'd') {
+            if (editor.text === '') {
+              cleanup();
+              process.stdout.write('\n');
+              resolve(null);
+            }
+            return;
+          }
+
+          // Submit / newline
+          if (key.name === 'return' || key.name === 'enter') {
+            if (key.shift) {
+              editor.newline();
+              redraw();
+            } else {
+              submit(editor.text);
+            }
+            return;
+          }
+
+          // Editing
+          if (key.name === 'backspace') {
+            editor.backspace();
+            redraw();
+            return;
+          }
+
+          if (key.name === 'delete') {
+            editor.deleteForward();
+            redraw();
+            return;
+          }
+
+          // Cursor movement
+          if (key.name === 'left') {
+            key.meta ? editor.moveWordLeft() : editor.moveLeft();
+            redraw();
+            return;
+          }
+
+          if (key.name === 'right') {
+            key.meta ? editor.moveWordRight() : editor.moveRight();
+            redraw();
+            return;
+          }
+
+          if (key.name === 'up') {
+            if (editor.lineCount > 1) {
+              editor.moveUp();
+              redraw();
+            } else {
+              // History navigation
+              if (histIdx === -1) savedDraft = editor.text;
+              if (histIdx < inputHistory.length - 1) {
+                histIdx++;
+                editor.setContent(inputHistory[inputHistory.length - 1 - histIdx]);
+                redraw();
+              }
+            }
+            return;
+          }
+
+          if (key.name === 'down') {
+            if (editor.lineCount > 1) {
+              editor.moveDown();
+              redraw();
+            } else if (histIdx >= 0) {
+              histIdx--;
+              editor.setContent(histIdx < 0 ? savedDraft : inputHistory[inputHistory.length - 1 - histIdx]);
+              redraw();
+            }
+            return;
+          }
+
+          if (key.name === 'home' || (key.ctrl && key.name === 'a')) {
+            editor.moveToLineStart();
+            redraw();
+            return;
+          }
+
+          if (key.name === 'end' || (key.ctrl && key.name === 'e')) {
+            editor.moveToLineEnd();
+            redraw();
+            return;
+          }
+
+          if (key.ctrl && key.name === 'u') { editor.deleteToLineStart(); redraw(); return; }
+          if (key.ctrl && key.name === 'k') { editor.deleteToLineEnd();   redraw(); return; }
+          if (key.ctrl && key.name === 'w') { editor.moveWordLeft(); editor.deleteToLineEnd(); redraw(); return; }
+
+          // Printable characters
+          if (_str && _str.length > 0 && !key.ctrl && !key.meta) {
+            for (const ch of _str) {
+              if (ch.charCodeAt(0) >= 32) editor.insert(ch);
+            }
+            redraw();
+          }
+        };
+
+        // ---- Initial draw -----------------------------------------------
+        process.stdout.write('\n' + getSeparator() + '\n');
+        drawnRows = 0;
+        redraw();
+
+        process.stdin.on('keypress', onKeypress);
       });
+    };
 
     // -------------------------------------------------------------------
     // Global spinner — shared across the session
@@ -451,10 +627,10 @@ const startChat = async (options: { provider?: string }) => {
     // -------------------------------------------------------------------
 
     /**
-     * Interactive /settings menu. Pauses readline while inquirer owns stdin.
+     * Interactive /settings menu. Raw mode is always OFF when this runs
+     * (collectInput has already returned), so inquirer owns stdin cleanly.
      */
     const runSettings = async (): Promise<void> => {
-      rl.pause();
       try {
         const currentProvider = String(config.get('provider'));
         const currentModel = String(config.get('model'));
@@ -521,8 +697,9 @@ const startChat = async (options: { provider?: string }) => {
           config.set('autoConfirmTools', value);
           console.log(chalk.green(`\n  ${figures.tick} Auto-confirm → ${value ? 'on' : 'off'}\n`));
         }
-      } finally {
-        rl.resume();
+      } catch (err: unknown) {
+        const msg = err instanceof Error ? err.message : String(err);
+        console.error(chalk.red(`\n  ${figures.cross} Settings error: ${msg}\n`));
       }
     };
 
@@ -530,27 +707,49 @@ const startChat = async (options: { provider?: string }) => {
     // Agent + tool registration
     // -------------------------------------------------------------------
     /**
-     * HITL confirmation using the existing readline interface directly.
+     * HITL confirmation — single keypress (y/n/Enter), raw mode.
      *
-     * Why not inquirer? inquirer creates its own readline interface on the same
-     * stdin. When it finishes, Node.js can close or disturb our persistent `rl`,
-     * causing ERR_USE_AFTER_CLOSE on the next rl.prompt() call. Using `rl`
-     * directly avoids any two-readline conflict entirely.
+     * Raw mode is enabled just for this prompt, then disabled immediately.
+     * No readline interface involved; no stdin conflict possible.
+     * Pressing 'y' confirms instantly; 'n', Enter, or Esc denies.
      */
     const hitlConfirm = (toolName: string, message?: string): Promise<boolean> => {
-      globalSpinner.stop(); // clear spinner so the question is readable
-      const question =
+      globalSpinner.stop();
+      process.stdout.write(
         '\n' +
-        chalk.yellow(`  ${figures.warning}  ${message ?? `Allow agent to run "${toolName}"?`}`) +
-        chalk.dim('  [y/N] ');
-      process.stdout.write(question);
+          chalk.yellow(`  ${figures.warning}  ${message ?? `Allow agent to run "${toolName}"?`}`) +
+          chalk.dim('  [y/N] '),
+      );
+
+      if (!process.stdin.isTTY) {
+        process.stdout.write('n\n');
+        return Promise.resolve(false);
+      }
 
       return new Promise<boolean>((resolve) => {
-        rl.once('line', (line) => {
-          const ans = line.trim().toLowerCase();
-          resolve(ans === 'y' || ans === 'yes');
-        });
-        rl.resume();
+        process.stdin.setRawMode(true);
+
+        const onKey = (_str: string | undefined, key: readline.Key) => {
+          if (!key) return;
+          const name = key.name?.toLowerCase() ?? '';
+
+          if (name === 'y') {
+            done(true, 'y');
+          } else if (name === 'n' || name === 'return' || name === 'enter' || name === 'escape') {
+            done(false, 'n');
+          } else if (key.ctrl && name === 'c') {
+            done(false, '');
+          }
+        };
+
+        const done = (result: boolean, echo: string): void => {
+          process.stdin.removeListener('keypress', onKey);
+          process.stdin.setRawMode(false);
+          process.stdout.write(echo + '\n');
+          resolve(result);
+        };
+
+        process.stdin.on('keypress', onKey);
       });
     };
 
@@ -636,19 +835,16 @@ const startChat = async (options: { provider?: string }) => {
       if (isAgentRunning) {
         ctrlCDuringRun++;
         if (ctrlCDuringRun >= 2) {
-          // Second Ctrl+C while running → cancel
           isAgentRunning = false;
           globalSpinner.stop();
           process.stdout.write('\n' + chalk.yellow(`${figures.warning} Cancelled.\n`));
         } else {
-          // First Ctrl+C while running → hint only, do not cancel yet
           process.stdout.write('\n' + chalk.dim('(Ctrl+C again to cancel)\n'));
         }
         return;
       }
       // Idle: single Ctrl+C exits immediately
       process.stdout.write(chalk.dim(`\n${figures.tick} Goodbye!\n\n`));
-      rl.close();
       process.exit(0);
     });
 
@@ -667,7 +863,7 @@ const startChat = async (options: { provider?: string }) => {
       const lowerInput = trimmedInput.toLowerCase();
 
       // ---- Built-in commands ------------------------------------------
-      if (lowerInput === 'exit' || lowerInput === 'quit') {
+      if (lowerInput === 'exit' || lowerInput === 'quit' || lowerInput === '/exit' || lowerInput === '/quit') {
         process.stdout.write(chalk.dim(`\n${figures.tick} Goodbye!\n\n`));
         break;
       }
@@ -687,8 +883,8 @@ const startChat = async (options: { provider?: string }) => {
         console.log(`  ${chalk.green('/resume')}    Load a previously exported session`);
         console.log(`  ${chalk.green('/settings')}  Change provider, model, or preferences`);
         console.log(`  ${chalk.green('exit')}       Quit Pistachio`);
-        console.log(chalk.dim('\n  Tip: end a line with \\ to continue on the next line\n'));
-        console.log(chalk.dim("  Tip: use @path/to/file to inline a file's content\n"));
+        console.log(chalk.dim('\n  Tip: Shift+Enter for a new line · Enter to submit'));
+        console.log(chalk.dim("  Tip: @path/to/file inlines a file · @https://... inlines a URL\n"));
         continue;
       }
 
@@ -768,7 +964,6 @@ const startChat = async (options: { provider?: string }) => {
         if (jsonFiles.length === 0) {
           console.log(chalk.dim('\n  No saved sessions found. Use /export to save one.\n'));
         } else {
-          rl.pause();
           try {
             const { chosen } = await inquirer.prompt<{ chosen: string }>([
               {
@@ -811,8 +1006,6 @@ const startChat = async (options: { provider?: string }) => {
           } catch (err: unknown) {
             const msg = err instanceof Error ? err.message : String(err);
             console.error(chalk.red(`\n  ${figures.cross} Resume failed: ${msg}\n`));
-          } finally {
-            rl.resume();
           }
         }
         continue;
@@ -930,7 +1123,6 @@ const startChat = async (options: { provider?: string }) => {
       isAgentRunning = false;
     }
 
-    rl.close();
     process.exit(0);
   } catch (error: unknown) {
     displayError(error, 'Fatal startup error');
