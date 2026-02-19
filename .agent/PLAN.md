@@ -2,7 +2,7 @@
 
 Updated at the end of every sprint to reflect reality, not aspirations.
 
-**Current version:** `0.1.2` · **Patch increments each sprint**
+**Current version:** `0.1.3` · **Patch increments each sprint**
 
 ---
 
@@ -111,10 +111,42 @@ TDD raw-mode input: `LineEditor` (31 tests), `collectInput` via `setRawMode`, Sh
 | 4 | Single-keypress HITL confirmation | ✅ |
 | 5 | Remove readline interface dependency | ✅ |
 
-## 📝 Sprint 6 — Next
+### Sprint 6 — v0.1.3
+
+Slash-command menu: type `/` on empty line → inline command picker (claude-code / gemini-cli style). `slash-commands.ts` extracted (19 tests). `↑↓` navigate, `Enter`/`Tab` select, `Esc` dismiss.
+
+---
+
+## 📝 Sprint 6 — Done ✅
+
+| # | Item | Status |
+|---|---|---|
+| 1 | `slash-commands.ts` — registry + `filterSlashCommands` + `shouldShowSlashMenu` | ✅ |
+| 2 | 19 unit tests for slash-commands (TDD) | ✅ |
+| 3 | Menu state + rendering in `collectInput` | ✅ |
+| 4 | `↑↓` navigate · `Enter`/`Tab` select · `Esc`/`Ctrl+C` dismiss | ✅ |
+
+### Sprint 7 — v0.1.4
+
+7 new actuation tools: `search_files`, `find_files`, `patch_file`, `get_file_info`, `create_directory`, `move_file`, `delete_file`. 31 new tests. 118 total green.
+
+---
+
+## 📝 Sprint 7 — Done ✅
+
+| # | Item | Status |
+|---|---|---|
+| 1 | `search_files` — regex grep, .gitignore-aware | ✅ |
+| 2 | `find_files` — glob discovery | ✅ |
+| 3 | `patch_file` — surgical exact find/replace | ✅ |
+| 4 | `get_file_info` — stat + line count | ✅ |
+| 5 | `create_directory` / `move_file` / `delete_file` | ✅ |
+| 6 | TDD: 31 new tests | ✅ |
+
+## 📝 Sprint 8 — Next
 
 | # | Item | Priority |
 |---|---|---|
 | 1 | Plugin system — load custom tools from `.agent/tools/` | Medium |
-| 2 | Conversation branching / fork | Low |
-| 3 | `@mention` auto-complete (Tab to list files/URLs) | Medium |
+| 2 | `@mention` auto-complete (Tab while typing `@`) | Medium |
+| 3 | Conversation branching / fork | Low |

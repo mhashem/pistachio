@@ -1,0 +1,53 @@
+/**
+ * Slash-command registry and menu helpers.
+ *
+ * Extracted from cli.ts so the filter / trigger logic can be unit-tested
+ * independently of terminal I/O.
+ */
+
+export interface SlashCommand {
+  readonly name: string;
+  readonly description: string;
+}
+
+/** All available in-session slash commands, in display order. */
+export const SLASH_COMMANDS: ReadonlyArray<SlashCommand> = [
+  {name: '/clear',    description: 'Clear the terminal'},
+  {name: '/export',   description: 'Save session to .agent/sessions/'},
+  {name: '/help',     description: 'Show available commands'},
+  {name: '/history',  description: 'Show conversation history'},
+  {name: '/resume',   description: 'Load a previous session'},
+  {name: '/settings', description: 'Change provider, model, or preferences'},
+];
+
+/** Visual width of the widest command name — used to align descriptions. */
+export const CMD_NAME_WIDTH = Math.max(...SLASH_COMMANDS.map((c) => c.name.length));
+
+/**
+ * Returns the subset of commands whose name starts with `prefix`
+ * (case-insensitive).
+ *
+ * @param commands - source list to filter (defaults to SLASH_COMMANDS)
+ * @param prefix   - the text the user has typed so far (e.g. "/cl")
+ */
+export function filterSlashCommands(
+  commands: ReadonlyArray<SlashCommand>,
+  prefix: string,
+): SlashCommand[] {
+  return commands.filter((cmd) =>
+    cmd.name.startsWith(prefix.toLowerCase()),
+  ) as SlashCommand[];
+}
+
+/**
+ * Returns true when the buffer content and line-count should trigger the
+ * slash-command menu.
+ *
+ * Conditions:
+ *   • Single line (no Shift+Enter newlines in buffer)
+ *   • Starts with "/"
+ *   • No spaces (once the user adds a space the menu is no longer relevant)
+ */
+export function shouldShowSlashMenu(text: string, lineCount: number): boolean {
+  return lineCount === 1 && text.startsWith('/') && !text.includes(' ');
+}

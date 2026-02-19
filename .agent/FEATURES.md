@@ -71,6 +71,13 @@ Updated at the end of every sprint.
 | `list_directory`    | ✅    | sandboxed, blocked paths excluded                      |
 | `run_shell_command` | HITL | confirm shows exact command                            |
 | `web_fetch`         | ✅    | https/http; 5 redirects; 50k truncation; 15s timeout   |
+| `search_files`      | ✅    | regex grep; `file:line:content`; .gitignore-aware; max 100 results |
+| `find_files`        | ✅    | glob discovery (`**/*.ts`); .gitignore-aware; max 500 results |
+| `patch_file`        | HITL | exact find/replace; fails if not found or ambiguous |
+| `get_file_info`     | ✅    | stat + line count; use before reading large files |
+| `create_directory`  | HITL | mkdir -p within workspace |
+| `move_file`         | HITL | rename/move; creates destination parents |
+| `delete_file`       | HITL | files only; refuses directories |
 
 ---
 

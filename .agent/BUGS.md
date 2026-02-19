@@ -249,7 +249,19 @@ These four bugs predate the current development session and are documented in fu
 
 ---
 
-*Last updated: 2026-02-19 · 11 bugs tracked · 11 resolved · 0 open*
+*Last updated: 2026-02-19 · 12 bugs tracked · 12 resolved · 0 open*
+
+---
+
+## BUG-012 · Slash-command menu reprints on ↑/↓ navigation
+
+**Date:** 2026-02-19 · **Severity:** High — visible corruption · **Fixed in:** v0.1.3 patch
+
+**Symptoms:** Pressing ↑ or ↓ while the slash-command menu was open caused the entire menu to be appended below itself on every keystroke, producing a growing stack of duplicates.
+
+**Root Cause:** `redraw()` clears the previously drawn area by first moving UP to row 0. The code used `readline.moveCursor(process.stdout, 0, -(drawnRows - 1))`, assuming the cursor was at the *bottom* of the drawn area. But `redraw()` always ends by repositioning the cursor to the *input row* (row 0 for single-line input). On the next call, the cursor was already at row 0 — moving up `drawnRows - 1` more rows went above the drawn area entirely. The old menu was never erased.
+
+**Fix:** Added `prevCursorRow` to track where `redraw()` last placed the terminal cursor. The clearing phase now moves up by `prevCursorRow` (not `drawnRows - 1`) to correctly reach row 0 of the drawn area before erasing.
 
 ---
 

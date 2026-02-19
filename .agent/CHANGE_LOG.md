@@ -2,6 +2,123 @@
 
 ---
 
+## v0.1.4 — Sprint 7: Expanded tool suite (7 new tools)
+**Date:** 2026-02-19
+
+### New tools
+
+| Tool | Safe | Purpose |
+|---|---|---|
+| `search_files` | ✅ | Regex grep across workspace files — returns `file:line:content` matches |
+| `find_files` | ✅ | Glob-based file discovery (`**/*.ts`, `src/**/index.*`) |
+| `patch_file` | HITL | Surgical exact find-and-replace — fails if old_content not found or ambiguous |
+| `get_file_info` | ✅ | Stat + line count — lets LLM check size before reading large files |
+| `create_directory` | HITL | `mkdir -p` within workspace |
+| `move_file` | HITL | Rename / move file or directory; creates destination parents |
+| `delete_file` | HITL | Delete a single file; refuses directories |
+
+**Why these tools?**
+
+- **`search_files`** is the highest-leverage addition: without it the LLM must `list_directory` + `read_file` on every candidate file. With it, one call finds all usages of a symbol, all TODO comments, or all imports of a module.
+- **`patch_file`** closes the gap with `claude-code`'s Edit tool — surgical edits without rewriting 500-line files. It verifies `old_content` exists exactly once before writing, preventing silent no-ops.
+- **`get_file_info`** lets the LLM make informed decisions: check a file is 3,000 lines before reading it, or confirm a directory exists before listing it.
+- **`find_files`** replaces the clunky "list root, recurse into each dir" pattern.
+
+**New files**
+- `src/tools/search.ts` — `SearchFilesTool`, `FindFilesTool`
+- `src/tools/file-system.ts` — extended with 5 new classes
+
+**Tests:** 31 new cases across `search.test.ts` (13) and `file-system.test.ts` (18 new). 118 total, all green.
+
+---
+
+## v0.1.3 patch — Fix: menu reprints on ↑/↓ navigation (menu_glitch)
+**Date:** 2026-02-19
+
+**Symptom:** Pressing ↑ or ↓ to navigate the slash-command menu caused the menu to be appended below the existing menu instead of redrawing in place — producing a growing stack of duplicate menus.
+
+**Root cause**
+The `redraw()` clearing phase opened with:
+```typescript
+if (drawnRows > 1) readline.moveCursor(process.stdout, 0, -(drawnRows - 1));
+```
+This assumed the terminal cursor was at the **bottom** of the drawn area (row `drawnRows - 1`). But `redraw()` always ends by moving the cursor back up to the **input row** (`cursorRow`, which is 0 for single-line input). So on the next call, the cursor was already at row 0 — and moving up `drawnRows - 1` more rows put it *above* the drawn area entirely. The old menu content was never erased, and the new menu was drawn on fresh lines below.
+
+**Fix**
+Track `prevCursorRow` — the row within the drawn area where `redraw()` last placed the terminal cursor. Use that for the upward correction at the start of each clear pass:
+
+```typescript
+// Before fix — assumed cursor at bottom:
+if (drawnRows > 1) readline.moveCursor(process.stdout, 0, -(drawnRows - 1));
+
+// After fix — moves from actual cursor position to top of drawn area:
+if (prevCursorRow > 0) readline.moveCursor(process.stdout, 0, -prevCursorRow);
+```
+
+`prevCursorRow` is saved at the end of every `redraw()` call:
+```typescript
+prevCursorRow = cursorRow; // record where cursor sits in drawn area
+```
+
+This also correctly handles multi-line input where the editor cursor can be mid-buffer.
+
+---
+
+## v0.1.3 — Slash-command menu (Claude Code / Gemini CLI style)
+**Date:** 2026-02-19
+
+### Feature
+
+Typing `/` on an **empty input line** now opens an interactive command picker inline below the prompt — exactly as in `claude-code` and `gemini-cli`.
+
+```
+──────────────────────────────────────────────────────
+❯ /cl
+  ❯ /clear      Clear the terminal
+    /close      (no match)
+
+  ↑ ↓ navigate · Enter/Tab select · Esc dismiss
+```
+
+**Behaviour:**
+
+| Action | Result |
+|---|---|
+| Type `/` on empty line | Menu opens showing all 6 commands |
+| Type more (e.g. `/h`) | Menu filters to matching commands |
+| `↑` / `↓` | Navigate the highlighted item (wraps) |
+| `Enter` or `Tab` | Select highlighted command and execute it |
+| `Esc` or `Ctrl+C` | Dismiss menu, keep typed text |
+| Type a space or `Shift+Enter` | Menu closes (no longer in command context) |
+| Delete back past `/` | Menu closes |
+
+**Visual design:** matches the Claude Code aesthetic — `❯` indicator on the selected row in green/bold, command name padded to align descriptions, all in `chalk.dim` grey for unselected items. The cursor stays on the input row while the menu is drawn below it.
+
+### Architecture
+
+New file **`src/core/slash-commands.ts`** (pure, no I/O):
+- `SLASH_COMMANDS` — typed registry of all commands
+- `CMD_NAME_WIDTH` — max name length for alignment
+- `filterSlashCommands(commands, prefix)` — case-insensitive filter
+- `shouldShowSlashMenu(text, lineCount)` — trigger predicate
+
+**`src/cli.ts`** additions inside `collectInput`:
+- `menuActive`, `menuItems`, `menuSelectedIdx` state variables
+- `syncMenu()` — called after every buffer mutation to recompute filtered list
+- `redraw()` extended to draw menu rows below the input; cursor repositioning accounts for all drawn rows (input + menu)
+- Keypress handler updated: `↑`/`↓` navigate menu when active; `Enter`/`Tab` submit selected; `Esc`/`Ctrl+C` dismiss
+
+### Tests
+
+**`src/core/__tests__/slash-commands.test.ts`** (new — 19 cases):
+- Registry integrity (names, descriptions, `CMD_NAME_WIDTH`)
+- `filterSlashCommands`: all commands, prefix match, exact match, no match, case-insensitivity, custom list
+- `shouldShowSlashMenu`: trigger on `/`, `/cl`, full name; no-trigger on space, empty, multi-line, non-slash
+
+**87 tests / 8 suites — all green.**
+
+---
+
 ## v0.1.2 — Raw-mode input: Delete key, right arrow, Shift+Enter
 **Date:** 2026-02-19
 **Approach:** TDD — tests written RED before implementation, then GREEN after.
