@@ -1,4 +1,4 @@
-import {ProjectContext, Skill} from '../types/agent';
+import { ProjectContext, Skill } from '../types/agent';
 
 export class PromptBuilder {
   buildSystemPrompt(context: ProjectContext, skills: Skill[]): string {

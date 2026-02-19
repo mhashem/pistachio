@@ -1,9 +1,9 @@
-import {LLMProvider, Message, ToolDefinition} from '../types/provider.js';
-import {Tool} from '../types/tools.js';
-import {ProjectContext, Skill} from '../types/agent.js';
-import {PromptBuilder} from './prompt-builder.js';
-import {logger} from './logger.js';
-import {TokenManager} from './token-manager.js';
+import { LLMProvider, Message, ToolDefinition } from '../types/provider.js';
+import { Tool } from '../types/tools.js';
+import { ProjectContext, Skill } from '../types/agent.js';
+import { PromptBuilder } from './prompt-builder.js';
+import { logger } from './logger.js';
+import { TokenManager } from './token-manager.js';
 
 const MAX_TOKENS = 100000;
 
@@ -31,23 +31,15 @@ export class AgentCore {
     private provider: LLMProvider,
     private context: ProjectContext,
     private skills: Skill[],
-    private onToolConfirmation?: (toolName: string, args: any, message?: string) => Promise<boolean>,
+    private onToolConfirmation?: (
+      toolName: string,
+      args: any,
+      message?: string,
+    ) => Promise<boolean>,
   ) {
     const systemPrompt = this.promptBuilder.buildSystemPrompt(this.context, this.skills);
-    this.messages.push({role: 'system', content: systemPrompt});
+    this.messages.push({ role: 'system', content: systemPrompt });
     logger.debug('AgentCore initialized with system prompt');
-  }
-
-  private truncateToolOutput(raw: unknown, toolName: string): string {
-    const str = typeof raw === 'string' ? raw : JSON.stringify(raw);
-    if (str.length <= MAX_TOOL_OUTPUT) return str;
-    logger.debug(
-      `Tool output truncated for ${toolName}: ${str.length} → ${MAX_TOOL_OUTPUT} chars`,
-    );
-    return (
-      str.slice(0, MAX_TOOL_OUTPUT) +
-      `\n\n[Output truncated — ${str.length.toLocaleString()} chars total, showing first ${MAX_TOOL_OUTPUT.toLocaleString()}]`
-    );
   }
 
   registerTool(tool: Tool) {
@@ -57,7 +49,7 @@ export class AgentCore {
 
   async chat(userInput: string): Promise<string> {
     logger.info(`User: ${userInput}`);
-    this.messages.push({role: 'user', content: userInput});
+    this.messages.push({ role: 'user', content: userInput });
 
     let prunedMessages = this.tokenManager.pruneMessages(this.messages, MAX_TOKENS);
     let response = await this.provider.blockingResponse(prunedMessages, this.getToolDefinitions());
@@ -66,7 +58,9 @@ export class AgentCore {
     while (response.toolCalls && response.toolCalls.length > 0) {
       toolIterations++;
       if (toolIterations > MAX_TOOL_ITERATIONS) {
-        logger.error(`Max tool iterations (${MAX_TOOL_ITERATIONS}) reached — breaking loop to prevent hang.`);
+        logger.error(
+          `Max tool iterations (${MAX_TOOL_ITERATIONS}) reached — breaking loop to prevent hang.`,
+        );
         break;
       }
 
@@ -85,8 +79,14 @@ export class AgentCore {
         if (tool) {
           try {
             if (!tool.isSafe && this.onToolConfirmation) {
-              const message = tool.confirmMessage ? tool.confirmMessage(toolCall.arguments) : undefined;
-              const confirmed = await this.onToolConfirmation(toolCall.name, toolCall.arguments, message);
+              const message = tool.confirmMessage
+                ? tool.confirmMessage(toolCall.arguments)
+                : undefined;
+              const confirmed = await this.onToolConfirmation(
+                toolCall.name,
+                toolCall.arguments,
+                message,
+              );
               if (!confirmed) {
                 logger.info(`Tool execution cancelled by user: ${toolCall.name}`);
                 this.messages.push({
@@ -99,7 +99,9 @@ export class AgentCore {
               }
             }
 
-            logger.info(`Executing tool: ${toolCall.name} with args: ${JSON.stringify(toolCall.arguments)}`);
+            logger.info(
+              `Executing tool: ${toolCall.name} with args: ${JSON.stringify(toolCall.arguments)}`,
+            );
             const result = await tool.execute(toolCall.arguments);
             this.messages.push({
               role: 'tool',
@@ -127,7 +129,7 @@ export class AgentCore {
 
     if (response.content) {
       logger.info(`Assistant: ${response.content}`);
-      this.messages.push({role: 'assistant', content: response.content});
+      this.messages.push({ role: 'assistant', content: response.content });
       return response.content;
     }
 
@@ -136,7 +138,7 @@ export class AgentCore {
 
   async *streamChat(userInput: string): AsyncIterable<string> {
     logger.info(`User (stream): ${userInput}`);
-    this.messages.push({role: 'user', content: userInput});
+    this.messages.push({ role: 'user', content: userInput });
 
     let prunedMessages = this.tokenManager.pruneMessages(this.messages, MAX_TOKENS);
     let response = await this.provider.blockingResponse(prunedMessages, this.getToolDefinitions());
@@ -145,7 +147,9 @@ export class AgentCore {
     while (response.toolCalls && response.toolCalls.length > 0) {
       toolIterations++;
       if (toolIterations > MAX_TOOL_ITERATIONS) {
-        logger.error(`Max tool iterations (${MAX_TOOL_ITERATIONS}) reached — breaking loop to prevent hang.`);
+        logger.error(
+          `Max tool iterations (${MAX_TOOL_ITERATIONS}) reached — breaking loop to prevent hang.`,
+        );
         break;
       }
 
@@ -163,8 +167,14 @@ export class AgentCore {
         if (tool) {
           try {
             if (!tool.isSafe && this.onToolConfirmation) {
-              const message = tool.confirmMessage ? tool.confirmMessage(toolCall.arguments) : undefined;
-              const confirmed = await this.onToolConfirmation(toolCall.name, toolCall.arguments, message);
+              const message = tool.confirmMessage
+                ? tool.confirmMessage(toolCall.arguments)
+                : undefined;
+              const confirmed = await this.onToolConfirmation(
+                toolCall.name,
+                toolCall.arguments,
+                message,
+              );
               if (!confirmed) {
                 logger.info(`Tool execution cancelled by user: ${toolCall.name}`);
                 this.messages.push({
@@ -203,14 +213,17 @@ export class AgentCore {
 
     let fullContent = '';
     prunedMessages = this.tokenManager.pruneMessages(this.messages, MAX_TOKENS);
-    for await (const chunk of this.provider.streamResponse(prunedMessages, this.getToolDefinitions())) {
+    for await (const chunk of this.provider.streamResponse(
+      prunedMessages,
+      this.getToolDefinitions(),
+    )) {
       fullContent += chunk;
       yield chunk;
     }
 
     if (fullContent) {
       logger.info(`Assistant (stream): ${fullContent}`);
-      this.messages.push({role: 'assistant', content: fullContent});
+      this.messages.push({ role: 'assistant', content: fullContent });
     }
   }
 
@@ -226,6 +239,16 @@ export class AgentCore {
     const system = this.messages.find((m) => m.role === 'system');
     this.messages = system ? [system, ...messages] : [...messages];
     logger.debug(`History loaded: ${messages.length} messages restored`);
+  }
+
+  private truncateToolOutput(raw: unknown, toolName: string): string {
+    const str = typeof raw === 'string' ? raw : JSON.stringify(raw);
+    if (str.length <= MAX_TOOL_OUTPUT) return str;
+    logger.debug(`Tool output truncated for ${toolName}: ${str.length} → ${MAX_TOOL_OUTPUT} chars`);
+    return (
+      str.slice(0, MAX_TOOL_OUTPUT) +
+      `\n\n[Output truncated — ${str.length.toLocaleString()} chars total, showing first ${MAX_TOOL_OUTPUT.toLocaleString()}]`
+    );
   }
 
   private getToolDefinitions(): ToolDefinition[] {

@@ -11,12 +11,17 @@ Guided workflow for implementing new features or refactoring existing ones in th
 ### Instructions
 
 1. **Check Plan**: Read `PLAN.md` to see if the feature is part of an existing roadmap.
-2. **Initialize Plan**: If the feature is not in `PLAN.md`, create a new section or a separate document detailing the implementation steps.
-3. **Adhere to Architecture**: Follow the specifications in `ARCHITECTURE.md`. Ensure strict separation between `core`, `providers`, and `tools`.
+2. **Initialize Plan**: If the feature is not in `PLAN.md`, create a new section or a separate document detailing the
+   implementation steps.
+3. **Adhere to Architecture**: Follow the specifications in `ARCHITECTURE.md`. Ensure strict separation between `core`,
+   `providers`, and `tools`.
 4. **CLI UX Patterns**: When modifying `src/cli.ts`, respect these production patterns:
-    * **Input**: Use the persistent `readline.Interface` (`rl`) with `rl.setPrompt(chalk.green.bold('❯ '))`. Never create a new readline per turn — history lives on the shared instance.
-    * **Spinner safety**: Use the `GlobalSpinner` singleton. Tool wrappers must call `globalSpinner.stop()` before starting their own `ora` instance, and restart it after, to prevent concurrent spinner TTY conflicts.
-    * **Loop**: The main chat loop is `while (true)` — never recursive. Break on `null` input (EOF) or `exit`/`quit` commands.
+    * **Input**: Use the persistent `readline.Interface` (`rl`) with `rl.setPrompt(chalk.green.bold('❯ '))`. Never
+      create a new readline per turn — history lives on the shared instance.
+    * **Spinner safety**: Use the `GlobalSpinner` singleton. Tool wrappers must call `globalSpinner.stop()` before
+      starting their own `ora` instance, and restart it after, to prevent concurrent spinner TTY conflicts.
+    * **Loop**: The main chat loop is `while (true)` — never recursive. Break on `null` input (EOF) or `exit`/`quit`
+      commands.
     * **Response prefix**: Use `chalk.red.bold('✦ Pistachio')` as the agent response header.
     * **Timing**: Always print `chalk.dim(\`  Worked for ${elapsed}s\`)` after each response.
 5. **Test-Driven Development**:
@@ -61,7 +66,8 @@ Instructions for extending the system with a new Large Language Model provider.
 1. **Interface Alignment**: Ensure the new provider implements the `LLMProvider` interface from `src/types/provider.ts`.
 2. **SDK Integration**: Install the necessary official SDK.
 3. **Implementation**: Create the provider in `src/providers/`. Implement both `blockingResponse` and `streamResponse`.
-4. **CLI Registration**: Update `src/cli.ts` — add the provider name to the `if/else` chain in `startChat`. Match existing error/config patterns.
+4. **CLI Registration**: Update `src/cli.ts` — add the provider name to the `if/else` chain in `startChat`. Match
+   existing error/config patterns.
 5. **Config**: Update `src/core/config.ts` if specific configuration keys are required for the new provider.
 
 ---
@@ -81,7 +87,8 @@ Step-by-step guide for adding a new workspace tool to the agent's capabilities.
     * Set `isSafe` (true for read-only, false for side-effects).
     * Implement `confirmMessage` if `isSafe` is false.
 3. **Path Validation**: If the tool interacts with the file system, always use the `validatePath` helper.
-4. **Register Tool**: In `src/cli.ts`, instantiate the tool and pass it to `registerToolWithFeedback`. This automatically integrates the `GlobalSpinner` stop/resume logic.
+4. **Register Tool**: In `src/cli.ts`, instantiate the tool and pass it to `registerToolWithFeedback`. This
+   automatically integrates the `GlobalSpinner` stop/resume logic.
 5. **Test**: Create a unit test in `src/tools/__tests__/` to verify the tool's execution and error handling.
 
 ---

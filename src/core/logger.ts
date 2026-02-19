@@ -5,7 +5,7 @@ import fs from 'fs';
 const logDir = path.join(process.cwd(), '.agent', 'logs');
 
 if (!fs.existsSync(logDir)) {
-  fs.mkdirSync(logDir, {recursive: true});
+  fs.mkdirSync(logDir, { recursive: true });
 }
 
 /**
@@ -17,7 +17,7 @@ export const logger = winston.createLogger({
   level: 'debug',
   format: winston.format.combine(
     winston.format.timestamp(),
-    winston.format.errors({stack: true}),
+    winston.format.errors({ stack: true }),
     winston.format.json(),
   ),
   transports: [

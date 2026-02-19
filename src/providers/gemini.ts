@@ -1,10 +1,10 @@
-import {LLMProvider, LLMResponse, Message, ToolCall, ToolDefinition} from '../types/provider';
-import {Content, GoogleGenerativeAI, Part} from '@google/generative-ai';
-import {logger} from '../core/logger';
+import { LLMProvider, LLMResponse, Message, ToolCall, ToolDefinition } from '../types/provider';
+import { Content, GoogleGenerativeAI } from '@google/generative-ai';
+import { logger } from '../core/logger';
 import * as https from 'https';
 import * as http from 'http';
-import {URL} from 'url';
-import {HttpsProxyAgent} from 'https-proxy-agent';
+import { URL } from 'url';
+import { HttpsProxyAgent } from 'https-proxy-agent';
 
 export class GeminiProvider implements LLMProvider {
   name = 'GeminiProvider';
@@ -30,7 +30,9 @@ export class GeminiProvider implements LLMProvider {
     this.proxy = proxy || process.env.HTTPS_PROXY || process.env.HTTP_PROXY;
 
     if (baseUrl) {
-      this.isVertex = baseUrl.includes('proxy.example.com') || baseUrl.includes('googleapis.com/v1/projects/');
+      this.isVertex =
+        baseUrl.includes('proxy.example.com') ||
+        baseUrl.includes('googleapis.com/v1/projects/');
       const [urlPart, queryPart] = baseUrl.split('?');
       this.queryParams = queryPart;
 
@@ -46,7 +48,7 @@ export class GeminiProvider implements LLMProvider {
     }
     const generativeModel = this.genAI.getGenerativeModel({
       model: this.model,
-      tools: tools && tools.length > 0 ? [{functionDeclarations: tools as any}] : undefined,
+      tools: tools && tools.length > 0 ? [{ functionDeclarations: tools as any }] : undefined,
     });
 
     const systemMessage = messages.find((m) => m.role === 'system');
@@ -83,13 +85,15 @@ export class GeminiProvider implements LLMProvider {
     };
   }
 
-  async* streamResponse(messages: Message[], tools?: ToolDefinition[]): AsyncIterable<string> {
+  async *streamResponse(messages: Message[], tools?: ToolDefinition[]): AsyncIterable<string> {
     if (this.baseUrl) {
-      throw new Error('Streaming is not yet supported for custom Gemini endpoints. Please set GEMINI_STREAMING=blocking');
+      throw new Error(
+        'Streaming is not yet supported for custom Gemini endpoints. Please set GEMINI_STREAMING=blocking',
+      );
     }
     const generativeModel = this.genAI.getGenerativeModel({
       model: this.model,
-      tools: tools && tools.length > 0 ? [{functionDeclarations: tools as any}] : undefined,
+      tools: tools && tools.length > 0 ? [{ functionDeclarations: tools as any }] : undefined,
     });
 
     const systemMessage = messages.find((m) => m.role === 'system');
@@ -128,11 +132,11 @@ export class GeminiProvider implements LLMProvider {
     };
 
     if (systemMessage) {
-      body.system_instruction = {parts: [{text: systemMessage.content}]};
+      body.system_instruction = { parts: [{ text: systemMessage.content }] };
     }
 
     if (tools && tools.length > 0) {
-      body.tools = [{function_declarations: tools}];
+      body.tools = [{ function_declarations: tools }];
     }
 
     const baseUrlStr = this.baseUrl as string;
@@ -227,17 +231,24 @@ export class GeminiProvider implements LLMProvider {
         requestOptions.agent = proxyAgent;
       }
 
-      const req = (parsedUrl.protocol === 'https:' ? https : http).request(requestOptions, (res) => {
-        let data = '';
-        res.on('data', (chunk) => (data += chunk));
-        res.on('end', () => {
-          if (res.statusCode && res.statusCode >= 200 && res.statusCode < 300) {
-            resolve(data);
-          } else {
-            reject(new Error(`Custom Gemini API Error: ${res.statusCode} ${res.statusMessage} - ${data}`));
-          }
-        });
-      });
+      const req = (parsedUrl.protocol === 'https:' ? https : http).request(
+        requestOptions,
+        (res) => {
+          let data = '';
+          res.on('data', (chunk) => (data += chunk));
+          res.on('end', () => {
+            if (res.statusCode && res.statusCode >= 200 && res.statusCode < 300) {
+              resolve(data);
+            } else {
+              reject(
+                new Error(
+                  `Custom Gemini API Error: ${res.statusCode} ${res.statusMessage} - ${data}`,
+                ),
+              );
+            }
+          });
+        },
+      );
 
       req.on('error', (e) => reject(e));
       req.write(options.body);
@@ -254,7 +265,7 @@ export class GeminiProvider implements LLMProvider {
           {
             functionResponse: {
               name: m.name!,
-              response: {result: m.content},
+              response: { result: m.content },
             },
           },
         ],
@@ -277,7 +288,7 @@ export class GeminiProvider implements LLMProvider {
     // Regular user or assistant text message
     return {
       role: m.role === 'assistant' ? 'model' : 'user',
-      parts: [{text: m.content}],
+      parts: [{ text: m.content }],
     };
   }
 }

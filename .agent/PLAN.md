@@ -7,6 +7,7 @@ Updated at the end of every sprint to reflect reality, not aspirations.
 ---
 
 ## Phase 1: Foundation ✅ DONE
+
 - [x] LLM-agnostic `LLMProvider` — `GeminiProvider`, `OpenAIProvider`, `ClaudeProvider`, `MockProvider`
 - [x] Persistent config (`conf`) — API keys, model, provider, TLS, proxy
 - [x] File-only logging (`winston`) → `.agent/logs/debug.log` (5 MB / 5 files)
@@ -14,6 +15,7 @@ Updated at the end of every sprint to reflect reality, not aspirations.
 - [x] Unit tests (`vitest`) — 35 tests / 6 suites
 
 ## Phase 2: UX/UI ✅ DONE
+
 - [x] Real-time streaming + blocking mode
 - [x] Markdown + syntax highlighting in terminal
 - [x] Gradient ASCII banner
@@ -26,24 +28,28 @@ Updated at the end of every sprint to reflect reality, not aspirations.
 - [x] Dotenv quiet mode + session header
 
 ## Phase 3: Context & Skills ✅ DONE
+
 - [x] `js-tiktoken` token counting; atomic group sliding-window pruning
 - [x] Workspace file-tree indexing (`.gitignore` respected)
 - [x] Dynamic system prompt injection
 - [x] Skill parsing (`SKILLS.md` → `Skill[]`)
 
 ## Phase 4: Safety & Security ✅ DONE
+
 - [x] HITL via direct `rl.once('line')` — no two-readline stdin conflict
 - [x] Path sandboxing + blocked internal paths (`.agent/logs/`, `.agent/sessions/`)
 - [x] `MAX_TOOL_ITERATIONS = 10` anti-loop guard
 - [x] `assistant(tool_calls)` message ordering fix (OpenAI/Gemini/Claude)
 
 ## Phase 5: Distribution & Polish ✅ DONE
+
 - [x] First-run onboarding wizard
 - [x] `/settings` in-chat command
 - [x] `web_fetch` tool
 - [x] `ClaudeProvider`
 
 ## Phase 6: Power Features ✅ DONE (Sprint 3)
+
 - [x] `@file` mention expansion
 - [x] Multi-line input
 - [x] `/export` — session save to `.agent/sessions/`
@@ -53,39 +59,46 @@ Updated at the end of every sprint to reflect reality, not aspirations.
 ## 📝 Sprint History
 
 ### Sprint 1 — Production CLI Overhaul
+
 `readline` prompt, `GlobalSpinner`, iterative loop, error handling, SIGINT, logger file-only, dotenv quiet.
 
 ### Sprint 2 — Phase 5 Features
+
 `/settings`, onboarding wizard, `web_fetch`, `ClaudeProvider`, 35 tests.
 
 ### Hotfix 1 — tool_calls ordering (v0.2.7)
+
 `assistant(tool_calls)` message persistence; OpenAI/Gemini wire format; atomic TokenManager pruning.
 
 ### Hotfix 2 — infinite hang + readline crash (v0.2.8)
+
 `.agent/logs/` blocked; `MAX_TOOL_ITERATIONS`; inquirer HITL replaced with direct readline.
 
 ### Sprint 3 — v0.1.0
+
 Multi-line input (`\` continuation), `@file` expansion, `/export`, `.agent/sessions/` blocked.
 
 ### Sprint 4 — v0.1.1
-Tool output truncation (`MAX_TOOL_OUTPUT`), `@url` mentions, session resume (`/resume` + JSON sidecar), `AgentCore.loadHistory()`, full doc sync.
+
+Tool output truncation (`MAX_TOOL_OUTPUT`), `@url` mentions, session resume (`/resume` + JSON sidecar),
+`AgentCore.loadHistory()`, full doc sync.
 
 ---
 
 ## 📝 Sprint 4 — Done ✅
 
-| # | Item | Status |
-|---|---|---|
-| 1 | Tool output truncation (`MAX_TOOL_OUTPUT = 20k`) | ✅ |
-| 2 | `@url` mention — inline fetched web content | ✅ |
-| 3 | Session resume (`/resume`) + JSON sidecar in `/export` | ✅ |
-| 4 | `AgentCore.loadHistory()` method | ✅ |
-| 5 | FEATURES.md + PLAN.md fully synced | ✅ |
+| # | Item                                                   | Status |
+|---|--------------------------------------------------------|--------|
+| 1 | Tool output truncation (`MAX_TOOL_OUTPUT = 20k`)       | ✅      |
+| 2 | `@url` mention — inline fetched web content            | ✅      |
+| 3 | Session resume (`/resume`) + JSON sidecar in `/export` | ✅      |
+| 4 | `AgentCore.loadHistory()` method                       | ✅      |
+| 5 | FEATURES.md + PLAN.md fully synced                     | ✅      |
 
 ## 📝 Sprint 5 — Planned
 
-| # | Item | Priority |
-|---|---|---|
-| 1 | Plugin system — load custom tools from `.agent/tools/` | Medium |
-| 2 | `@url` if not in Sprint 4 | Medium |
-| 3 | Conversation branching / fork | Low |
+| # | Item                                                   | Priority |
+|---|--------------------------------------------------------|----------|
+| 1 | Plugin system — load custom tools from `.agent/tools/` | Medium   |
+| 2 | `@url` if not in Sprint 4                              | Medium   |
+| 3 | Conversation branching / fork                          | Low      |

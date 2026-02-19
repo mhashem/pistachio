@@ -1,7 +1,7 @@
-import {beforeEach, describe, expect, it, vi} from 'vitest';
-import {AgentCore} from '../agent.js';
-import {LLMProvider} from '../../types/provider.js';
-import {Tool} from '../../types/tools.js';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { AgentCore } from '../agent.js';
+import { LLMProvider } from '../../types/provider.js';
+import { Tool } from '../../types/tools.js';
 
 class MockProvider implements LLMProvider {
   name = 'MockProvider';
@@ -13,7 +13,7 @@ class MockTool implements Tool {
   name = 'test_tool';
   description = 'A test tool';
   isSafe = true;
-  parameters = {type: 'object', properties: {}};
+  parameters = { type: 'object', properties: {} };
   execute = vi.fn();
 }
 
@@ -25,7 +25,7 @@ describe('AgentCore', () => {
   beforeEach(() => {
     provider = new MockProvider();
     tool = new MockTool();
-    agent = new AgentCore(provider, {name: 'Test Project'}, [], undefined);
+    agent = new AgentCore(provider, { name: 'Test Project' }, [], undefined);
     agent.registerTool(tool);
   });
 
@@ -36,21 +36,21 @@ describe('AgentCore', () => {
   });
 
   it('should handle simple chat response', async () => {
-    provider.blockingResponse.mockResolvedValue({content: 'Hello there!'});
+    provider.blockingResponse.mockResolvedValue({ content: 'Hello there!' });
 
     const response = await agent.chat('Hi');
     expect(response).toBe('Hello there!');
-    expect(agent.getMessages()).toContainEqual({role: 'user', content: 'Hi'});
-    expect(agent.getMessages()).toContainEqual({role: 'assistant', content: 'Hello there!'});
+    expect(agent.getMessages()).toContainEqual({ role: 'user', content: 'Hi' });
+    expect(agent.getMessages()).toContainEqual({ role: 'assistant', content: 'Hello there!' });
   });
 
   it('should persist assistant tool_calls message before tool results', async () => {
     provider.blockingResponse
       .mockResolvedValueOnce({
         content: null,
-        toolCalls: [{id: '1', name: 'test_tool', arguments: {arg: 'val'}}],
+        toolCalls: [{ id: '1', name: 'test_tool', arguments: { arg: 'val' } }],
       })
-      .mockResolvedValueOnce({content: 'Tool executed successfully'});
+      .mockResolvedValueOnce({ content: 'Tool executed successfully' });
 
     tool.execute.mockResolvedValue('Tool Result');
 
@@ -66,7 +66,7 @@ describe('AgentCore', () => {
     expect(assistantToolCallMsg!.tool_calls![0]).toMatchObject({
       id: '1',
       name: 'test_tool',
-      arguments: {arg: 'val'},
+      arguments: { arg: 'val' },
     });
 
     // The tool result must come AFTER the assistant tool_call message
@@ -81,23 +81,23 @@ describe('AgentCore', () => {
     provider.blockingResponse
       .mockResolvedValueOnce({
         content: null,
-        toolCalls: [{id: '1', name: 'test_tool', arguments: {arg: 'val'}}],
+        toolCalls: [{ id: '1', name: 'test_tool', arguments: { arg: 'val' } }],
       })
-      .mockResolvedValueOnce({content: 'Tool executed successfully'});
+      .mockResolvedValueOnce({ content: 'Tool executed successfully' });
 
     tool.execute.mockResolvedValue('Tool Result');
 
     const response = await agent.chat('Run tool');
 
-    expect(tool.execute).toHaveBeenCalledWith({arg: 'val'});
+    expect(tool.execute).toHaveBeenCalledWith({ arg: 'val' });
     expect(response).toBe('Tool executed successfully');
     expect(agent.getMessages()).toContainEqual(
-      expect.objectContaining({role: 'tool', content: 'Tool Result', name: 'test_tool'}),
+      expect.objectContaining({ role: 'tool', content: 'Tool Result', name: 'test_tool' }),
     );
   });
 
   it('should handle streaming chat', async () => {
-    provider.blockingResponse.mockResolvedValue({content: 'Final response'});
+    provider.blockingResponse.mockResolvedValue({ content: 'Final response' });
 
     async function* mockStream() {
       yield 'Hello ';
@@ -111,16 +111,16 @@ describe('AgentCore', () => {
     }
 
     expect(chunks.join('')).toBe('Hello world!');
-    expect(agent.getMessages()).toContainEqual({role: 'assistant', content: 'Hello world!'});
+    expect(agent.getMessages()).toContainEqual({ role: 'assistant', content: 'Hello world!' });
   });
 
   it('truncates tool output exceeding MAX_TOOL_OUTPUT', async () => {
     provider.blockingResponse
       .mockResolvedValueOnce({
         content: null,
-        toolCalls: [{id: '1', name: 'test_tool', arguments: {}}],
+        toolCalls: [{ id: '1', name: 'test_tool', arguments: {} }],
       })
-      .mockResolvedValueOnce({content: 'done'});
+      .mockResolvedValueOnce({ content: 'done' });
 
     // 21k chars of natural-language text — tokenises as ~5k BPE tokens (fast),
     // but is still above MAX_TOOL_OUTPUT (20k chars).
@@ -137,15 +137,15 @@ describe('AgentCore', () => {
 
   it('loadHistory replaces conversation keeping system prompt', () => {
     const extra: any[] = [
-      {role: 'user', content: 'restored question'},
-      {role: 'assistant', content: 'restored answer'},
+      { role: 'user', content: 'restored question' },
+      { role: 'assistant', content: 'restored answer' },
     ];
     agent.loadHistory(extra);
 
     const msgs = agent.getMessages();
     expect(msgs[0].role).toBe('system');
-    expect(msgs[1]).toMatchObject({role: 'user', content: 'restored question'});
-    expect(msgs[2]).toMatchObject({role: 'assistant', content: 'restored answer'});
+    expect(msgs[1]).toMatchObject({ role: 'user', content: 'restored question' });
+    expect(msgs[2]).toMatchObject({ role: 'assistant', content: 'restored answer' });
     expect(msgs.length).toBe(3);
   });
 
@@ -153,7 +153,7 @@ describe('AgentCore', () => {
     // Always return a new tool call — simulates the infinite-read-log scenario
     provider.blockingResponse.mockResolvedValue({
       content: null,
-      toolCalls: [{id: 'x', name: 'test_tool', arguments: {}}],
+      toolCalls: [{ id: 'x', name: 'test_tool', arguments: {} }],
     });
     tool.execute.mockResolvedValue('result');
 
@@ -168,9 +168,9 @@ describe('AgentCore', () => {
     provider.blockingResponse
       .mockResolvedValueOnce({
         content: null,
-        toolCalls: [{id: '1', name: 'test_tool', arguments: {}}],
+        toolCalls: [{ id: '1', name: 'test_tool', arguments: {} }],
       })
-      .mockResolvedValueOnce({content: 'Response after tool'});
+      .mockResolvedValueOnce({ content: 'Response after tool' });
 
     tool.execute.mockResolvedValue('Tool Done');
 

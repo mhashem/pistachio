@@ -1,6 +1,6 @@
 import * as fs from 'fs/promises';
 import * as path from 'path';
-import {Tool} from '../types/tools.js';
+import { Tool } from '../types/tools.js';
 
 /**
  * Paths (relative to workspace root) the agent must never read, write, or list.
@@ -9,10 +9,7 @@ import {Tool} from '../types/tools.js';
  * agent reads the log, the read is recorded in the log, and the agent reads it
  * again — forever.
  */
-const BLOCKED_RELATIVE_PATHS = [
-  path.join('.agent', 'logs'),
-  path.join('.agent', 'sessions'),
-];
+const BLOCKED_RELATIVE_PATHS = [path.join('.agent', 'logs'), path.join('.agent', 'sessions')];
 
 const validatePath = (targetPath: string): string => {
   const root = process.cwd();
@@ -41,12 +38,12 @@ export class ReadFileTool implements Tool {
   parameters = {
     type: 'object',
     properties: {
-      path: {type: 'string', description: 'The path to the file to read.'},
+      path: { type: 'string', description: 'The path to the file to read.' },
     },
     required: ['path'],
   };
 
-  async execute({path: filePath}: {path: string}): Promise<string> {
+  async execute({ path: filePath }: { path: string }): Promise<string> {
     const validatedPath = validatePath(filePath);
     return await fs.readFile(validatedPath, 'utf-8');
   }
@@ -56,18 +53,19 @@ export class WriteFileTool implements Tool {
   name = 'write_file';
   description = 'Write content to a file in the workspace.';
   isSafe = false;
-  confirmMessage = (args: any) =>
-    `Agent wants to write to "${args.path}". Content length: ${args.content?.length ?? 0} chars.`;
   parameters = {
     type: 'object',
     properties: {
-      path: {type: 'string', description: 'The path to the file to write.'},
-      content: {type: 'string', description: 'The content to write.'},
+      path: { type: 'string', description: 'The path to the file to write.' },
+      content: { type: 'string', description: 'The content to write.' },
     },
     required: ['path', 'content'],
   };
 
-  async execute({path: filePath, content}: {path: string; content: string}): Promise<string> {
+  confirmMessage = (args: any) =>
+    `Agent wants to write to "${args.path}". Content length: ${args.content?.length ?? 0} chars.`;
+
+  async execute({ path: filePath, content }: { path: string; content: string }): Promise<string> {
     const validatedPath = validatePath(filePath);
     await fs.writeFile(validatedPath, content, 'utf-8');
     return `Successfully wrote to ${filePath}`;
@@ -81,12 +79,12 @@ export class ListDirectoryTool implements Tool {
   parameters = {
     type: 'object',
     properties: {
-      path: {type: 'string', description: 'The path to the directory to list.'},
+      path: { type: 'string', description: 'The path to the directory to list.' },
     },
     required: ['path'],
   };
 
-  async execute({path: dirPath}: {path: string}): Promise<string[]> {
+  async execute({ path: dirPath }: { path: string }): Promise<string[]> {
     const validatedPath = validatePath(dirPath);
     return await fs.readdir(validatedPath);
   }

@@ -1,4 +1,4 @@
-import {LLMProvider, LLMResponse, Message, ToolDefinition} from '../types/provider';
+import { LLMProvider, LLMResponse, Message, ToolDefinition } from '../types/provider';
 
 export class MockProvider implements LLMProvider {
   name = 'MockProvider';
@@ -11,7 +11,7 @@ export class MockProvider implements LLMProvider {
     };
   }
 
-  async* streamResponse(messages: Message[], _tools?: ToolDefinition[]): AsyncIterable<string> {
+  async *streamResponse(messages: Message[], _tools?: ToolDefinition[]): AsyncIterable<string> {
     const lastMessage = messages[messages.length - 1];
     const content = lastMessage ? lastMessage.content : '';
     const response = `Mock streaming response to: ${content}`;

@@ -1,17 +1,17 @@
-import {describe, expect, it} from 'vitest';
-import {TokenManager} from '../token-manager.js';
-import {Message} from '../../types/provider.js';
+import { describe, expect, it } from 'vitest';
+import { TokenManager } from '../token-manager.js';
+import { Message } from '../../types/provider.js';
 
 describe('TokenManager', () => {
   const tm = new TokenManager();
 
-  const sys: Message = {role: 'system', content: 'You are an agent.'};
-  const user: Message = {role: 'user', content: 'Hello'};
-  const assistantText: Message = {role: 'assistant', content: 'Hi there!'};
+  const sys: Message = { role: 'system', content: 'You are an agent.' };
+  const user: Message = { role: 'user', content: 'Hello' };
+  const assistantText: Message = { role: 'assistant', content: 'Hi there!' };
   const assistantToolCall: Message = {
     role: 'assistant',
     content: '',
-    tool_calls: [{id: 'tc1', name: 'read_file', arguments: {path: 'src/index.ts'}}],
+    tool_calls: [{ id: 'tc1', name: 'read_file', arguments: { path: 'src/index.ts' } }],
   };
   const toolResult: Message = {
     role: 'tool',
@@ -19,7 +19,7 @@ describe('TokenManager', () => {
     name: 'read_file',
     tool_call_id: 'tc1',
   };
-  const assistantFinal: Message = {role: 'assistant', content: 'Done!'};
+  const assistantFinal: Message = { role: 'assistant', content: 'Done!' };
 
   it('keeps all messages when under limit', () => {
     const msgs = [sys, user, assistantText];
@@ -49,11 +49,11 @@ describe('TokenManager', () => {
     // The assistant+tool group is large — it should be dropped as a unit
     // rather than keeping the tool result without its assistant header.
     const bigContent = 'x'.repeat(500);
-    const oldUser: Message = {role: 'user', content: bigContent};
+    const oldUser: Message = { role: 'user', content: bigContent };
     const oldAssistantToolCall: Message = {
       role: 'assistant',
       content: '',
-      tool_calls: [{id: 'old', name: 'read_file', arguments: {path: 'old.ts'}}],
+      tool_calls: [{ id: 'old', name: 'read_file', arguments: { path: 'old.ts' } }],
     };
     const oldToolResult: Message = {
       role: 'tool',
@@ -61,7 +61,7 @@ describe('TokenManager', () => {
       name: 'read_file',
       tool_call_id: 'old',
     };
-    const recentUser: Message = {role: 'user', content: 'recent question'};
+    const recentUser: Message = { role: 'user', content: 'recent question' };
 
     const msgs = [sys, oldUser, oldAssistantToolCall, oldToolResult, recentUser];
     // Use a limit that fits sys + recentUser but not the old tool-call group
@@ -79,9 +79,9 @@ describe('TokenManager', () => {
   });
 
   it('prunes oldest messages first when over limit', () => {
-    const msgs = [sys, user, assistantText, {role: 'user' as const, content: 'follow up'}];
+    const msgs = [sys, user, assistantText, { role: 'user' as const, content: 'follow up' }];
     // Limit fits only sys + last user
-    const limit = tm.countMessagesTokens([sys, {role: 'user', content: 'follow up'}]) + 10;
+    const limit = tm.countMessagesTokens([sys, { role: 'user', content: 'follow up' }]) + 10;
     const result = tm.pruneMessages(msgs, limit);
 
     expect(result.some((m) => m.content === 'Hello')).toBe(false);
