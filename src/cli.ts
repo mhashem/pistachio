@@ -9,7 +9,17 @@ import { GeminiProvider } from './providers/gemini.js';
 import { OpenAIProvider } from './providers/openai.js';
 import { ClaudeProvider } from './providers/claude.js';
 import { MockProvider } from './providers/mock.js';
-import { ListDirectoryTool, ReadFileTool, WriteFileTool } from './tools/file-system.js';
+import {
+  ListDirectoryTool,
+  ReadFileTool,
+  WriteFileTool,
+  PatchFileTool,
+  CreateDirectoryTool,
+  MoveFileTool,
+  DeleteFileTool,
+  GetFileInfoTool,
+} from './tools/file-system.js';
+import {SearchFilesTool, FindFilesTool} from './tools/search.js';
 import { RunShellCommandTool } from './tools/shell.js';
 import { WebFetchTool } from './tools/web.js';
 import { type Tool } from './types/tools.js';
@@ -25,11 +35,18 @@ import * as readline from 'readline';
 import * as fsPromises from 'fs/promises';
 import * as path from 'path';
 import {LineEditor} from './core/line-editor.js';
+import {
+  SLASH_COMMANDS,
+  CMD_NAME_WIDTH,
+  filterSlashCommands,
+  shouldShowSlashMenu,
+  type SlashCommand,
+} from './core/slash-commands.js';
 
 // Suppress dotenv's own console output; we surface env info in the session header.
 const dotenvResult = dotenv.config({ quiet: true } as any);
 
-const VERSION = '0.2.36';
+const VERSION = '0.2.38';
 const PISTACHIO_COLORS = ['#44aa44', '#cc3333', '#88cc88'];
 
 // ---------------------------------------------------------------------------
@@ -436,20 +453,42 @@ const startChat = async (options: { provider?: string }) => {
       return new Promise((resolve) => {
         const editor = new LineEditor();
         let drawnRows = 0;
+        let prevCursorRow = 0; // row within drawn area where the last redraw placed the cursor
         let histIdx = -1;
         let savedDraft = '';
+
+        // ---- Slash-command menu state -----------------------------------
+        let menuActive = false;
+        let menuItems: SlashCommand[] = [];
+        let menuSelectedIdx = 0;
+
+        /** Recompute menu visibility and filtered items after any buffer change. */
+        const syncMenu = (): void => {
+          if (shouldShowSlashMenu(editor.text, editor.lineCount)) {
+            menuActive = true;
+            menuItems = filterSlashCommands(SLASH_COMMANDS, editor.text);
+            menuSelectedIdx = Math.min(menuSelectedIdx, Math.max(0, menuItems.length - 1));
+          } else {
+            menuActive = false;
+            menuItems = [];
+            menuSelectedIdx = 0;
+          }
+        };
 
         process.stdin.setRawMode(true);
 
         // ---- Rendering --------------------------------------------------
 
         const redraw = (): void => {
-          const lines = editor.text.split('\n');
-          const {row, col} = editor.getCursor();
+          const editorLines = editor.text.split('\n');
+          const {row: cursorRow, col: cursorCol} = editor.getCursor();
 
-          // Clear previously drawn area
+          // Clear previously drawn area (input rows + any menu rows).
+          // The terminal cursor is at prevCursorRow within the drawn area,
+          // NOT at the bottom — so we move up by prevCursorRow (not drawnRows-1)
+          // to reach row 0 before erasing downward.
           if (drawnRows > 0) {
-            if (drawnRows > 1) readline.moveCursor(process.stdout, 0, -(drawnRows - 1));
+            if (prevCursorRow > 0) readline.moveCursor(process.stdout, 0, -prevCursorRow);
             readline.cursorTo(process.stdout, 0);
             for (let i = 0; i < drawnRows; i++) {
               readline.clearLine(process.stdout, 0);
@@ -459,18 +498,41 @@ const startChat = async (options: { provider?: string }) => {
             readline.cursorTo(process.stdout, 0);
           }
 
-          // Draw all lines
-          for (let i = 0; i < lines.length; i++) {
+          // Draw input lines
+          for (let i = 0; i < editorLines.length; i++) {
             if (i > 0) process.stdout.write('\n');
-            process.stdout.write((i === 0 ? PROMPT_STR : CONT_STR) + lines[i]);
+            process.stdout.write((i === 0 ? PROMPT_STR : CONT_STR) + editorLines[i]);
           }
-          drawnRows = lines.length;
 
-          // Position cursor
-          const prefixVW = row === 0 ? PROMPT_VW : CONT_VW;
-          const rowsFromBottom = lines.length - 1 - row;
-          if (rowsFromBottom > 0) readline.moveCursor(process.stdout, 0, -rowsFromBottom);
-          readline.cursorTo(process.stdout, prefixVW + col);
+          // Draw slash-command menu below the input
+          let menuRowCount = 0;
+          if (menuActive) {
+            if (menuItems.length === 0) {
+              process.stdout.write('\n' + chalk.dim('  No matching commands'));
+              menuRowCount = 1;
+            } else {
+              for (let i = 0; i < menuItems.length; i++) {
+                const item = menuItems[i];
+                const selected = i === menuSelectedIdx;
+                const selector = selected ? chalk.green.bold('❯') : chalk.dim(' ');
+                const nameStr = (selected ? chalk.green.bold : chalk.white)(
+                  item.name.padEnd(CMD_NAME_WIDTH + 2),
+                );
+                const descStr = chalk.dim(item.description);
+                process.stdout.write('\n  ' + selector + ' ' + nameStr + descStr);
+              }
+              menuRowCount = menuItems.length;
+            }
+          }
+
+          drawnRows = editorLines.length + menuRowCount;
+
+          // Return cursor to the editor row (above the menu rows) and save position.
+          const rowsToMoveUp = drawnRows - 1 - cursorRow;
+          if (rowsToMoveUp > 0) readline.moveCursor(process.stdout, 0, -rowsToMoveUp);
+          const prefixVW = cursorRow === 0 ? PROMPT_VW : CONT_VW;
+          readline.cursorTo(process.stdout, prefixVW + cursorCol);
+          prevCursorRow = cursorRow; // record where the cursor now sits in the drawn area
         };
 
         // ---- Lifecycle --------------------------------------------------
@@ -485,6 +547,20 @@ const startChat = async (options: { provider?: string }) => {
             inputHistory.push(text);
             if (inputHistory.length > 100) inputHistory.shift();
           }
+
+          // Erase the entire drawn area (input line + any menu rows) so command
+          // output starts on a clean line with no leftover menu content.
+          if (drawnRows > 0) {
+            if (prevCursorRow > 0) readline.moveCursor(process.stdout, 0, -prevCursorRow);
+            readline.cursorTo(process.stdout, 0);
+            for (let i = 0; i < drawnRows; i++) {
+              readline.clearLine(process.stdout, 0);
+              if (i < drawnRows - 1) readline.moveCursor(process.stdout, 0, 1);
+            }
+            if (drawnRows > 1) readline.moveCursor(process.stdout, 0, -(drawnRows - 1));
+            readline.cursorTo(process.stdout, 0);
+          }
+
           cleanup();
           process.stdout.write('\n');
           resolve(text);
@@ -495,11 +571,16 @@ const startChat = async (options: { provider?: string }) => {
         const onKeypress = (_str: string | undefined, key: readline.Key): void => {
           if (!key) return;
 
-          // Exit / Cancel
+          // ── Ctrl+C ──────────────────────────────────────────────────────
           if (key.ctrl && key.name === 'c') {
-            if (editor.text !== '') {
+            if (menuActive) {
+              // First Ctrl+C: dismiss menu, leave typed text
+              menuActive = false;
+              redraw();
+            } else if (editor.text !== '') {
               editor.reset();
               histIdx = -1;
+              syncMenu();
               redraw();
             } else {
               cleanup();
@@ -509,6 +590,7 @@ const startChat = async (options: { provider?: string }) => {
             return;
           }
 
+          // ── Ctrl+D ──────────────────────────────────────────────────────
           if (key.ctrl && key.name === 'd') {
             if (editor.text === '') {
               cleanup();
@@ -518,31 +600,57 @@ const startChat = async (options: { provider?: string }) => {
             return;
           }
 
-          // Submit / newline
+          // ── Escape: dismiss menu ─────────────────────────────────────────
+          if (key.name === 'escape') {
+            if (menuActive) {
+              menuActive = false;
+              redraw();
+            }
+            return;
+          }
+
+          // ── Enter / Shift+Enter ─────────────────────────────────────────
           if (key.name === 'return' || key.name === 'enter') {
             if (key.shift) {
+              menuActive = false;
               editor.newline();
+              syncMenu();
               redraw();
+            } else if (menuActive && menuItems.length > 0) {
+              // Select the highlighted command
+              submit(menuItems[menuSelectedIdx].name);
             } else {
+              menuActive = false;
               submit(editor.text);
             }
             return;
           }
 
-          // Editing
+          // ── Tab: select from menu ────────────────────────────────────────
+          if (key.name === 'tab') {
+            if (menuActive && menuItems.length > 0) {
+              submit(menuItems[menuSelectedIdx].name);
+            }
+            return;
+          }
+
+          // ── Backspace ────────────────────────────────────────────────────
           if (key.name === 'backspace') {
             editor.backspace();
+            syncMenu();
             redraw();
             return;
           }
 
+          // ── Delete (forward) ─────────────────────────────────────────────
           if (key.name === 'delete') {
             editor.deleteForward();
+            syncMenu();
             redraw();
             return;
           }
 
-          // Cursor movement
+          // ── Arrow Left / Right ───────────────────────────────────────────
           if (key.name === 'left') {
             key.meta ? editor.moveWordLeft() : editor.moveLeft();
             redraw();
@@ -555,8 +663,13 @@ const startChat = async (options: { provider?: string }) => {
             return;
           }
 
+          // ── Arrow Up / Down ──────────────────────────────────────────────
           if (key.name === 'up') {
-            if (editor.lineCount > 1) {
+            if (menuActive && menuItems.length > 0) {
+              // Navigate menu upward (wraps)
+              menuSelectedIdx = (menuSelectedIdx - 1 + menuItems.length) % menuItems.length;
+              redraw();
+            } else if (editor.lineCount > 1) {
               editor.moveUp();
               redraw();
             } else {
@@ -565,6 +678,7 @@ const startChat = async (options: { provider?: string }) => {
               if (histIdx < inputHistory.length - 1) {
                 histIdx++;
                 editor.setContent(inputHistory[inputHistory.length - 1 - histIdx]);
+                syncMenu();
                 redraw();
               }
             }
@@ -572,17 +686,25 @@ const startChat = async (options: { provider?: string }) => {
           }
 
           if (key.name === 'down') {
-            if (editor.lineCount > 1) {
+            if (menuActive && menuItems.length > 0) {
+              // Navigate menu downward (wraps)
+              menuSelectedIdx = (menuSelectedIdx + 1) % menuItems.length;
+              redraw();
+            } else if (editor.lineCount > 1) {
               editor.moveDown();
               redraw();
             } else if (histIdx >= 0) {
               histIdx--;
-              editor.setContent(histIdx < 0 ? savedDraft : inputHistory[inputHistory.length - 1 - histIdx]);
+              editor.setContent(
+                histIdx < 0 ? savedDraft : inputHistory[inputHistory.length - 1 - histIdx],
+              );
+              syncMenu();
               redraw();
             }
             return;
           }
 
+          // ── Home / End ───────────────────────────────────────────────────
           if (key.name === 'home' || (key.ctrl && key.name === 'a')) {
             editor.moveToLineStart();
             redraw();
@@ -595,15 +717,17 @@ const startChat = async (options: { provider?: string }) => {
             return;
           }
 
-          if (key.ctrl && key.name === 'u') { editor.deleteToLineStart(); redraw(); return; }
-          if (key.ctrl && key.name === 'k') { editor.deleteToLineEnd();   redraw(); return; }
-          if (key.ctrl && key.name === 'w') { editor.moveWordLeft(); editor.deleteToLineEnd(); redraw(); return; }
+          // ── Ctrl shortcuts ───────────────────────────────────────────────
+          if (key.ctrl && key.name === 'u') { editor.deleteToLineStart(); syncMenu(); redraw(); return; }
+          if (key.ctrl && key.name === 'k') { editor.deleteToLineEnd();   syncMenu(); redraw(); return; }
+          if (key.ctrl && key.name === 'w') { editor.moveWordLeft(); editor.deleteToLineEnd(); syncMenu(); redraw(); return; }
 
-          // Printable characters
+          // ── Printable characters ─────────────────────────────────────────
           if (_str && _str.length > 0 && !key.ctrl && !key.meta) {
             for (const ch of _str) {
               if (ch.charCodeAt(0) >= 32) editor.insert(ch);
             }
+            syncMenu();
             redraw();
           }
         };
@@ -801,6 +925,14 @@ const startChat = async (options: { provider?: string }) => {
     registerToolWithFeedback(new ListDirectoryTool());
     registerToolWithFeedback(new RunShellCommandTool());
     registerToolWithFeedback(new WebFetchTool());
+    // --- New actuation tools ---
+    registerToolWithFeedback(new SearchFilesTool());
+    registerToolWithFeedback(new FindFilesTool());
+    registerToolWithFeedback(new PatchFileTool());
+    registerToolWithFeedback(new GetFileInfoTool());
+    registerToolWithFeedback(new CreateDirectoryTool());
+    registerToolWithFeedback(new MoveFileTool());
+    registerToolWithFeedback(new DeleteFileTool());
 
     // -------------------------------------------------------------------
     // Session header
