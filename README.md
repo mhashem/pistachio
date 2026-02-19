@@ -1,4 +1,4 @@
-# Pistachio 🥥
+# Pistachio
 
 Pistachio is a prototype AI Code Agent CLI built with TypeScript. It is designed to be an extensible, LLM-agnostic developer assistant that
 understands project context and leverages a modular "Skill" system.
