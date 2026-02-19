@@ -1,0 +1,60 @@
+# API keys and secrets
+.env
+.env~
+
+**/.pistachio/
+!/.pistachio/
+.pistachio/*
+!.pistachio/config.yaml
+!.pistachio/commands/
+!.pistachio/skills/
+!.pistachio/settings.json
+
+# Note: .pistachio-clipboard/ is NOT in gitignore so pistachio can access pasted images
+
+# Dependency directory
+node_modules
+bower_components
+
+# Editors
+.idea
+*.iml
+
+# OS metadata
+.DS_Store
+Thumbs.db
+
+# TypeScript build info files
+*.tsbuildinfo
+
+# Ignore built ts files
+dist
+
+# Docker folder to help skip auth refreshes
+.docker
+
+bundle
+
+# Test report files
+junit.xml
+packages/*/coverage/
+
+# Generated files
+packages/cli/src/generated/
+packages/core/src/generated/
+packages/devtools/src/_client-assets.ts
+.integration-tests/
+packages/vscode-ide-companion/*.vsix
+packages/cli/download-ripgrep*/
+
+# GHA credentials
+gha-creds-*.json
+
+# Log files
+patch_output.log
+pistachio-debug.log
+
+.genkit
+.pistachio-clipboard/
+.eslintcache
+evals/logs/
