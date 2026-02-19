@@ -52,9 +52,9 @@ export class GeminiProvider implements LLMProvider {
     });
 
     const systemMessage = messages.find((m) => m.role === 'system');
-    const chatHistory = messages
-      .filter((m) => m.role !== 'system')
-      .map((m) => this.mapMessageToContent(m));
+    const chatHistory = this.mapMessagesToContents(
+      messages.filter((m) => m.role !== 'system'),
+    );
 
     // Remove the last user message as it will be sent via sendMessage
     const lastMessage = chatHistory.pop();
@@ -97,9 +97,9 @@ export class GeminiProvider implements LLMProvider {
     });
 
     const systemMessage = messages.find((m) => m.role === 'system');
-    const chatHistory = messages
-      .filter((m) => m.role !== 'system')
-      .map((m) => this.mapMessageToContent(m));
+    const chatHistory = this.mapMessagesToContents(
+      messages.filter((m) => m.role !== 'system'),
+    );
 
     const lastMessage = chatHistory.pop();
     if (!lastMessage) throw new Error('No messages to send');
@@ -123,9 +123,9 @@ export class GeminiProvider implements LLMProvider {
     tools?: ToolDefinition[],
   ): Promise<LLMResponse> {
     const systemMessage = messages.find((m) => m.role === 'system');
-    const contents = messages
-      .filter((m) => m.role !== 'system')
-      .map((m) => this.mapMessageToContent(m));
+    const contents = this.mapMessagesToContents(
+      messages.filter((m) => m.role !== 'system'),
+    );
 
     const body: any = {
       contents,
@@ -256,39 +256,56 @@ export class GeminiProvider implements LLMProvider {
     });
   }
 
-  private mapMessageToContent(m: Message): Content {
-    // Tool result (from the agent after executing a function)
-    if (m.role === 'tool') {
-      return {
-        role: 'function',
-        parts: [
-          {
+  /**
+   * Maps an array of Messages to Gemini Content objects, merging consecutive
+   * tool-result messages into a single Content with multiple functionResponse
+   * parts. Gemini requires the number of functionResponse parts to equal the
+   * number of functionCall parts in the preceding model turn.
+   */
+  private mapMessagesToContents(messages: Message[]): Content[] {
+    const contents: Content[] = [];
+
+    for (let i = 0; i < messages.length; i++) {
+      const m = messages[i];
+
+      if (m.role === 'tool') {
+        // Collect all consecutive tool messages into one function Content
+        const parts: any[] = [];
+        while (i < messages.length && messages[i].role === 'tool') {
+          parts.push({
             functionResponse: {
-              name: m.name!,
-              response: { result: m.content },
+              name: messages[i].name!,
+              response: { result: messages[i].content },
             },
-          },
-        ],
-      };
+          });
+          i++;
+        }
+        i--; // outer loop will increment
+
+        contents.push({ role: 'function', parts });
+        continue;
+      }
+
+      if (m.role === 'assistant' && m.tool_calls && m.tool_calls.length > 0) {
+        contents.push({
+          role: 'model',
+          parts: m.tool_calls.map((tc) => ({
+            functionCall: {
+              name: tc.name,
+              args: tc.arguments,
+            },
+          })),
+        });
+        continue;
+      }
+
+      // Regular user or assistant text message
+      contents.push({
+        role: m.role === 'assistant' ? 'model' : 'user',
+        parts: [{ text: m.content }],
+      });
     }
 
-    // Assistant message that requested tool calls — map to model functionCall parts
-    if (m.role === 'assistant' && m.tool_calls && m.tool_calls.length > 0) {
-      return {
-        role: 'model',
-        parts: m.tool_calls.map((tc) => ({
-          functionCall: {
-            name: tc.name,
-            args: tc.arguments,
-          },
-        })),
-      };
-    }
-
-    // Regular user or assistant text message
-    return {
-      role: m.role === 'assistant' ? 'model' : 'user',
-      parts: [{ text: m.content }],
-    };
+    return contents;
   }
 }
