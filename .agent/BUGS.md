@@ -251,6 +251,10 @@ These four bugs predate the current development session and are documented in fu
 
 *Last updated: 2026-02-19 · 12 bugs tracked · 12 resolved · 0 open*
 
+> **v0.1.5 note:** BUG-006 (OpenAI tool ordering) and the Gemini function-response merging bug are now
+> **structurally eliminated** by the AI SDK migration. The SDK handles wire-format conversion internally,
+> making these bug classes impossible to reproduce.
+
 ---
 
 ## BUG-012 · Slash-command menu reprints on ↑/↓ navigation

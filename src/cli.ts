@@ -3,12 +3,10 @@ import { Command } from 'commander';
 import inquirer from 'inquirer';
 import chalk from 'chalk';
 import ora, { type Ora } from 'ora';
-import { AgentCore } from './core/agent.js';
+import { AgentCoreV2 } from './core/agent.js';
 import { ContextManager } from './core/context-manager.js';
-import { GeminiProvider } from './providers/gemini.js';
-import { OpenAIProvider } from './providers/openai.js';
-import { ClaudeProvider } from './providers/claude.js';
-import { MockProvider } from './providers/mock.js';
+import { createModel } from './providers/ai-sdk/index.js';
+import { adaptTools, type SpinnerFns } from './tools/ai-sdk-adapter.js';
 import {
   ListDirectoryTool,
   ReadFileTool,
@@ -46,7 +44,7 @@ import {
 // Suppress dotenv's own console output; we surface env info in the session header.
 const dotenvResult = dotenv.config({ quiet: true } as any);
 
-const VERSION = '0.2.38';
+const VERSION = '0.3.0';
 const PISTACHIO_COLORS = ['#44aa44', '#cc3333', '#88cc88'];
 
 // ---------------------------------------------------------------------------
@@ -356,44 +354,45 @@ const startChat = async (options: { provider?: string }) => {
     await contextManager.loadContext(process.cwd());
 
     const providerName = options.provider ?? config.get('provider');
-    let provider;
+
+    // Resolve API key (all providers except mock)
+    let apiKey: string | undefined;
+    if (providerName !== 'mock') {
+      const envKey = ENV_KEY_MAP[providerName as string];
+      apiKey = config.get('apiKey') || (envKey ? process.env[envKey] : undefined);
+      if (!apiKey) {
+        console.error(chalk.red(`${figures.cross} API key not set for "${providerName}".`));
+        console.log(chalk.dim('  Run: pistachio config set apiKey <your-key>'));
+        process.exit(1);
+      }
+    }
+
+    // Resolve model name (Gemini checks env override)
+    const modelName = providerName === 'gemini'
+      ? (process.env.GEMINI_MODEL ?? config.get('model') ?? 'gemini-1.5-pro')
+      : (config.get('model') ?? undefined);
+
+    // Gemini-specific: custom endpoint support
+    const geminiOptions = providerName === 'gemini'
+      ? { baseURL: process.env.GEMINI_HOST }
+      : undefined;
 
     if (providerName === 'gemini') {
-      const apiKey = config.get('apiKey') || process.env.GEMINI_API_KEY;
-      if (!apiKey) {
-        console.error(chalk.red(`${figures.cross} GEMINI_API_KEY is not set.`));
-        console.log(chalk.dim('  Run: pistachio config set apiKey <your-key>'));
-        process.exit(1);
-      }
-      const model = process.env.GEMINI_MODEL ?? config.get('model') ?? 'gemini-1.5-pro';
       const host = process.env.GEMINI_HOST;
-      const allowInsecureTLS =
-        config.get('allowInsecureTLS') || process.env.ALLOW_INSECURE_TLS === 'true';
-      const proxy = config.get('proxy') || process.env.HTTPS_PROXY || process.env.HTTP_PROXY;
-      logger.debug(
-        `GeminiProvider: model=${model} host=${host ?? 'default'} insecureTLS=${allowInsecureTLS} proxy=${proxy ? 'set' : 'none'}`,
-      );
-      provider = new GeminiProvider(apiKey, model, host, allowInsecureTLS, proxy);
-    } else if (providerName === 'openai') {
-      const apiKey = config.get('apiKey') || process.env.OPENAI_API_KEY;
-      if (!apiKey) {
-        console.error(chalk.red(`${figures.cross} OPENAI_API_KEY is not set.`));
-        console.log(chalk.dim('  Run: pistachio config set apiKey <your-key>'));
-        process.exit(1);
-      }
-      provider = new OpenAIProvider(apiKey, config.get('model') ?? 'gpt-4o');
-    } else if (providerName === 'claude') {
-      const apiKey = config.get('apiKey') || process.env.ANTHROPIC_API_KEY;
-      if (!apiKey) {
-        console.error(chalk.red(`${figures.cross} ANTHROPIC_API_KEY is not set.`));
-        console.log(chalk.dim('  Run: pistachio config set apiKey <your-key>'));
-        process.exit(1);
-      }
-      provider = new ClaudeProvider(apiKey, config.get('model') ?? 'claude-opus-4-6');
-    } else if (providerName === 'mock') {
-      provider = new MockProvider();
-    } else {
-      console.error(chalk.red(`${figures.cross} Unknown provider "${providerName}"`));
+      logger.debug(`Gemini: model=${modelName} host=${host ?? 'default'}`);
+    }
+
+    let model;
+    try {
+      model = createModel({
+        provider: providerName as any,
+        apiKey,
+        model: modelName,
+        geminiOptions,
+      });
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : String(err);
+      console.error(chalk.red(`${figures.cross} ${msg}`));
       process.exit(1);
     }
 
@@ -877,62 +876,72 @@ const startChat = async (options: { provider?: string }) => {
       });
     };
 
-    const agent = new AgentCore(
-      provider,
-      contextManager.getProjectContext(),
-      contextManager.getSkills(),
-      (toolName, _args, message) => hitlConfirm(toolName, message),
-    );
-
     /**
-     * Wraps a tool's execute() with a spinner that plays nicely with
-     * the global spinner: it pauses the global one while the tool runs.
+     * Wraps a Tool's execute() with a per-tool ora spinner so each tool
+     * invocation shows a tick/cross result line in the terminal.
+     * The global spinner stop/start is handled by the AI SDK adapter.
      */
-    const registerToolWithFeedback = (tool: Tool) => {
-      const originalExecute = tool.execute.bind(tool);
-      tool.execute = async (args: any) => {
-        const wasRunning = globalSpinner.isRunning;
-        globalSpinner.stop();
-
-        const toolSpinner = ora({
-          text: chalk.dim(`  ${tool.name}`),
-          color: 'green',
-          indent: 2,
-        }).start();
-        try {
-          const result = await originalExecute(args);
-          toolSpinner.stopAndPersist({
-            symbol: chalk.green(figures.tick),
-            text: chalk.dim(tool.name),
-          });
-          if (wasRunning) globalSpinner.start('Thinking...');
-          return result;
-        } catch (error: unknown) {
-          const msg = error instanceof Error ? error.message : String(error);
-          toolSpinner.stopAndPersist({
-            symbol: chalk.red(figures.cross),
-            text: chalk.red(`${tool.name}: ${msg}`),
-          });
-          if (wasRunning) globalSpinner.start('Thinking...');
-          throw error;
-        }
+    const wrapWithToolSpinner = (t: Tool): Tool => {
+      const originalExecute = t.execute.bind(t);
+      return {
+        ...t,
+        execute: async (args: any) => {
+          const toolSpinner = ora({
+            text: chalk.dim(`  ${t.name}`),
+            color: 'green',
+            indent: 2,
+          }).start();
+          try {
+            const result = await originalExecute(args);
+            toolSpinner.stopAndPersist({
+              symbol: chalk.green(figures.tick),
+              text: chalk.dim(t.name),
+            });
+            return result;
+          } catch (error: unknown) {
+            const msg = error instanceof Error ? error.message : String(error);
+            toolSpinner.stopAndPersist({
+              symbol: chalk.red(figures.cross),
+              text: chalk.red(`${t.name}: ${msg}`),
+            });
+            throw error;
+          }
+        },
       };
-      agent.registerTool(tool);
     };
 
-    registerToolWithFeedback(new ReadFileTool());
-    registerToolWithFeedback(new WriteFileTool());
-    registerToolWithFeedback(new ListDirectoryTool());
-    registerToolWithFeedback(new RunShellCommandTool());
-    registerToolWithFeedback(new WebFetchTool());
-    // --- New actuation tools ---
-    registerToolWithFeedback(new SearchFilesTool());
-    registerToolWithFeedback(new FindFilesTool());
-    registerToolWithFeedback(new PatchFileTool());
-    registerToolWithFeedback(new GetFileInfoTool());
-    registerToolWithFeedback(new CreateDirectoryTool());
-    registerToolWithFeedback(new MoveFileTool());
-    registerToolWithFeedback(new DeleteFileTool());
+    const allTools: Tool[] = [
+      new ReadFileTool(),
+      new WriteFileTool(),
+      new ListDirectoryTool(),
+      new RunShellCommandTool(),
+      new WebFetchTool(),
+      new SearchFilesTool(),
+      new FindFilesTool(),
+      new PatchFileTool(),
+      new GetFileInfoTool(),
+      new CreateDirectoryTool(),
+      new MoveFileTool(),
+      new DeleteFileTool(),
+    ].map(wrapWithToolSpinner);
+
+    const spinnerFns: SpinnerFns = {
+      stop: () => globalSpinner.stop(),
+      start: (text: string) => globalSpinner.start(text),
+    };
+
+    const aiTools = adaptTools(
+      allTools,
+      (toolName, _args, message) => hitlConfirm(toolName, message as string | undefined),
+      spinnerFns,
+    );
+
+    const agent = new AgentCoreV2(
+      model,
+      contextManager.getProjectContext(),
+      contextManager.getSkills(),
+      aiTools,
+    );
 
     // -------------------------------------------------------------------
     // Session header

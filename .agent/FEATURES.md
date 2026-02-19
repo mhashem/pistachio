@@ -3,7 +3,7 @@
 Single source of truth for **what is currently implemented and shipped**.
 Updated at the end of every sprint.
 
-*Version: 0.1.2 · Last Updated: 2026-02-19 (Sprint 5)*
+*Version: 0.1.5 · Last Updated: 2026-02-19 (AI SDK Migration)*
 
 ---
 
@@ -11,14 +11,14 @@ Updated at the end of every sprint.
 
 | Feature                    | Detail                                                                                                                                              |
 |----------------------------|-----------------------------------------------------------------------------------------------------------------------------------------------------|
-| LLM-agnostic `LLMProvider` | `GeminiProvider`, `OpenAIProvider`, `ClaudeProvider`, `MockProvider`                                                                                |
-| GeminiProvider             | `@google/generative-ai` SDK; custom endpoints via raw HTTPS with TLS/proxy control                                                                  |
-| OpenAIProvider             | `openai` SDK; proper `tool_calls` wire format on assistant messages                                                                                 |
-| ClaudeProvider             | `@anthropic-ai/sdk`; system message extraction; `tool_result` mapping; default `claude-opus-4-6`                                                    |
+| **Vercel AI SDK** (`ai@^6`) | Unified provider layer via `@ai-sdk/openai`, `@ai-sdk/anthropic`, `@ai-sdk/google`; wire-format handled internally |
+| `createModel()` factory    | Single function creates any provider's `LanguageModel`; no hand-rolled adapters                                                                      |
+| `AgentCoreV2`              | Uses `generateText()` / `streamText()` with `stopWhen: stepCountIs(10)` for automatic tool loop                                                     |
+| AI SDK tool adapter        | `adaptTools()` converts Pistachio `Tool[]` → AI SDK `ToolSet` with HITL, spinner, and truncation preserved                                          |
 | Persistent config          | `conf` store at `~/.config/pistachio/config.json`; keys: `apiKey`, `model`, `provider`, `theme`, `autoConfirmTools`, `allowInsecureTLS`, `proxy` |
 | File-only logging          | `winston` → `.agent/logs/debug.log`; 5 MB / 5 files rotation; **zero** console output                                                               |
 | Error display              | `isAuthError` + `displayError`; auth errors → actionable fix hint; others → 160-char truncation + log pointer                                       |
-| Unit tests                 | 35 tests across 6 suites (`AgentCore`, `TokenManager`, `GeminiProvider`, `ClaudeProvider`, `WebFetchTool`, `FileSystemTools`)                       |
+| Unit tests                 | 131 tests across 9 suites (`AgentCoreV2`, `TokenManager`, `AI SDK providers`, `AI SDK adapter`, `FileSystem`, `Search`, `Web`, `LineEditor`, `SlashCommands`) |
 
 ---
 
@@ -59,8 +59,8 @@ Updated at the end of every sprint.
 | HITL                   | `isSafe=false` tools → `rl.once('line')` y/N question; `globalSpinner.stop()` before prompt        |
 | Path sandboxing        | `validatePath()` enforces `process.cwd()` boundary; rejects `../../` traversal                     |
 | Blocked internal paths | `.agent/logs/` and `.agent/sessions/` blocked from all FS tools to prevent read-loops              |
-| Tool iteration cap     | `MAX_TOOL_ITERATIONS = 10` in both `chat()` and `streamChat()`; breaks infinite loops              |
-| Tool call ordering     | `assistant(tool_calls)` message persisted before tool results; satisfies OpenAI/Claude/Gemini spec |
+| Tool iteration cap     | `stopWhen: stepCountIs(10)` in AI SDK `generateText`/`streamText`; breaks infinite loops           |
+| Tool call ordering     | Handled internally by AI SDK — no manual message ordering needed                                   |
 
 **Available tools:**
 
@@ -103,8 +103,8 @@ Updated at the end of every sprint.
 | Multi-line input          | **Shift+Enter** inserts newline in buffer; Enter submits; `LineEditor` manages multi-row state                   |
 | `/export`                 | Saves `.agent/sessions/session-TIMESTAMP.md` + `.json` sidecar; sidecar contains full `Message[]` for resume     |
 | `/resume`                 | Lists `.agent/sessions/*.json`; restores `agent.messages` + `conversationHistory`; uses `rl.pause/resume`        |
-| Tool output truncation    | `MAX_TOOL_OUTPUT = 20,000` chars; applied in `AgentCore.truncateToolOutput()` for both `chat()` + `streamChat()` |
-| `AgentCore.loadHistory()` | Replaces post-system-prompt history; used by `/resume`                                                           |
+| Tool output truncation    | `MAX_TOOL_OUTPUT = 20,000` chars; applied in AI SDK tool adapter `truncateToolOutput()` wrapper                  |
+| `AgentCoreV2.loadHistory()` | Converts legacy `Message[]` → `ModelMessage[]` and restores conversation; used by `/resume`                    |
 
 ---
 

@@ -1,136 +1,72 @@
-import { LLMProvider, Message, ToolDefinition } from '../types/provider.js';
-import { Tool } from '../types/tools.js';
+import { generateText, streamText, tool, stepCountIs } from 'ai';
+import type { LanguageModel, ModelMessage, ToolSet } from 'ai';
 import { ProjectContext, Skill } from '../types/agent.js';
 import { PromptBuilder } from './prompt-builder.js';
 import { logger } from './logger.js';
 import { TokenManager } from './token-manager.js';
+import { Message } from '../types/provider.js';
 
 const MAX_TOKENS = 100000;
 
 /**
- * Maximum characters kept from a single tool result before it is truncated.
- * Prevents large file reads (or shell output) from consuming the entire
- * context window in one shot.
- */
-const MAX_TOOL_OUTPUT = 20_000;
-
-/**
  * Maximum number of tool-call round-trips per user turn.
- * Prevents infinite loops where the LLM repeatedly calls the same tool
- * (e.g. reading a file that grows with every read because it is a live log).
+ * Maps to AI SDK's `maxSteps` parameter.
  */
 const MAX_TOOL_ITERATIONS = 10;
 
-export class AgentCore {
-  private messages: Message[] = [];
-  private tools: Map<string, Tool> = new Map();
-  private promptBuilder: PromptBuilder = new PromptBuilder();
+/**
+ * AgentCoreV2 — AI SDK-powered agent core.
+ *
+ * Replaces the hand-rolled tool loop and provider wire-format code
+ * with AI SDK's `generateText()` / `streamText()` + `maxSteps`.
+ *
+ * Key differences from AgentCore v1:
+ * - Messages are stored in AI SDK `ModelMessage[]` format
+ * - Tool loop is handled by `maxSteps` (no manual while-loop)
+ * - Provider wire-format conversion is handled by AI SDK internally
+ * - HITL, truncation, and spinner are handled by tool adapter wrappers
+ */
+export class AgentCoreV2 {
+  private messages: ModelMessage[] = [];
+  private systemPrompt: string;
   private tokenManager: TokenManager = new TokenManager();
 
   constructor(
-    private provider: LLMProvider,
-    private context: ProjectContext,
-    private skills: Skill[],
-    private onToolConfirmation?: (
-      toolName: string,
-      args: any,
-      message?: string,
-    ) => Promise<boolean>,
+    private model: LanguageModel,
+    context: ProjectContext,
+    skills: Skill[],
+    private tools: ToolSet,
   ) {
-    const systemPrompt = this.promptBuilder.buildSystemPrompt(this.context, this.skills);
-    this.messages.push({ role: 'system', content: systemPrompt });
-    logger.debug('AgentCore initialized with system prompt');
-  }
-
-  registerTool(tool: Tool) {
-    this.tools.set(tool.name, tool);
-    logger.debug(`Tool registered: ${tool.name}`);
+    const promptBuilder = new PromptBuilder();
+    this.systemPrompt = promptBuilder.buildSystemPrompt(context, skills);
+    logger.debug('AgentCoreV2 initialized with AI SDK');
   }
 
   async chat(userInput: string): Promise<string> {
     logger.info(`User: ${userInput}`);
     this.messages.push({ role: 'user', content: userInput });
 
-    let prunedMessages = this.tokenManager.pruneMessages(this.messages, MAX_TOKENS);
-    let response = await this.provider.blockingResponse(prunedMessages, this.getToolDefinitions());
+    const pruned = this.pruneForAISDK();
 
-    let toolIterations = 0;
-    while (response.toolCalls && response.toolCalls.length > 0) {
-      toolIterations++;
-      if (toolIterations > MAX_TOOL_ITERATIONS) {
-        logger.error(
-          `Max tool iterations (${MAX_TOOL_ITERATIONS}) reached — breaking loop to prevent hang.`,
-        );
-        break;
-      }
-
-      logger.debug(`Tool calls received: ${JSON.stringify(response.toolCalls)}`);
-
-      // Persist the assistant's tool-call request BEFORE executing tools.
-      // OpenAI (and the spec) require: assistant(tool_calls) → tool → tool → …
-      this.messages.push({
-        role: 'assistant',
-        content: response.content ?? '',
-        tool_calls: response.toolCalls,
-      });
-
-      for (const toolCall of response.toolCalls) {
-        const tool = this.tools.get(toolCall.name);
-        if (tool) {
-          try {
-            if (!tool.isSafe && this.onToolConfirmation) {
-              const message = tool.confirmMessage
-                ? tool.confirmMessage(toolCall.arguments)
-                : undefined;
-              const confirmed = await this.onToolConfirmation(
-                toolCall.name,
-                toolCall.arguments,
-                message,
-              );
-              if (!confirmed) {
-                logger.info(`Tool execution cancelled by user: ${toolCall.name}`);
-                this.messages.push({
-                  role: 'tool',
-                  content: 'Error: Execution cancelled by user.',
-                  name: toolCall.name,
-                  tool_call_id: toolCall.id,
-                });
-                continue;
-              }
-            }
-
-            logger.info(
-              `Executing tool: ${toolCall.name} with args: ${JSON.stringify(toolCall.arguments)}`,
-            );
-            const result = await tool.execute(toolCall.arguments);
-            this.messages.push({
-              role: 'tool',
-              content: this.truncateToolOutput(result, toolCall.name),
-              name: toolCall.name,
-              tool_call_id: toolCall.id,
-            });
-          } catch (error: any) {
-            logger.error(`Error executing tool ${toolCall.name}: ${error.message}`);
-            this.messages.push({
-              role: 'tool',
-              content: `Error: ${error.message}`,
-              name: toolCall.name,
-              tool_call_id: toolCall.id,
-            });
-          }
-        } else {
-          logger.warn(`Tool not found: ${toolCall.name}`);
+    const result = await generateText({
+      model: this.model,
+      system: this.systemPrompt,
+      messages: pruned,
+      tools: this.tools,
+      stopWhen: stepCountIs(MAX_TOOL_ITERATIONS),
+      onStepFinish: ({ toolCalls }) => {
+        if (toolCalls && toolCalls.length > 0) {
+          logger.debug(`Tool calls: ${JSON.stringify(toolCalls.map((tc: any) => tc.toolName))}`);
         }
-      }
+      },
+    });
 
-      prunedMessages = this.tokenManager.pruneMessages(this.messages, MAX_TOKENS);
-      response = await this.provider.blockingResponse(prunedMessages, this.getToolDefinitions());
-    }
+    // Persist all response messages (assistant + tool results from all steps)
+    this.messages.push(...result.response.messages);
 
-    if (response.content) {
-      logger.info(`Assistant: ${response.content}`);
-      this.messages.push({ role: 'assistant', content: response.content });
-      return response.content;
+    if (result.text) {
+      logger.info(`Assistant: ${result.text}`);
+      return result.text;
     }
 
     return "I'm not sure how to respond to that.";
@@ -140,122 +76,177 @@ export class AgentCore {
     logger.info(`User (stream): ${userInput}`);
     this.messages.push({ role: 'user', content: userInput });
 
-    let prunedMessages = this.tokenManager.pruneMessages(this.messages, MAX_TOKENS);
-    let response = await this.provider.blockingResponse(prunedMessages, this.getToolDefinitions());
+    const pruned = this.pruneForAISDK();
 
-    let toolIterations = 0;
-    while (response.toolCalls && response.toolCalls.length > 0) {
-      toolIterations++;
-      if (toolIterations > MAX_TOOL_ITERATIONS) {
-        logger.error(
-          `Max tool iterations (${MAX_TOOL_ITERATIONS}) reached — breaking loop to prevent hang.`,
-        );
-        break;
-      }
-
-      logger.debug(`Tool calls received (stream): ${JSON.stringify(response.toolCalls)}`);
-
-      // Persist the assistant's tool-call request BEFORE executing tools.
-      this.messages.push({
-        role: 'assistant',
-        content: response.content ?? '',
-        tool_calls: response.toolCalls,
-      });
-
-      for (const toolCall of response.toolCalls) {
-        const tool = this.tools.get(toolCall.name);
-        if (tool) {
-          try {
-            if (!tool.isSafe && this.onToolConfirmation) {
-              const message = tool.confirmMessage
-                ? tool.confirmMessage(toolCall.arguments)
-                : undefined;
-              const confirmed = await this.onToolConfirmation(
-                toolCall.name,
-                toolCall.arguments,
-                message,
-              );
-              if (!confirmed) {
-                logger.info(`Tool execution cancelled by user: ${toolCall.name}`);
-                this.messages.push({
-                  role: 'tool',
-                  content: 'Error: Execution cancelled by user.',
-                  name: toolCall.name,
-                  tool_call_id: toolCall.id,
-                });
-                continue;
-              }
-            }
-
-            logger.info(`Executing tool: ${toolCall.name}`);
-            const result = await tool.execute(toolCall.arguments);
-            this.messages.push({
-              role: 'tool',
-              content: this.truncateToolOutput(result, toolCall.name),
-              name: toolCall.name,
-              tool_call_id: toolCall.id,
-            });
-          } catch (error: any) {
-            logger.error(`Error executing tool ${toolCall.name}: ${error.message}`);
-            this.messages.push({
-              role: 'tool',
-              content: `Error: ${error.message}`,
-              name: toolCall.name,
-              tool_call_id: toolCall.id,
-            });
-          }
+    const result = streamText({
+      model: this.model,
+      system: this.systemPrompt,
+      messages: pruned,
+      tools: this.tools,
+      stopWhen: stepCountIs(MAX_TOOL_ITERATIONS),
+      onStepFinish: ({ toolCalls }) => {
+        if (toolCalls && toolCalls.length > 0) {
+          logger.debug(`Tool calls (stream): ${JSON.stringify(toolCalls.map((tc: any) => tc.toolName))}`);
         }
-      }
-
-      prunedMessages = this.tokenManager.pruneMessages(this.messages, MAX_TOKENS);
-      response = await this.provider.blockingResponse(prunedMessages, this.getToolDefinitions());
-    }
+      },
+    });
 
     let fullContent = '';
-    prunedMessages = this.tokenManager.pruneMessages(this.messages, MAX_TOKENS);
-    for await (const chunk of this.provider.streamResponse(
-      prunedMessages,
-      this.getToolDefinitions(),
-    )) {
+    for await (const chunk of result.textStream) {
       fullContent += chunk;
       yield chunk;
     }
 
+    // After stream completes, persist response messages
+    const response = await result.response;
+    this.messages.push(...response.messages);
+
     if (fullContent) {
       logger.info(`Assistant (stream): ${fullContent}`);
-      this.messages.push({ role: 'assistant', content: fullContent });
     }
   }
 
   getMessages(): Message[] {
-    return this.messages;
+    return this.coreToLegacyMessages(this.messages);
   }
 
   /**
-   * Replaces the conversation history (everything after the system prompt)
-   * with the provided messages. Used by /resume to restore a previous session.
+   * Replaces the conversation history with provided legacy messages.
+   * Used by /resume to restore a previous session.
    */
   loadHistory(messages: Message[]): void {
-    const system = this.messages.find((m) => m.role === 'system');
-    this.messages = system ? [system, ...messages] : [...messages];
+    this.messages = this.legacyToModelMessages(messages);
     logger.debug(`History loaded: ${messages.length} messages restored`);
   }
 
-  private truncateToolOutput(raw: unknown, toolName: string): string {
-    const str = typeof raw === 'string' ? raw : JSON.stringify(raw);
-    if (str.length <= MAX_TOOL_OUTPUT) return str;
-    logger.debug(`Tool output truncated for ${toolName}: ${str.length} → ${MAX_TOOL_OUTPUT} chars`);
-    return (
-      str.slice(0, MAX_TOOL_OUTPUT) +
-      `\n\n[Output truncated — ${str.length.toLocaleString()} chars total, showing first ${MAX_TOOL_OUTPUT.toLocaleString()}]`
-    );
+  /**
+   * Prune messages for AI SDK consumption using TokenManager.
+   * Converts to legacy format for pruning (TokenManager operates on Message[]),
+   * then converts back to ModelMessage[].
+   */
+  private pruneForAISDK(): ModelMessage[] {
+    const legacyMessages: Message[] = [
+      { role: 'system', content: this.systemPrompt },
+      ...this.coreToLegacyMessages(this.messages),
+    ];
+    const pruned = this.tokenManager.pruneMessages(legacyMessages, MAX_TOKENS);
+    // Remove system message (AI SDK handles it separately via `system` param)
+    return this.legacyToModelMessages(pruned.filter(m => m.role !== 'system'));
   }
 
-  private getToolDefinitions(): ToolDefinition[] {
-    return Array.from(this.tools.values()).map((t) => ({
-      name: t.name,
-      description: t.description,
-      parameters: t.parameters,
-    }));
+  /**
+   * Convert AI SDK ModelMessage[] to Pistachio legacy Message[].
+   * Used for: TokenManager pruning, session export, getMessages().
+   */
+  private coreToLegacyMessages(messages: ModelMessage[]): Message[] {
+    const result: Message[] = [];
+
+    for (const m of messages) {
+      if (m.role === 'user') {
+        const text = typeof m.content === 'string'
+          ? m.content
+          : (m.content as any[])
+              .filter((p: any) => p.type === 'text')
+              .map((p: any) => p.text)
+              .join('');
+        result.push({ role: 'user', content: text });
+      } else if (m.role === 'assistant') {
+        // Handle both string content and content parts array
+        if (typeof m.content === 'string') {
+          result.push({ role: 'assistant', content: m.content });
+          continue;
+        }
+
+        const parts = Array.isArray(m.content) ? m.content : [];
+        const textParts = parts.filter((p: any) => p.type === 'text');
+        const toolCallParts = parts.filter((p: any) => p.type === 'tool-call');
+
+        const content = textParts.map((p: any) => p.text).join('');
+
+        if (toolCallParts.length > 0) {
+          result.push({
+            role: 'assistant',
+            content,
+            tool_calls: toolCallParts.map((p: any) => ({
+              id: p.toolCallId,
+              name: p.toolName,
+              arguments: p.args ?? p.input ?? {},
+            })),
+          });
+        } else {
+          result.push({ role: 'assistant', content });
+        }
+      } else if (m.role === 'tool') {
+        const parts = Array.isArray(m.content) ? m.content : [];
+        for (const p of parts as any[]) {
+          if (p.type === 'tool-result') {
+            const raw = p.output ?? p.result ?? '';
+            // AI SDK v6 wraps output as { type: 'text', value: string }
+            const rawOutput = (raw && typeof raw === 'object' && raw.type === 'text')
+              ? raw.value
+              : raw;
+            const output = typeof rawOutput === 'string'
+              ? rawOutput
+              : JSON.stringify(rawOutput);
+            result.push({
+              role: 'tool',
+              content: output,
+              name: p.toolName,
+              tool_call_id: p.toolCallId,
+            });
+          }
+        }
+      }
+    }
+
+    return result;
+  }
+
+  /**
+   * Convert Pistachio legacy Message[] to AI SDK ModelMessage[].
+   * Used for: session resume (loadHistory), feeding pruned messages back.
+   */
+  private legacyToModelMessages(messages: Message[]): ModelMessage[] {
+    const result: ModelMessage[] = [];
+
+    for (const m of messages) {
+      if (m.role === 'user') {
+        result.push({ role: 'user', content: m.content });
+      } else if (m.role === 'assistant') {
+        if (m.tool_calls && m.tool_calls.length > 0) {
+          const parts: any[] = [];
+          if (m.content) {
+            parts.push({ type: 'text', text: m.content });
+          }
+          for (const tc of m.tool_calls) {
+            parts.push({
+              type: 'tool-call',
+              toolCallId: tc.id,
+              toolName: tc.name,
+              args: tc.arguments,
+            });
+          }
+          result.push({ role: 'assistant', content: parts });
+        } else {
+          result.push({ role: 'assistant', content: m.content });
+        }
+      } else if (m.role === 'tool') {
+        // Group consecutive tool results into one tool message
+        // But since we process one at a time, push individually —
+        // AI SDK accepts multiple tool messages
+        result.push({
+          role: 'tool',
+          content: [{
+            type: 'tool-result',
+            toolCallId: m.tool_call_id!,
+            toolName: m.name!,
+            output: { type: 'text', value: m.content },
+          }],
+        } as ModelMessage);
+      }
+      // system messages are handled separately via `system` param
+    }
+
+    return result;
   }
 }

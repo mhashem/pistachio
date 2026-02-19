@@ -2,6 +2,70 @@
 
 ---
 
+## v0.1.5 — AI SDK Migration: Vercel AI SDK replaces hand-rolled providers
+
+**Date:** 2026-02-19
+
+### Summary
+
+Replaced all hand-rolled LLM provider adapters (`GeminiProvider`, `OpenAIProvider`, `ClaudeProvider`, `MockProvider`) and the manual tool-call loop in `AgentCore` with the **Vercel AI SDK** (`ai@^6`). This is an architectural overhaul that eliminates 4 classes of wire-format bugs while preserving all CLI UX, HITL, and safety features.
+
+### What changed
+
+| Before (v0.2.x) | After (v0.1.5) |
+|---|---|
+| 4 hand-rolled provider classes (`GeminiProvider`, `OpenAIProvider`, `ClaudeProvider`, `MockProvider`) | `createModel()` factory using `@ai-sdk/google`, `@ai-sdk/openai`, `@ai-sdk/anthropic` |
+| `AgentCore` with manual `while(toolCalls)` loop | `AgentCoreV2` using `generateText()`/`streamText()` + `stopWhen: stepCountIs(10)` |
+| `registerToolWithFeedback()` wrapper in cli.ts | `adaptTools()` adapter + `wrapWithToolSpinner()` two-layer design |
+| Provider-specific wire-format code (tool_calls serialization, function response merging, system message extraction) | Handled internally by AI SDK |
+| `Message[]` internal format | `ModelMessage[]` internal format with transparent `Message[]` conversion for TokenManager + session export |
+
+### Files deleted
+- `src/providers/gemini.ts` — old Gemini adapter (replaced by `@ai-sdk/google`)
+- `src/providers/openai.ts` — old OpenAI adapter (replaced by `@ai-sdk/openai`)
+- `src/providers/claude.ts` — old Claude adapter (replaced by `@ai-sdk/anthropic`)
+- `src/providers/mock.ts` — old mock provider (replaced by `MockLanguageModelV3` from `ai/test`)
+- `src/core/agent.ts` (old `AgentCore`) — replaced by renamed `agent-v2.ts`
+- `src/providers/__tests__/gemini.test.ts` — tests for deleted provider
+- `src/providers/__tests__/claude.test.ts` — tests for deleted provider
+- `src/core/__tests__/agent.test.ts` (old) — tests for deleted `AgentCore`
+
+### Files created (earlier phases)
+- `src/providers/ai-sdk/index.ts` — unified `createModel()` factory
+- `src/providers/ai-sdk/openai.ts`, `claude.ts`, `gemini.ts`, `mock.ts` — thin AI SDK wrappers
+- `src/core/agent.ts` (renamed from `agent-v2.ts`) — AI SDK-powered agent core
+- `src/tools/ai-sdk-adapter.ts` — `adaptTools()` + `adaptTool()` for HITL/spinner/truncation
+- `src/providers/__tests__/ai-sdk.test.ts` — 12 tests
+- `src/core/__tests__/agent.test.ts` (new) — 7 tests for AgentCoreV2
+- `src/tools/__tests__/ai-sdk-adapter.test.ts` — 10 tests
+
+### Files modified
+- `src/cli.ts` — imports, provider instantiation, agent+tool registration updated
+- `package.json` — version bump, AI SDK dependencies added
+
+### Bugs structurally eliminated
+- **BUG-006** (OpenAI 400: tool must follow tool_calls) — AI SDK handles message ordering internally
+- **BUG-012** (Gemini 400: function response parts merging) — AI SDK handles function response grouping internally
+- **Claude system message extraction** — AI SDK `system` param handles it
+- **OpenAI arguments stringification** — AI SDK serializes tool call arguments per provider spec
+
+### Dependencies added
+- `ai@^6.0.92` — Vercel AI SDK core
+- `@ai-sdk/openai@^3.0.30` — OpenAI provider
+- `@ai-sdk/anthropic@^3.0.45` — Anthropic provider
+- `@ai-sdk/google@^3.0.30` — Google/Gemini provider
+- `zod@^4.3.6` — peer dependency of AI SDK
+
+### Tests
+- **131 tests, 9 suites, all green**
+- 21 tests removed (old provider + agent tests for deleted code)
+- 29 tests added (AI SDK providers, AgentCoreV2, tool adapter)
+
+### Migration plan
+Full 5-phase migration plan with retros documented in `.agent/AI_SDK_MIGRATION_PLAN.md`.
+
+---
+
 ## v0.1.4 — Sprint 7: Expanded tool suite (7 new tools)
 **Date:** 2026-02-19
 
