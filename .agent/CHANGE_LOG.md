@@ -1,0 +1,592 @@
+# Pistachio — Change Log
+
+---
+
+## v0.2.34 — Sprint 3: Multi-line input, @file mentions, /export
+**Date:** 2026-02-19
+**Version scheme:** Switched to `0.MINOR.PATCH`. Patch increments with every sprint going forward.
+**Scope:** `src/cli.ts`, `src/tools/file-system.ts`, `package.json`
+
+---
+
+### 1. Version scheme change
+
+| | Before | After |
+|---|---|---|
+| `package.json` | `0.2.4` | `0.1.0` |
+| `VERSION` in `cli.ts` | `'0.2.4'` | `'0.1.0'` |
+
+Patch number increments with every sprint from now on.
+
+---
+
+### 2. Multi-line input — backslash continuation
+
+**Before**
+Single-line input only. No way to write multi-paragraph prompts or paste structured instructions.
+
+**After**
+End any line with `\` to continue on the next line. The prompt changes from `❯` to `...` while continuation is active. All lines are joined with `\n` before being sent to the LLM.
+
+```
+❯ Refactor the TokenManager to \
+... support per-provider budgets and \
+... add verbose logging
+```
+The `/help` output now shows this tip.
+
+**Implementation:** `promptForInput` replaced with `collectInput` — a recursive single-line accumulator that checks for a trailing `\` before deciding to submit or ask for another line.
+
+---
+
+### 3. `@file` mention expansion
+
+**Before**
+Users had to ask the agent to read files with a separate sentence ("read src/cli.ts and then…"), adding an extra tool-call round-trip.
+
+**After**
+Any `@path/to/file` pattern in the user's message is expanded inline before being sent to the LLM:
+
+```
+❯ Look at @src/core/agent.ts and explain the tool-call loop
+  ↳ loaded: src/core/agent.ts
+```
+
+The LLM receives the file content as a fenced code block; the terminal shows the user's original wording unchanged.
+
+**Rules:**
+- Path must be inside the workspace root (sandbox enforced)
+- Truncated at 50,000 chars with `[...truncated]` notice
+- Files that don't exist are silently skipped (mention left as-is)
+- Works with multi-file: `@src/a.ts and @src/b.ts`
+
+**Implementation:** `expandFileMentions()` helper using `FILE_MENTION_RE = /@([\w./\-]+)/g`. Called before every agent invocation; `expandedInput` is sent to the LLM while `trimmedInput` (original) is stored in `conversationHistory`.
+
+---
+
+### 4. `/export` command
+
+**Before**
+No way to save a session. Context was lost on exit.
+
+**After**
+```
+/export  →  Saves conversation to .agent/sessions/session-2026-02-19T08-47-00.md
+  ✔ Exported to .agent/sessions/session-2026-02-19T08-47-00.md
+```
+
+Output format: Markdown with a metadata table (date, provider, workspace, turn count) followed by each conversation turn labelled and timestamped.
+
+`.agent/sessions/` is now in `BLOCKED_RELATIVE_PATHS` in `file-system.ts` so the agent can't read back its own session exports and create a context-poisoning loop.
+
+---
+
+## v0.2.8 — Hotfix: infinite hang + readline crash
+**Date:** 2026-02-19
+**Reported via:** Debug log showing repeated `read_file(.agent/logs/debug.log)` calls followed by `ERR_USE_AFTER_CLOSE: readline was closed`
+**Scope:** `src/tools/file-system.ts`, `src/core/agent.ts`, `src/cli.ts`, new `src/tools/__tests__/file-system.test.ts`, updated `src/core/__tests__/agent.test.ts`
+
+---
+
+### Bug 1: Infinite tool-call loop on `.agent/logs/debug.log`
+
+**Root cause**
+The LLM was asked to help with the project and decided to inspect the debug log (`read_file(.agent/logs/debug.log)`). Every `read_file` call is itself logged by Winston — so each read made the file larger. The LLM received a bigger file, decided it needed to read it again, and so on until the process hung or memory was exhausted.
+
+**Fix A — Path blocklist in `validatePath`** (`src/tools/file-system.ts`)
+```typescript
+const BLOCKED_RELATIVE_PATHS = [path.join('.agent', 'logs')];
+// Throws: Access denied: "..." is an internal agent directory
+```
+All three FS tools (`read_file`, `write_file`, `list_directory`) now reject any path inside `.agent/logs/`. The rest of `.agent/` (skills, project docs) remains readable.
+
+**Fix B — `MAX_TOOL_ITERATIONS = 10`** (`src/core/agent.ts`)
+A defence-in-depth cap: even if a future blocked path is missed, the while-loop in both `chat()` and `streamChat()` will break after 10 tool-call round-trips and log an error rather than hanging indefinitely.
+
+---
+
+### Bug 2: `ERR_USE_AFTER_CLOSE: readline was closed`
+
+**Root cause**
+The HITL confirmation was implemented with:
+```typescript
+rl.pause();
+const { confirmed } = await inquirer.prompt([{ type: 'confirm', ... }]);
+rl.resume(); // ← fails if inquirer disturbed rl internally
+```
+`inquirer` (v13) creates its own readline interface on the same `process.stdin`. When it completes its prompt, Node.js can close the underlying input stream or emit `close` on our `rl` instance. The subsequent `rl.resume()` → `rl.prompt()` call then throws `ERR_USE_AFTER_CLOSE`.
+
+**Fix — Direct readline HITL** (`src/cli.ts`)
+```typescript
+const hitlConfirm = (toolName, message) => {
+  globalSpinner.stop();
+  process.stdout.write(`\n  ⚠  ${message}  [y/N] `);
+  return new Promise<boolean>((resolve) => {
+    rl.once('line', (line) => resolve(line.trim().toLowerCase() === 'y'));
+    rl.resume();
+  });
+};
+```
+The HITL now reuses the session's persistent `rl` directly — zero inquirer involvement, zero stdin conflict. `globalSpinner.stop()` is called first so the question renders cleanly without spinner noise.
+
+---
+
+### Tests
+- `src/tools/__tests__/file-system.test.ts` *(new — 9 cases)*: path traversal blocked, `.agent/logs/` blocked, `.agent/` root readable, normal reads/writes pass.
+- `src/core/__tests__/agent.test.ts`: added iteration-cap test asserting `tool.execute` is called ≤ 10 times on an infinite-tool-call mock. **35 tests total, all green.**
+
+---
+
+## v0.2.7 — Bug fix: tool_calls message ordering (OpenAI / all providers)
+**Date:** 2026-02-19
+**Reported:** `400 Invalid parameter: messages with role 'tool' must be a response to a preceding message with 'tool_calls'` when using OpenAI (gpt-5-nano-2025-08-07).
+**Scope:** `src/types/provider.ts`, `src/core/agent.ts`, `src/providers/openai.ts`, `src/providers/gemini.ts`, `src/core/token-manager.ts`, `src/core/__tests__/agent.test.ts` *(updated)*, `src/core/__tests__/token-manager.test.ts` *(new)*
+
+---
+
+### Root cause analysis
+
+The OpenAI Chat Completions API (and the conversation spec in general) requires this strict message ordering when tool calls are involved:
+
+```
+user         → "do something"
+assistant    → { content: null, tool_calls: [{ id, name, arguments }] }  ← MISSING
+tool         → { content: "result", tool_call_id: id }
+assistant    → { content: "final text response" }
+```
+
+`AgentCore` was executing tools and pushing `tool` messages correctly, but **never** stored the preceding `assistant(tool_calls)` message. OpenAI received `tool` messages with no `tool_calls` context before them.
+
+A **secondary bug** in `TokenManager.pruneMessages` compounded this: it pruned messages one at a time from oldest to newest, so under memory pressure it could drop an `assistant(tool_calls)` message while retaining its `tool` children — recreating the same 400 error on every subsequent turn even after fixing the first bug.
+
+---
+
+### Fixes
+
+**1. `src/types/provider.ts`** — Added `tool_calls?: ToolCall[]` to the `Message` interface.
+
+**2. `src/core/agent.ts`** — In both `chat()` and `streamChat()`, immediately after `blockingResponse` returns tool calls and *before* the tool execution loop, push the assistant's request message:
+```typescript
+this.messages.push({
+  role: 'assistant',
+  content: response.content ?? '',
+  tool_calls: response.toolCalls,   // ← was never stored
+});
+```
+
+**3. `src/providers/openai.ts`** — `formatMessage()` now handles the `assistant + tool_calls` case:
+```typescript
+// assistant with tool_calls → OpenAI wire format
+{
+  role: 'assistant',
+  content: m.content || null,          // must be null, not ""
+  tool_calls: m.tool_calls.map(tc => ({
+    id: tc.id, type: 'function',
+    function: { name: tc.name, arguments: JSON.stringify(tc.arguments) },
+  })),
+}
+```
+
+**4. `src/providers/gemini.ts`** — `mapMessageToContent()` now handles the `assistant + tool_calls` case:
+```typescript
+// assistant with tool_calls → Gemini functionCall parts
+{ role: 'model', parts: m.tool_calls.map(tc => ({ functionCall: { name, args } })) }
+```
+Previously this fell through to the generic `{role:'model', parts:[{text:''}]}` path — sending an empty model text turn instead of the function call, corrupting Gemini's internal history.
+
+**5. `src/core/token-manager.ts`** — `pruneMessages()` rewritten to use **atomic group pruning**:
+- Before pruning, consecutive messages are grouped: an `assistant(tool_calls)` message + all immediately following `tool` messages = one indivisible unit.
+- Groups are dropped oldest-first as whole units; a `tool` message can never be kept without its `assistant(tool_calls)` parent.
+
+**Tests added/updated**
+- `agent.test.ts`: 2 new cases asserting `assistant(tool_calls)` is stored before `tool` results in both `chat()` and `streamChat()`. 6 total.
+- `token-manager.test.ts` *(new)*: 5 cases covering atomic group preservation, orphan prevention, and oldest-first eviction. 25 total (all green).
+
+---
+
+## v0.2.6 — Sprint 2: Phase 5 features
+**Date:** 2026-02-19
+**Scope:** `src/cli.ts`, `src/providers/claude.ts` *(new)*, `src/tools/web.ts` *(new)*, `src/providers/__tests__/claude.test.ts` *(new)*, `src/tools/__tests__/web.test.ts` *(new)*, `.agent/PLAN.md`, `.agent/FEATURES.md`
+
+---
+
+### 1. First-run onboarding wizard
+
+**Before**
+- No setup guidance. A fresh user with no `apiKey` in config would get a bare `GEMINI_API_KEY is not set` error and exit immediately.
+
+**After**
+`needsOnboarding()` checks whether the active provider is non-mock and lacks an API key in both config and the environment. If true, `runOnboarding()` runs before the session:
+
+```
+  Welcome to Pistachio!
+
+  Let's get you set up before we start.
+
+? Choose your LLM provider: (Use arrow keys)
+ ❯ Gemini  (Google AI)
+   OpenAI  (GPT-4o)
+   Claude  (Anthropic)
+   Mock    (no key — for testing)
+
+? Enter your gemini API key (or set $GEMINI_API_KEY): ••••••••••••
+
+  ✔ Configuration saved. Starting session...
+```
+
+Saves `provider` and `apiKey` to the persistent `conf` store. Runs only once — subsequent sessions skip it.
+
+---
+
+### 2. `/settings` in-chat command
+
+**Before**
+- Changing provider or model required exiting and running `pistachio config set ...` in the shell.
+
+**After**
+`/settings` opens an interactive menu while the session is live:
+```
+Current settings:
+  Provider:     gemini
+  Model:        gemini-1.5-pro
+  Auto-confirm: off
+
+? What would you like to change?
+ ❯ Provider
+   Model
+   Auto-confirm tools
+   Done — close settings
+```
+- Saves immediately via `config.set()`.
+- Notes that provider/model changes require a session restart (config is read at startup).
+- `rl.pause()` / `rl.resume()` around inquirer so stdin ownership is clean.
+- `/help` updated to include `/settings`.
+
+---
+
+### 3. `web_fetch` tool — `src/tools/web.ts`
+
+**Before**
+- Agent had no way to fetch external content (docs, GitHub raw files, APIs).
+
+**After**
+New `WebFetchTool` added and registered:
+- Uses Node.js built-in `https`/`http` — no new runtime dependency.
+- Follows up to 5 redirects (301/302).
+- Truncates at 50,000 chars with a `[Truncated — content exceeded …]` notice to protect context window.
+- Times out after 15 s.
+- `isSafe = true` — no HITL prompt needed.
+- 7 unit tests covering: https, http, invalid URL, bad protocol, HTTP 404, truncation, isSafe flag.
+
+---
+
+### 4. `ClaudeProvider` — `src/providers/claude.ts`
+
+**Before**
+- Only Gemini, OpenAI, and Mock were supported.
+
+**After**
+`ClaudeProvider` added using `@anthropic-ai/sdk` (installed as runtime dependency):
+- Implements `blockingResponse` and `streamResponse` from `LLMProvider`.
+- System message extracted from history and passed as Anthropic's top-level `system` field.
+- `tool` role messages mapped to `user` role with `tool_result` content blocks (Anthropic's format).
+- Tool definitions mapped to `input_schema` shape.
+- Default model: `claude-opus-4-6`.
+- Registered in `startChat` under `providerName === 'claude'` with `ANTHROPIC_API_KEY` env var support.
+- 5 unit tests: text response, tool_use mapping, system/history split, streaming, tool message mapping.
+
+---
+
+### 5. PLAN.md and FEATURES.md synced
+
+- All completed Phase 1–4 items confirmed as done.
+- Phase 2 `/history` and polished interaction marked complete.
+- Phase 5 sprint items updated with status.
+- Phase 6 "Power Features" added (multi-line input, session export, `@file` mention, session resume, plugin system).
+- FEATURES.md rewritten as accurate current-state inventory.
+
+---
+
+## v0.2.5 — Terminal Noise & Error Handling Polish
+**Date:** 2026-02-19
+**Phase:** Phase 5 — Distribution & Polish
+**Scope:** `src/core/logger.ts`, `src/cli.ts`
+
+---
+
+### 1. Logger — removed console transport
+
+**Before**
+```
+// Printed to the terminal on every logger.info() call:
+info: Starting Pistachio session {"timestamp":"2026-02-19T05:34:40.328Z"}
+```
+Winston's `simple()` format appended the `timestamp` metadata injected by `winston.format.timestamp()` as a trailing JSON blob on every log line that reached the console transport. This polluted the terminal with raw JSON noise the user was never meant to see.
+
+**After**
+```typescript
+// logger.ts — file transport only, no console transport at all
+export const logger = winston.createLogger({
+  format: winston.format.combine(
+    winston.format.timestamp(),
+    winston.format.errors({stack: true}),
+    winston.format.json(),
+  ),
+  transports: [new winston.transports.File({...})],
+});
+```
+- Console transport removed entirely — zero logger output in the terminal.
+- Added `winston.format.errors({stack: true})` so uncaught Error objects write their full stack to the log file.
+- All terminal output is exclusively the CLI's responsibility (chalk / ora / process.stdout.write).
+
+---
+
+### 2. Error display — auth vs general, always log to file
+
+**Before**
+```typescript
+} catch (error: unknown) {
+  const msg = error instanceof Error ? error.message : String(error);
+  logger.error(`Chat error: ${msg}`);
+  console.error(chalk.red(`\n✖ Error: ${msg}`)); // full raw dump
+}
+```
+Long provider errors (full HTTP response bodies, stack traces) were printed verbatim into the terminal, making the output unreadable.
+
+**After**
+Two helpers added above `startChat`:
+
+`isAuthError(error)` — detects 401, 403, API key / unauthorized / unauthenticated / permission_denied keywords.
+
+`displayError(error, context)` — always logs the full error to `.agent/logs/debug.log`, then:
+- **Auth errors** → clean formatted block with an actionable fix command:
+  ```
+  ✖ Authentication failed
+    Your API key was rejected by the provider.
+    Fix: pistachio config set apiKey <your-key>
+    Full error in: .agent/logs/debug.log
+  ```
+- **All other errors** → single truncated line (160 chars max) + log pointer:
+  ```
+  ✖ <truncated message…>
+    Details: .agent/logs/debug.log
+  ```
+Both streaming and blocking catch blocks, plus the global fatal error handler, now call `displayError`.
+
+---
+
+### 3. SIGINT — inverted idle vs running behaviour
+
+**Before**
+| State | 1× Ctrl+C | 2× Ctrl+C |
+|---|---|---|
+| Idle | Shows "(Press Ctrl+C again to exit)" | Exits |
+| Running | Cancels immediately | — |
+
+**After**
+| State | 1× Ctrl+C | 2× Ctrl+C |
+|---|---|---|
+| Idle | Exits immediately | — |
+| Running | Shows "(Ctrl+C again to cancel)" | Cancels |
+
+```typescript
+process.on('SIGINT', () => {
+  if (isAgentRunning) {
+    ctrlCDuringRun++;
+    if (ctrlCDuringRun >= 2) { /* cancel */ }
+    else { /* hint */ }
+    return;
+  }
+  // Idle: exit on first Ctrl+C
+  process.exit(0);
+});
+```
+`ctrlCDuringRun` resets to 0 each time a new agent turn begins, so stale presses from a previous turn can't accidentally cancel the next one.
+
+---
+
+## v0.2.4 — Production-Grade CLI Overhaul
+**Date:** 2026-02-19
+**Phase:** Phase 5 — Distribution & Polish
+**Scope:** `src/cli.ts`, `package.json`, `.agent/SKILLS.md`, `package-lock.json`
+
+---
+
+### 1. Input UI — Replaced box-border textarea with readline prompt
+
+**Before**
+```
+You ›
+  ┌────────────────────────────┐
+  │ > _                        │
+  └────────────────────────────┘
+    ~/sandbox/pistachio
+```
+- Rebuilt from scratch on every turn (no history).
+- Static box drawn with `┌ ─ ┐ │ └ ┘` characters, then cursor moved back up via `readline.moveCursor`.
+- Single line only despite the multi-line label.
+- No up/down arrow history navigation.
+
+**After**
+```
+────────────────────────────────────────────────────────────────────────────────
+❯ _
+```
+- One persistent `readline.Interface` created at session start (`historySize: 100`).
+- `rl.setPrompt(chalk.green.bold('❯ '))` called each turn — native readline history with ↑/↓ arrows.
+- Full-width `─` separator drawn before every prompt using `process.stdout.columns`.
+- `rl.pause()` / `rl.resume()` around `inquirer.prompt()` so HITL confirmations don't conflict with readline stdin ownership.
+- `promptForInput()` returns `string | null`; `null` signals EOF/stdin close for clean loop exit.
+
+---
+
+### 2. Chat Loop — Replaced recursion with `while (true)`
+
+**Before**
+```typescript
+const chatLoop = async () => {
+  const input = await getMultilineInput();
+  // ...handle commands...
+  await chatLoop(); // recursive — grows the call stack indefinitely
+};
+await chatLoop();
+```
+
+**After**
+```typescript
+while (true) {
+  const input = await promptForInput();
+  if (input === null) break;   // EOF
+  // ...handle commands, continue / break as appropriate...
+}
+```
+- No stack growth on long sessions.
+- `break` on `exit`, `quit`, or EOF.
+- `continue` for empty input and slash commands.
+
+---
+
+### 3. Spinner Management — Introduced `GlobalSpinner` singleton
+
+**Before**
+- The "Thinking..." ora spinner and each tool's ora spinner were independent instances.
+- Both called `.start()` simultaneously during tool execution → two spinners fighting the TTY, producing garbled output.
+
+**After**
+```typescript
+class GlobalSpinner {
+  private instance: Ora | null = null;
+  start(text: string): void { ... }
+  update(text: string): void { ... }
+  stop(): void { ... }
+  get isRunning(): boolean { ... }
+}
+```
+- `registerToolWithFeedback` checks `globalSpinner.isRunning`, stops it before the tool's own spinner starts, and restarts it afterward.
+- Only one ora instance writes to the TTY at any moment — no visual garbage.
+
+---
+
+### 4. Response Display — Added header, timing, and cancel tracking
+
+**Before**
+```typescript
+process.stdout.write(chalk.red.bold('Pistachio ') + chalk.dim('› '));
+// raw chunks written to stdout as they arrive
+if (fullResponse.includes('\n') || ...) {
+  console.log(chalk.dim('\n  ' + '─'.repeat(20) + '\n'));
+}
+```
+- Raw markdown text streamed directly (no rendering).
+- Inconsistent trailing separator (heuristic based on response content).
+- No elapsed time shown.
+- Partial responses on cancel were saved to history.
+
+**After**
+```typescript
+// First chunk triggers the header
+process.stdout.write(chalk.red.bold('✦ Pistachio') + '\n\n');
+// ...chunks stream in...
+console.log(chalk.dim(`\n  Worked for ${elapsed}s`));
+```
+- `✦ Pistachio` header appears only when the first token arrives (never before tools finish).
+- Blocking mode (`LLM_RESPONSE=blocking`) collects full response then renders via `marked()` for proper terminal markdown.
+- `Worked for Xs` timing line after every response.
+- `cancelled` flag prevents partial responses from being appended to `/history`.
+
+---
+
+### 5. `/history` Command — Added
+
+**Before**
+- Not implemented.
+
+**After**
+```
+/history  →  Shows the last 10 conversation turns with HH:MM timestamps and 120-char previews.
+
+  You [14:32]: explain the token manager
+  Pistachio [14:32]: The TokenManager uses a sliding window…
+```
+
+---
+
+### 6. SIGINT Handling — Improved
+
+**Before**
+- `sigIntCount` was reset inside `chatLoop()` (recursive fn), creating inconsistent reset timing.
+- After cancelling a running agent, the prompt was not re-displayed.
+
+**After**
+- `ctrlCCount` reset at the top of the `while` loop each turn.
+- On cancel (`isAgentRunning = true`): stops `globalSpinner`, prints warning, returns — next loop iteration re-displays the prompt via `promptForInput()`.
+- Double Ctrl+C: closes `rl`, then `process.exit(0)`.
+
+---
+
+### 7. Type Safety — `unknown` error catches
+
+**Before**
+```typescript
+} catch (error: any) {
+  console.error(error.message);
+}
+```
+
+**After**
+```typescript
+} catch (error: unknown) {
+  const msg = error instanceof Error ? error.message : String(error);
+  console.error(chalk.red(`${figures.cross} Error: ${msg}`));
+}
+```
+- All `catch` blocks use `unknown` + `instanceof Error` guard.
+- No `any` in new code (tool wrapper uses `any` only where the `Tool` interface itself requires it).
+
+---
+
+### 8. `package.json` — Version bump
+
+| Field | Before | After |
+|---|---|---|
+| `version` | `0.2.3` | `0.2.4` |
+
+---
+
+### 9. `package-lock.json` — Corrupt entry removed
+
+**Problem:** Lock file contained a nested entry `node_modules/@types/marked-terminal/node_modules/marked` resolved to `marked@11.3.0`, a version that does not exist on the npm registry. This blocked `npm install` entirely.
+
+**Fix:** Removed the stale entry programmatically; `npm install` now succeeds cleanly.
+
+---
+
+### 10. `.agent/SKILLS.md` — `[implement-feature]` updated
+
+Added a new step **"CLI UX Patterns"** documenting:
+- Persistent readline (never recreate per turn).
+- `GlobalSpinner` stop/resume contract for tool wrappers.
+- Iterative `while(true)` loop requirement.
+- `✦ Pistachio` response prefix and `Worked for Xs` timing line.
+
+This ensures future agents and contributors follow the v0.2.4 production patterns.

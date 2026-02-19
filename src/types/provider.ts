@@ -5,6 +5,8 @@ export interface Message {
   content: string;
   name?: string;
   tool_call_id?: string;
+  /** Present on assistant messages that requested one or more tool calls. */
+  tool_calls?: ToolCall[];
 }
 
 export interface ToolDefinition {

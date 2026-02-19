@@ -1,29 +1,34 @@
 #!/usr/bin/env node
-import {Command} from 'commander';
+import { Command } from 'commander';
 import inquirer from 'inquirer';
 import chalk from 'chalk';
-import ora, {type Ora} from 'ora';
-import {AgentCore} from './core/agent.js';
-import {ContextManager} from './core/context-manager.js';
-import {GeminiProvider} from './providers/gemini.js';
-import {OpenAIProvider} from './providers/openai.js';
-import {MockProvider} from './providers/mock.js';
-import {ListDirectoryTool, ReadFileTool, WriteFileTool} from './tools/file-system.js';
-import {RunShellCommandTool} from './tools/shell.js';
-import {type Tool} from './types/tools.js';
-import {config} from './core/config.js';
-import {logger} from './core/logger.js';
+import ora, { type Ora } from 'ora';
+import { AgentCore } from './core/agent.js';
+import { ContextManager } from './core/context-manager.js';
+import { GeminiProvider } from './providers/gemini.js';
+import { OpenAIProvider } from './providers/openai.js';
+import { ClaudeProvider } from './providers/claude.js';
+import { MockProvider } from './providers/mock.js';
+import { ListDirectoryTool, ReadFileTool, WriteFileTool } from './tools/file-system.js';
+import { RunShellCommandTool } from './tools/shell.js';
+import { WebFetchTool } from './tools/web.js';
+import { type Tool } from './types/tools.js';
+import { config } from './core/config.js';
+import { logger } from './core/logger.js';
 import * as dotenv from 'dotenv';
 import TerminalRenderer from 'marked-terminal';
-import {marked} from 'marked';
+import { marked } from 'marked';
 import gradient from 'gradient-string';
 import figlet from 'figlet';
 import figures from 'figures';
 import * as readline from 'readline';
+import * as fsPromises from 'fs/promises';
+import * as path from 'path';
 
-dotenv.config();
+// Suppress dotenv's own console output; we surface env info in the session header.
+const dotenvResult = dotenv.config({ quiet: true } as any);
 
-const VERSION = '1.4.0';
+const VERSION = '0.2.34';
 const PISTACHIO_COLORS = ['#44aa44', '#cc3333', '#88cc88'];
 
 // ---------------------------------------------------------------------------
@@ -35,7 +40,7 @@ class GlobalSpinner {
 
   start(text: string): void {
     if (this.instance) return; // already running
-    this.instance = ora({text: chalk.dim(text), color: 'green'}).start();
+    this.instance = ora({ text: chalk.dim(text), color: 'green' }).start();
   }
 
   update(text: string): void {
@@ -57,7 +62,7 @@ class GlobalSpinner {
 // Helpers
 // ---------------------------------------------------------------------------
 const printBanner = () => {
-  const banner = figlet.textSync('PISTACHIO', {font: 'Slant', horizontalLayout: 'fitted'});
+  const banner = figlet.textSync('PISTACHIO', { font: 'Slant', horizontalLayout: 'fitted' });
   console.log('\n' + gradient(PISTACHIO_COLORS).multiline(banner));
   console.log(chalk.dim(`  ${figures.info} Pistachio v${VERSION} · AI Code Agent\n`));
 };
@@ -72,7 +77,118 @@ const renderMarkdown = (text: string): string => {
   }
 };
 
-type HistoryEntry = {role: 'user' | 'assistant'; content: string; timestamp: Date};
+type HistoryEntry = { role: 'user' | 'assistant'; content: string; timestamp: Date };
+
+// ---------------------------------------------------------------------------
+// @file mention expansion
+// ---------------------------------------------------------------------------
+
+const FILE_MENTION_RE = /@([\w./\-]+)/g;
+const MAX_FILE_INLINE = 50_000;
+
+/**
+ * Finds every @path/to/file pattern in the user's message, reads those files
+ * (sandbox-checked, 50k char limit), and replaces each mention with a fenced
+ * code block so the LLM receives the full content inline.
+ *
+ * Files outside the workspace root or that don't exist are silently skipped.
+ * Returns the expanded message and a list of successfully loaded paths.
+ */
+const expandFileMentions = async (
+  input: string,
+): Promise<{expanded: string; loaded: string[]}> => {
+  const matches = [...input.matchAll(FILE_MENTION_RE)];
+  if (matches.length === 0) return {expanded: input, loaded: []};
+
+  const root = process.cwd();
+  let expanded = input;
+  const loaded: string[] = [];
+
+  for (const match of matches) {
+    const rawPath = match[1];
+    const resolved = path.resolve(rawPath);
+    const relative = path.relative(root, resolved);
+
+    // Sandbox: must stay inside workspace
+    if (relative.startsWith('..') || path.isAbsolute(relative)) continue;
+
+    try {
+      let content = await fsPromises.readFile(resolved, 'utf-8');
+      const wasTruncated = content.length > MAX_FILE_INLINE;
+      if (wasTruncated) content = content.slice(0, MAX_FILE_INLINE) + '\n[...truncated]';
+
+      const ext = path.extname(rawPath).slice(1);
+      const block = `\`${relative}\`:\n\`\`\`${ext}\n${content}\n\`\`\``;
+      expanded = expanded.replace(match[0], block);
+      loaded.push(relative + (wasTruncated ? ' (truncated)' : ''));
+    } catch {
+      // File not found or unreadable — leave @mention as-is
+    }
+  }
+
+  return {expanded, loaded};
+};
+
+// ---------------------------------------------------------------------------
+// Error classification and display
+// ---------------------------------------------------------------------------
+
+/**
+ * Returns true when an error is caused by invalid / missing credentials
+ * (HTTP 401/403, API key rejection, etc.).
+ */
+const isAuthError = (error: unknown): boolean => {
+  const msg = (error instanceof Error ? error.message : String(error)).toLowerCase();
+  return (
+    msg.includes('401') ||
+    msg.includes('403') ||
+    msg.includes('api key') ||
+    msg.includes('api_key_invalid') ||
+    msg.includes('unauthorized') ||
+    msg.includes('unauthenticated') ||
+    msg.includes('authentication') ||
+    msg.includes('permission_denied') ||
+    msg.includes('invalid_api_key') ||
+    msg.includes('failed to authenticate')
+  );
+};
+
+/**
+ * Logs the full error to the debug log, then prints a clean, human-readable
+ * message to the terminal. Auth errors get an actionable fix hint; all
+ * other errors are truncated at 160 chars with a pointer to the log file.
+ */
+const displayError = (error: unknown, context: string): void => {
+  const msg = error instanceof Error ? error.message : String(error);
+  logger.error(`${context}: ${msg}`, {
+    stack: error instanceof Error ? error.stack : undefined,
+  });
+
+  if (isAuthError(error)) {
+    process.stderr.write(
+      '\n' +
+        chalk.red.bold(`  ${figures.cross} Authentication failed`) +
+        '\n' +
+        chalk.dim('  Your API key was rejected by the provider.') +
+        '\n' +
+        chalk.dim('  Fix: ') +
+        chalk.white('pistachio config set apiKey <your-key>') +
+        '\n' +
+        chalk.dim('  Full error in: ') +
+        chalk.white('.agent/logs/debug.log') +
+        '\n\n',
+    );
+  } else {
+    const display = msg.length > 160 ? msg.slice(0, 160) + '…' : msg;
+    process.stderr.write(
+      '\n' +
+        chalk.red(`  ${figures.cross} ${display}`) +
+        '\n' +
+        chalk.dim('  Details: .agent/logs/debug.log') +
+        '\n\n',
+    );
+  }
+};
 
 // ---------------------------------------------------------------------------
 // marked / terminal renderer setup
@@ -89,12 +205,80 @@ marked.setOptions({
 });
 
 // ---------------------------------------------------------------------------
+// First-run onboarding
+// ---------------------------------------------------------------------------
+
+const PROVIDERS = ['gemini', 'openai', 'claude', 'mock'] as const;
+type ProviderName = (typeof PROVIDERS)[number];
+
+const ENV_KEY_MAP: Record<string, string> = {
+  gemini: 'GEMINI_API_KEY',
+  openai: 'OPENAI_API_KEY',
+  claude: 'ANTHROPIC_API_KEY',
+};
+
+/**
+ * Returns true when the active provider requires an API key and none is
+ * found in config or the environment.
+ */
+const needsOnboarding = (): boolean => {
+  const provider = String(config.get('provider'));
+  if (provider === 'mock') return false;
+  if (config.get('apiKey')) return false;
+  const envKey = ENV_KEY_MAP[provider];
+  return !(envKey && process.env[envKey]);
+};
+
+/**
+ * Interactive first-run setup wizard. Runs before the chat session when
+ * no API key is configured.
+ */
+const runOnboarding = async (): Promise<void> => {
+  console.log(chalk.bold('\n  Welcome to Pistachio!\n'));
+  console.log(chalk.dim("  Let's get you set up before we start.\n"));
+
+  const { provider } = await inquirer.prompt<{ provider: ProviderName }>([
+    {
+      type: 'list',
+      name: 'provider',
+      message: 'Choose your LLM provider:',
+      choices: [
+        { name: 'Gemini  (Google AI)', value: 'gemini' },
+        { name: 'OpenAI  (GPT-4o)', value: 'openai' },
+        { name: 'Claude  (Anthropic)', value: 'claude' },
+        { name: 'Mock    (no key — for testing)', value: 'mock' },
+      ],
+    },
+  ]);
+
+  config.set('provider', provider);
+
+  if (provider !== 'mock') {
+    const envHint = ENV_KEY_MAP[provider] ?? 'API_KEY';
+    const { apiKey } = await inquirer.prompt<{ apiKey: string }>([
+      {
+        type: 'password',
+        name: 'apiKey',
+        message: `Enter your ${provider} API key (or set $${envHint}):`,
+        mask: '•',
+        validate: (v: string) => v.trim().length > 0 || 'API key cannot be empty.',
+      },
+    ]);
+    config.set('apiKey', apiKey.trim());
+  }
+
+  console.log(chalk.green(`\n  ${figures.tick} Configuration saved. Starting session...\n`));
+};
+
+// ---------------------------------------------------------------------------
 // Main chat session
 // ---------------------------------------------------------------------------
-const startChat = async (options: {provider?: string}) => {
+const startChat = async (options: { provider?: string }) => {
   try {
     printBanner();
     logger.info('Starting Pistachio session');
+
+    if (needsOnboarding()) await runOnboarding();
 
     const contextManager = new ContextManager();
     await contextManager.loadContext(process.cwd());
@@ -113,8 +297,7 @@ const startChat = async (options: {provider?: string}) => {
       const host = process.env.GEMINI_HOST;
       const allowInsecureTLS =
         config.get('allowInsecureTLS') || process.env.ALLOW_INSECURE_TLS === 'true';
-      const proxy =
-        config.get('proxy') || process.env.HTTPS_PROXY || process.env.HTTP_PROXY;
+      const proxy = config.get('proxy') || process.env.HTTPS_PROXY || process.env.HTTP_PROXY;
       logger.debug(
         `GeminiProvider: model=${model} host=${host ?? 'default'} insecureTLS=${allowInsecureTLS} proxy=${proxy ? 'set' : 'none'}`,
       );
@@ -127,6 +310,14 @@ const startChat = async (options: {provider?: string}) => {
         process.exit(1);
       }
       provider = new OpenAIProvider(apiKey, config.get('model') ?? 'gpt-4o');
+    } else if (providerName === 'claude') {
+      const apiKey = config.get('apiKey') || process.env.ANTHROPIC_API_KEY;
+      if (!apiKey) {
+        console.error(chalk.red(`${figures.cross} ANTHROPIC_API_KEY is not set.`));
+        console.log(chalk.dim('  Run: pistachio config set apiKey <your-key>'));
+        process.exit(1);
+      }
+      provider = new ClaudeProvider(apiKey, config.get('model') ?? 'claude-opus-4-6');
     } else if (providerName === 'mock') {
       provider = new MockProvider();
     } else {
@@ -148,26 +339,52 @@ const startChat = async (options: {provider?: string}) => {
     rl.on('close', () => {});
 
     /**
-     * Displays the prompt and resolves when the user submits a line.
-     * Returns null when stdin closes (EOF / pipe end).
+     * Collects one logical user message, supporting multi-line input.
+     *
+     * End a line with  \  to continue on the next line (shell-style continuation).
+     * A line without a trailing  \  submits the whole buffer.
+     * Returns null when stdin closes (EOF).
+     *
+     * Example:
+     *   ❯ Refactor the TokenManager to \
+     *   ... support per-provider token budgets and \
+     *   ... add a verbose logging mode
+     *   → submits three lines joined with \n
      */
-    const promptForInput = (): Promise<string | null> =>
+    const collectInput = (): Promise<string | null> =>
       new Promise((resolve) => {
-        process.stdout.write('\n' + getSeparator() + '\n');
-        rl.setPrompt(chalk.green.bold('❯ '));
-        rl.prompt();
+        const lines: string[] = [];
 
-        const onLine = (line: string) => {
-          rl.removeListener('close', onClose);
-          resolve(line);
-        };
-        const onClose = () => {
-          rl.removeListener('line', onLine);
-          resolve(null);
+        const askLine = (isFirst: boolean): void => {
+          if (isFirst) {
+            process.stdout.write('\n' + getSeparator() + '\n');
+            rl.setPrompt(chalk.green.bold('❯ '));
+          } else {
+            rl.setPrompt(chalk.dim('... '));
+          }
+          rl.prompt();
+
+          const onLine = (line: string) => {
+            rl.removeListener('close', onClose);
+            if (line.endsWith('\\')) {
+              lines.push(line.slice(0, -1)); // strip the backslash
+              askLine(false);
+            } else {
+              lines.push(line);
+              rl.setPrompt(chalk.green.bold('❯ ')); // reset for next turn
+              resolve(lines.join('\n'));
+            }
+          };
+          const onClose = () => {
+            rl.removeListener('line', onLine);
+            resolve(null);
+          };
+
+          rl.once('line', onLine);
+          rl.once('close', onClose);
         };
 
-        rl.once('line', onLine);
-        rl.once('close', onClose);
+        askLine(true);
       });
 
     // -------------------------------------------------------------------
@@ -176,31 +393,118 @@ const startChat = async (options: {provider?: string}) => {
     const globalSpinner = new GlobalSpinner();
 
     // -------------------------------------------------------------------
+    // In-session settings helper
+    // -------------------------------------------------------------------
+
+    /**
+     * Interactive /settings menu. Pauses readline while inquirer owns stdin.
+     */
+    const runSettings = async (): Promise<void> => {
+      rl.pause();
+      try {
+        const currentProvider = String(config.get('provider'));
+        const currentModel = String(config.get('model'));
+        const currentAutoConfirm = Boolean(config.get('autoConfirmTools'));
+
+        console.log('\n' + chalk.bold('Current settings:'));
+        console.log(`  ${chalk.dim('Provider:')}     ${chalk.white(currentProvider)}`);
+        console.log(`  ${chalk.dim('Model:')}        ${chalk.white(currentModel)}`);
+        console.log(
+          `  ${chalk.dim('Auto-confirm:')} ${currentAutoConfirm ? chalk.green('on') : chalk.red('off')}`,
+        );
+        console.log();
+
+        const { field } = await inquirer.prompt<{ field: string }>([
+          {
+            type: 'list',
+            name: 'field',
+            message: 'What would you like to change?',
+            choices: [
+              { name: 'Provider', value: 'provider' },
+              { name: 'Model', value: 'model' },
+              { name: 'Auto-confirm tools', value: 'autoConfirm' },
+              { name: 'Done — close settings', value: 'close' },
+            ],
+          },
+        ]);
+
+        if (field === 'close') return;
+
+        if (field === 'provider') {
+          const { value } = await inquirer.prompt<{ value: string }>([
+            {
+              type: 'list',
+              name: 'value',
+              message: 'Choose provider:',
+              choices: [...PROVIDERS],
+              default: currentProvider,
+            },
+          ]);
+          config.set('provider', value);
+          console.log(chalk.green(`\n  ${figures.tick} Provider → "${value}"`));
+          console.log(chalk.dim('  Restart the session to connect with the new provider.\n'));
+        } else if (field === 'model') {
+          const { value } = await inquirer.prompt<{ value: string }>([
+            {
+              type: 'input',
+              name: 'value',
+              message: 'Enter model name:',
+              default: currentModel,
+            },
+          ]);
+          config.set('model', value.trim());
+          console.log(chalk.green(`\n  ${figures.tick} Model → "${value.trim()}"`));
+          console.log(chalk.dim('  Restart the session to use the new model.\n'));
+        } else if (field === 'autoConfirm') {
+          const { value } = await inquirer.prompt<{ value: boolean }>([
+            {
+              type: 'confirm',
+              name: 'value',
+              message: 'Auto-confirm all tool calls (skip HITL prompts)?',
+              default: currentAutoConfirm,
+            },
+          ]);
+          config.set('autoConfirmTools', value);
+          console.log(chalk.green(`\n  ${figures.tick} Auto-confirm → ${value ? 'on' : 'off'}\n`));
+        }
+      } finally {
+        rl.resume();
+      }
+    };
+
+    // -------------------------------------------------------------------
     // Agent + tool registration
     // -------------------------------------------------------------------
+    /**
+     * HITL confirmation using the existing readline interface directly.
+     *
+     * Why not inquirer? inquirer creates its own readline interface on the same
+     * stdin. When it finishes, Node.js can close or disturb our persistent `rl`,
+     * causing ERR_USE_AFTER_CLOSE on the next rl.prompt() call. Using `rl`
+     * directly avoids any two-readline conflict entirely.
+     */
+    const hitlConfirm = (toolName: string, message?: string): Promise<boolean> => {
+      globalSpinner.stop(); // clear spinner so the question is readable
+      const question =
+        '\n' +
+        chalk.yellow(`  ${figures.warning}  ${message ?? `Allow agent to run "${toolName}"?`}`) +
+        chalk.dim('  [y/N] ');
+      process.stdout.write(question);
+
+      return new Promise<boolean>((resolve) => {
+        rl.once('line', (line) => {
+          const ans = line.trim().toLowerCase();
+          resolve(ans === 'y' || ans === 'yes');
+        });
+        rl.resume();
+      });
+    };
+
     const agent = new AgentCore(
       provider,
       contextManager.getProjectContext(),
       contextManager.getSkills(),
-      async (toolName, _args, message) => {
-        // Pause readline so inquirer can safely own stdin
-        rl.pause();
-        try {
-          const {confirmed} = await inquirer.prompt([
-            {
-              type: 'confirm',
-              name: 'confirmed',
-              message: chalk.yellow(
-                `${figures.warning}  ${message ?? `Allow agent to run "${toolName}"?`}`,
-              ),
-              default: false,
-            },
-          ]);
-          return confirmed as boolean;
-        } finally {
-          rl.resume();
-        }
-      },
+      (toolName, _args, message) => hitlConfirm(toolName, message),
     );
 
     /**
@@ -243,6 +547,7 @@ const startChat = async (options: {provider?: string}) => {
     registerToolWithFeedback(new WriteFileTool());
     registerToolWithFeedback(new ListDirectoryTool());
     registerToolWithFeedback(new RunShellCommandTool());
+    registerToolWithFeedback(new WebFetchTool());
 
     // -------------------------------------------------------------------
     // Session header
@@ -253,41 +558,51 @@ const startChat = async (options: {provider?: string}) => {
 
     console.log(chalk.dim(`  ${figures.info} Workspace: ${chalk.white(displayCwd)}`));
     console.log(chalk.dim(`  ${figures.info} Provider:  ${chalk.white(String(providerName))}`));
-    console.log(chalk.dim(`  ${figures.info} /help for commands · Ctrl+C twice to exit\n`));
+
+    const envVarCount = dotenvResult.parsed ? Object.keys(dotenvResult.parsed).length : 0;
+    if (envVarCount > 0) {
+      console.log(
+        chalk.dim(
+          `  ${figures.info} Env:       ${chalk.white(`.env`)} ${chalk.dim(`(${envVarCount} var${envVarCount !== 1 ? 's' : ''} loaded)`)}`,
+        ),
+      );
+    }
+
+    console.log(chalk.dim(`  ${figures.info} /help for commands · Ctrl+C to exit\n`));
     logger.debug('Agent initialized and tools registered');
 
     // -------------------------------------------------------------------
     // State
     // -------------------------------------------------------------------
     let isAgentRunning = false;
-    let ctrlCCount = 0;
+    let ctrlCDuringRun = 0; // counts Ctrl+C presses while agent is running
     const conversationHistory: HistoryEntry[] = [];
 
     process.on('SIGINT', () => {
       if (isAgentRunning) {
-        isAgentRunning = false;
-        globalSpinner.stop();
-        process.stdout.write('\n' + chalk.yellow(`${figures.warning} Cancelled.\n`));
+        ctrlCDuringRun++;
+        if (ctrlCDuringRun >= 2) {
+          // Second Ctrl+C while running → cancel
+          isAgentRunning = false;
+          globalSpinner.stop();
+          process.stdout.write('\n' + chalk.yellow(`${figures.warning} Cancelled.\n`));
+        } else {
+          // First Ctrl+C while running → hint only, do not cancel yet
+          process.stdout.write('\n' + chalk.dim('(Ctrl+C again to cancel)\n'));
+        }
         return;
       }
-      ctrlCCount++;
-      if (ctrlCCount >= 2) {
-        process.stdout.write(chalk.dim(`\n${figures.tick} Goodbye!\n\n`));
-        rl.close();
-        process.exit(0);
-      } else {
-        process.stdout.write('\n' + chalk.dim('(Press Ctrl+C again to exit)\n'));
-        rl.prompt();
-      }
+      // Idle: single Ctrl+C exits immediately
+      process.stdout.write(chalk.dim(`\n${figures.tick} Goodbye!\n\n`));
+      rl.close();
+      process.exit(0);
     });
 
     // -------------------------------------------------------------------
     // Main loop — iterative, never recursive
     // -------------------------------------------------------------------
     while (true) {
-      ctrlCCount = 0;
-
-      const input = await promptForInput();
+      const input = await collectInput();
 
       // stdin closed
       if (input === null) break;
@@ -311,10 +626,53 @@ const startChat = async (options: {provider?: string}) => {
 
       if (lowerInput === '/help') {
         console.log('\n' + chalk.bold('Commands:'));
-        console.log(`  ${chalk.green('/clear')}    Clear the terminal`);
-        console.log(`  ${chalk.green('/help')}     Show this message`);
-        console.log(`  ${chalk.green('/history')}  Show conversation history`);
-        console.log(`  ${chalk.green('exit')}      Quit Pistachio\n`);
+        console.log(`  ${chalk.green('/clear')}     Clear the terminal`);
+        console.log(`  ${chalk.green('/help')}      Show this message`);
+        console.log(`  ${chalk.green('/history')}   Show conversation history`);
+        console.log(`  ${chalk.green('/export')}    Save session to .agent/sessions/`);
+        console.log(`  ${chalk.green('/settings')}  Change provider, model, or preferences`);
+        console.log(`  ${chalk.green('exit')}       Quit Pistachio`);
+        console.log(chalk.dim('\n  Tip: end a line with \\ to continue on the next line\n'));
+        console.log(chalk.dim('  Tip: use @path/to/file to inline a file\'s content\n'));
+        continue;
+      }
+
+      if (lowerInput === '/export') {
+        if (conversationHistory.length === 0) {
+          console.log(chalk.dim('\n  Nothing to export yet.\n'));
+        } else {
+          const sessionsDir = path.join(process.cwd(), '.agent', 'sessions');
+          await fsPromises.mkdir(sessionsDir, {recursive: true});
+
+          const ts = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
+          const outFile = path.join(sessionsDir, `session-${ts}.md`);
+
+          const cwd = process.cwd();
+          const home = process.env.HOME ?? '';
+          const displayCwd = cwd.startsWith(home) ? cwd.replace(home, '~') : cwd;
+
+          let md = `# Pistachio Session\n\n`;
+          md += `| | |\n|---|---|\n`;
+          md += `| **Date** | ${new Date().toLocaleString()} |\n`;
+          md += `| **Provider** | ${String(providerName)} |\n`;
+          md += `| **Workspace** | ${displayCwd} |\n`;
+          md += `| **Turns** | ${conversationHistory.length} |\n\n---\n\n`;
+
+          for (const entry of conversationHistory) {
+            const time = entry.timestamp.toLocaleTimeString([], {hour: '2-digit', minute: '2-digit'});
+            const label = entry.role === 'user' ? `**You** · ${time}` : `**✦ Pistachio** · ${time}`;
+            md += `### ${label}\n\n${entry.content}\n\n---\n\n`;
+          }
+
+          await fsPromises.writeFile(outFile, md, 'utf-8');
+          const rel = path.relative(process.cwd(), outFile);
+          console.log(chalk.green(`\n  ${figures.tick} Exported to ${chalk.white(rel)}\n`));
+        }
+        continue;
+      }
+
+      if (lowerInput === '/settings') {
+        await runSettings();
         continue;
       }
 
@@ -343,7 +701,17 @@ const startChat = async (options: {provider?: string}) => {
 
       // ---- Process user message ---------------------------------------
       isAgentRunning = true;
-      conversationHistory.push({role: 'user', content: trimmedInput, timestamp: new Date()});
+      ctrlCDuringRun = 0;
+
+      // Expand @file mentions before sending to the LLM
+      const {expanded: expandedInput, loaded: loadedFiles} = await expandFileMentions(trimmedInput);
+      if (loadedFiles.length > 0) {
+        for (const f of loadedFiles) {
+          process.stdout.write(chalk.dim(`  ↳ loaded: ${chalk.white(f)}\n`));
+        }
+      }
+
+      conversationHistory.push({ role: 'user', content: trimmedInput, timestamp: new Date() });
 
       const isStreaming = process.env.LLM_RESPONSE !== 'blocking';
       const startTime = Date.now();
@@ -356,7 +724,7 @@ const startChat = async (options: {provider?: string}) => {
         globalSpinner.start('Thinking...');
 
         try {
-          const stream = agent.streamChat(trimmedInput);
+          const stream = agent.streamChat(expandedInput);
           let firstChunk = true;
 
           for await (const chunk of stream) {
@@ -381,15 +749,13 @@ const startChat = async (options: {provider?: string}) => {
           }
         } catch (error: unknown) {
           globalSpinner.stop();
-          const msg = error instanceof Error ? error.message : String(error);
-          logger.error(`Chat error: ${msg}`);
-          console.error(chalk.red(`\n${figures.cross} Error: ${msg}`));
+          displayError(error, 'Chat (stream)');
         }
       } else {
         // Blocking mode: collect full response then render markdown
         globalSpinner.start('Thinking...');
         try {
-          fullResponse = await agent.chat(trimmedInput);
+          fullResponse = await agent.chat(expandedInput);
           globalSpinner.stop();
           process.stdout.write(chalk.red.bold('✦ Pistachio') + '\n\n');
           const rendered = renderMarkdown(fullResponse);
@@ -397,9 +763,7 @@ const startChat = async (options: {provider?: string}) => {
           if (!rendered.endsWith('\n')) process.stdout.write('\n');
         } catch (error: unknown) {
           globalSpinner.stop();
-          const msg = error instanceof Error ? error.message : String(error);
-          logger.error(`Chat error: ${msg}`);
-          console.error(chalk.red(`\n${figures.cross} Error: ${msg}`));
+          displayError(error, 'Chat (blocking)');
         }
       }
 
@@ -422,10 +786,7 @@ const startChat = async (options: {provider?: string}) => {
     rl.close();
     process.exit(0);
   } catch (error: unknown) {
-    const msg = error instanceof Error ? error.message : String(error);
-    const stack = error instanceof Error ? error.stack : undefined;
-    logger.error(`Global error: ${msg}`, {stack});
-    console.error(chalk.red(`\n${figures.cross} Fatal error. Check .agent/logs/debug.log`));
+    displayError(error, 'Fatal startup error');
     process.exit(1);
   }
 };

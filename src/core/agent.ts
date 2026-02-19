@@ -1,11 +1,18 @@
-import {LLMProvider, Message, ToolDefinition} from '../types/provider';
-import {Tool} from '../types/tools';
-import {ProjectContext, Skill} from '../types/agent';
-import {PromptBuilder} from './prompt-builder';
-import {logger} from './logger';
-import {TokenManager} from './token-manager';
+import {LLMProvider, Message, ToolDefinition} from '../types/provider.js';
+import {Tool} from '../types/tools.js';
+import {ProjectContext, Skill} from '../types/agent.js';
+import {PromptBuilder} from './prompt-builder.js';
+import {logger} from './logger.js';
+import {TokenManager} from './token-manager.js';
 
-const MAX_TOKENS = 100000; // 100k tokens limit for context window management
+const MAX_TOKENS = 100000;
+
+/**
+ * Maximum number of tool-call round-trips per user turn.
+ * Prevents infinite loops where the LLM repeatedly calls the same tool
+ * (e.g. reading a file that grows with every read because it is a live log).
+ */
+const MAX_TOOL_ITERATIONS = 10;
 
 export class AgentCore {
   private messages: Message[] = [];
@@ -36,14 +43,28 @@ export class AgentCore {
     let prunedMessages = this.tokenManager.pruneMessages(this.messages, MAX_TOKENS);
     let response = await this.provider.blockingResponse(prunedMessages, this.getToolDefinitions());
 
+    let toolIterations = 0;
     while (response.toolCalls && response.toolCalls.length > 0) {
+      toolIterations++;
+      if (toolIterations > MAX_TOOL_ITERATIONS) {
+        logger.error(`Max tool iterations (${MAX_TOOL_ITERATIONS}) reached — breaking loop to prevent hang.`);
+        break;
+      }
+
       logger.debug(`Tool calls received: ${JSON.stringify(response.toolCalls)}`);
-      // Handle tool calls
+
+      // Persist the assistant's tool-call request BEFORE executing tools.
+      // OpenAI (and the spec) require: assistant(tool_calls) → tool → tool → …
+      this.messages.push({
+        role: 'assistant',
+        content: response.content ?? '',
+        tool_calls: response.toolCalls,
+      });
+
       for (const toolCall of response.toolCalls) {
         const tool = this.tools.get(toolCall.name);
         if (tool) {
           try {
-            // HITL Check
             if (!tool.isSafe && this.onToolConfirmation) {
               const message = tool.confirmMessage ? tool.confirmMessage(toolCall.arguments) : undefined;
               const confirmed = await this.onToolConfirmation(toolCall.name, toolCall.arguments, message);
@@ -59,9 +80,7 @@ export class AgentCore {
               }
             }
 
-            logger.info(
-              `Executing tool: ${toolCall.name} with args: ${JSON.stringify(toolCall.arguments)}`,
-            );
+            logger.info(`Executing tool: ${toolCall.name} with args: ${JSON.stringify(toolCall.arguments)}`);
             const result = await tool.execute(toolCall.arguments);
             this.messages.push({
               role: 'tool',
@@ -83,7 +102,6 @@ export class AgentCore {
         }
       }
 
-      // Get next response from provider after tool results
       prunedMessages = this.tokenManager.pruneMessages(this.messages, MAX_TOKENS);
       response = await this.provider.blockingResponse(prunedMessages, this.getToolDefinitions());
     }
@@ -97,20 +115,34 @@ export class AgentCore {
     return "I'm not sure how to respond to that.";
   }
 
-  async* streamChat(userInput: string): AsyncIterable<string> {
+  async *streamChat(userInput: string): AsyncIterable<string> {
     logger.info(`User (stream): ${userInput}`);
     this.messages.push({role: 'user', content: userInput});
 
     let prunedMessages = this.tokenManager.pruneMessages(this.messages, MAX_TOKENS);
     let response = await this.provider.blockingResponse(prunedMessages, this.getToolDefinitions());
 
+    let toolIterations = 0;
     while (response.toolCalls && response.toolCalls.length > 0) {
+      toolIterations++;
+      if (toolIterations > MAX_TOOL_ITERATIONS) {
+        logger.error(`Max tool iterations (${MAX_TOOL_ITERATIONS}) reached — breaking loop to prevent hang.`);
+        break;
+      }
+
       logger.debug(`Tool calls received (stream): ${JSON.stringify(response.toolCalls)}`);
+
+      // Persist the assistant's tool-call request BEFORE executing tools.
+      this.messages.push({
+        role: 'assistant',
+        content: response.content ?? '',
+        tool_calls: response.toolCalls,
+      });
+
       for (const toolCall of response.toolCalls) {
         const tool = this.tools.get(toolCall.name);
         if (tool) {
           try {
-            // HITL Check
             if (!tool.isSafe && this.onToolConfirmation) {
               const message = tool.confirmMessage ? tool.confirmMessage(toolCall.arguments) : undefined;
               const confirmed = await this.onToolConfirmation(toolCall.name, toolCall.arguments, message);
@@ -152,10 +184,7 @@ export class AgentCore {
 
     let fullContent = '';
     prunedMessages = this.tokenManager.pruneMessages(this.messages, MAX_TOKENS);
-    for await (const chunk of this.provider.streamResponse(
-      prunedMessages,
-      this.getToolDefinitions(),
-    )) {
+    for await (const chunk of this.provider.streamResponse(prunedMessages, this.getToolDefinitions())) {
       fullContent += chunk;
       yield chunk;
     }

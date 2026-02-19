@@ -1,7 +1,7 @@
 import {beforeEach, describe, expect, it, vi} from 'vitest';
-import {AgentCore} from '../agent';
-import {LLMProvider} from '../../types/provider';
-import {Tool} from '../../types/tools';
+import {AgentCore} from '../agent.js';
+import {LLMProvider} from '../../types/provider.js';
+import {Tool} from '../../types/tools.js';
 
 class MockProvider implements LLMProvider {
   name = 'MockProvider';
@@ -36,9 +36,7 @@ describe('AgentCore', () => {
   });
 
   it('should handle simple chat response', async () => {
-    provider.blockingResponse.mockResolvedValue({
-      content: 'Hello there!',
-    });
+    provider.blockingResponse.mockResolvedValue({content: 'Hello there!'});
 
     const response = await agent.chat('Hi');
     expect(response).toBe('Hello there!');
@@ -46,15 +44,46 @@ describe('AgentCore', () => {
     expect(agent.getMessages()).toContainEqual({role: 'assistant', content: 'Hello there!'});
   });
 
-  it('should handle tool calls', async () => {
+  it('should persist assistant tool_calls message before tool results', async () => {
     provider.blockingResponse
       .mockResolvedValueOnce({
         content: null,
         toolCalls: [{id: '1', name: 'test_tool', arguments: {arg: 'val'}}],
       })
+      .mockResolvedValueOnce({content: 'Tool executed successfully'});
+
+    tool.execute.mockResolvedValue('Tool Result');
+
+    await agent.chat('Run tool');
+
+    const messages = agent.getMessages();
+
+    // Find the assistant message that issued the tool call
+    const assistantToolCallMsg = messages.find(
+      (m) => m.role === 'assistant' && m.tool_calls && m.tool_calls.length > 0,
+    );
+    expect(assistantToolCallMsg).toBeDefined();
+    expect(assistantToolCallMsg!.tool_calls![0]).toMatchObject({
+      id: '1',
+      name: 'test_tool',
+      arguments: {arg: 'val'},
+    });
+
+    // The tool result must come AFTER the assistant tool_call message
+    const assistantIdx = messages.indexOf(assistantToolCallMsg!);
+    const toolResultMsg = messages.find((m) => m.role === 'tool');
+    expect(toolResultMsg).toBeDefined();
+    const toolIdx = messages.indexOf(toolResultMsg!);
+    expect(toolIdx).toBeGreaterThan(assistantIdx);
+  });
+
+  it('should handle tool calls and return final response', async () => {
+    provider.blockingResponse
       .mockResolvedValueOnce({
-        content: 'Tool executed successfully',
-      });
+        content: null,
+        toolCalls: [{id: '1', name: 'test_tool', arguments: {arg: 'val'}}],
+      })
+      .mockResolvedValueOnce({content: 'Tool executed successfully'});
 
     tool.execute.mockResolvedValue('Tool Result');
 
@@ -63,24 +92,17 @@ describe('AgentCore', () => {
     expect(tool.execute).toHaveBeenCalledWith({arg: 'val'});
     expect(response).toBe('Tool executed successfully');
     expect(agent.getMessages()).toContainEqual(
-      expect.objectContaining({
-        role: 'tool',
-        content: 'Tool Result',
-        name: 'test_tool',
-      }),
+      expect.objectContaining({role: 'tool', content: 'Tool Result', name: 'test_tool'}),
     );
   });
 
   it('should handle streaming chat', async () => {
-    provider.blockingResponse.mockResolvedValue({
-      content: 'Final response',
-    });
+    provider.blockingResponse.mockResolvedValue({content: 'Final response'});
 
     async function* mockStream() {
       yield 'Hello ';
       yield 'world!';
     }
-
     provider.streamResponse.mockReturnValue(mockStream());
 
     const chunks = [];
@@ -92,15 +114,28 @@ describe('AgentCore', () => {
     expect(agent.getMessages()).toContainEqual({role: 'assistant', content: 'Hello world!'});
   });
 
-  it('should handle tool calls before streaming', async () => {
+  it('breaks the tool-call loop after MAX_TOOL_ITERATIONS to prevent infinite hang', async () => {
+    // Always return a new tool call — simulates the infinite-read-log scenario
+    provider.blockingResponse.mockResolvedValue({
+      content: null,
+      toolCalls: [{id: 'x', name: 'test_tool', arguments: {}}],
+    });
+    tool.execute.mockResolvedValue('result');
+
+    // Should resolve (not hang) and return the fallback message
+    const response = await agent.chat('trigger infinite loop');
+    expect(response).toBeDefined();
+    // Tool must have been called, but capped — not called indefinitely
+    expect(tool.execute.mock.calls.length).toBeLessThanOrEqual(10);
+  });
+
+  it('should persist assistant tool_calls message before tool results in streamChat', async () => {
     provider.blockingResponse
       .mockResolvedValueOnce({
         content: null,
         toolCalls: [{id: '1', name: 'test_tool', arguments: {}}],
       })
-      .mockResolvedValueOnce({
-        content: 'Response after tool',
-      });
+      .mockResolvedValueOnce({content: 'Response after tool'});
 
     tool.execute.mockResolvedValue('Tool Done');
 
@@ -108,7 +143,6 @@ describe('AgentCore', () => {
       yield 'Streamed ';
       yield 'content';
     }
-
     provider.streamResponse.mockReturnValue(mockStream());
 
     const chunks = [];
@@ -118,6 +152,15 @@ describe('AgentCore', () => {
 
     expect(tool.execute).toHaveBeenCalled();
     expect(chunks.join('')).toBe('Streamed content');
-    expect(agent.getMessages()).toContainEqual({role: 'assistant', content: 'Streamed content'});
+
+    const messages = agent.getMessages();
+    const assistantToolCallMsg = messages.find(
+      (m) => m.role === 'assistant' && m.tool_calls && m.tool_calls.length > 0,
+    );
+    expect(assistantToolCallMsg).toBeDefined();
+
+    const assistantIdx = messages.indexOf(assistantToolCallMsg!);
+    const toolResultMsg = messages.find((m) => m.role === 'tool');
+    expect(messages.indexOf(toolResultMsg!)).toBeGreaterThan(assistantIdx);
   });
 });

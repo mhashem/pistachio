@@ -1,48 +1,65 @@
 # Pistachio - Feature Documentation
 
-This document tracks the implemented features and capabilities of the Pistachio AI Code Agent, organized by development phases.
+This document is the single source of truth for **what is currently implemented** in Pistachio. Updated at the end of every sprint.
 
-## Phase 1: Foundation Hardening & Architecture (DONE)
-*Goal: Solidify the core engine and ensure robust LLM interactions.*
-
-- [x] **LLM Agnostic Provider Interface**: Architecture supports multiple providers (`GeminiProvider`, `OpenAIProvider`, `MockProvider`).
-- [x] **Official SDK Integration**: `GeminiProvider` refactored to use `@google/generative-ai` for enhanced stability and streaming.
-- [x] **Secure Configuration Management**: Implementation of a persistent configuration system for API keys and model preferences.
-- [x] **Structured Logging**: Debug logs are written to `.agent/logs/debug.log` with rotation support.
-- [x] **Custom Gemini Support**: Ability to connect to custom Gemini endpoints with TLS control and proxy support.
-
-## Phase 2: High-Fidelity UX/UI (IN PROGRESS)
-*Goal: Make the CLI feel alive, responsive, and visually polished.*
-
-- [x] **Real-time Streaming**: Token-by-token text streaming in the CLI for immediate feedback.
-- [x] **Markdown Terminal Rendering**: Rich text formatting (bold, code blocks, lists) rendered directly in the terminal using `marked`.
-- [x] **Pistachio Gradient Banner**: A professional, branded startup experience using `gradient-string` and `figlet` (Green & Red gradient).
-- [x] **Interactive Tool Feedback**: Real-time status updates using `ora` spinners and `figures` for tool execution states.
-- [x] **Polished UI Icons**: Used `figures` library for cleaner User/Agent labels (e.g., `❯ You:`, `▶ Agent:`).
-- [x] **Visual Separators**: Dynamic terminal-width horizontal lines between conversation turns for better readability.
-
-## Phase 3: Advanced Context & Skills (DONE)
-*Goal: Make the agent "smart" about the project and extensible.*
-
-- [x] **Token Management & Pruning**: 
-    - Integrated `js-tiktoken` for accurate token estimation.
-    - Implemented a "Sliding Window" strategy that prunes history to 100k tokens while preserving the system prompt.
-- [x] **Automated Project Indexing**:
-    - **File Tree Generation**: Automatically scans the workspace to build a visual tree structure.
-    - **Gitignore Respect**: Uses the `ignore` library to exclude `node_modules`, `.git`, and user-defined patterns from the context.
-- [x] **Dynamic System Prompt**: `PromptBuilder` now injects the current directory structure and project metadata into the LLM's context.
-- [x] **Robust Skill Extraction**: Enhanced Markdown parser to extract specialized instructions and descriptions from `SKILLS.md`.
-
-## Phase 4: Safety & Security (DONE)
-*Goal: Ensure the agent is safe to use in any environment.*
-
-- [x] **Human-in-the-Loop (HITL)**: 
-    - Mandatory user confirmation for "side-effect" tools (`write_file`, `run_shell_command`).
-    - Custom, context-aware confirmation messages explaining what the agent intends to do.
-    - Automatic execution for read-only "safe" tools.
-- [x] **Path Sandboxing**:
-    - Strict validation of all file-system operations.
-    - Prevents the agent from reading or writing files outside the project's workspace root.
+*Last Updated: 2026-02-19 (Sprint 2)*
 
 ---
-*Last Updated: Thursday, February 19, 2026*
+
+## Phase 1: Foundation Hardening & Architecture ✅
+
+- **LLM-Agnostic Provider Interface** — `LLMProvider` contract implemented by `GeminiProvider`, `OpenAIProvider`, `MockProvider`
+- **Official SDK Integration** — `GeminiProvider` uses `@google/generative-ai`; custom endpoints supported via `blockingCustomResponse` with TLS/proxy control
+- **Persistent Configuration** — `conf`-backed store at `~/.config/pistachio/config.json`; keys: `apiKey`, `model`, `provider`, `theme`, `autoConfirmTools`, `allowInsecureTLS`, `proxy`
+- **File-Only Logging** — `winston` writes JSON to `.agent/logs/debug.log` (5 MB / 5 files rotation); zero console output from logger
+- **Error Handling** — `isAuthError` + `displayError` helpers; auth errors get actionable hints; all errors fully logged to file
+- **Unit Tests** — `AgentCore` (5 cases), `GeminiProvider` (2 cases) via `vitest`
+
+---
+
+## Phase 2: High-Fidelity UX/UI ✅ (minus `/settings`)
+
+- **Streaming** — token-by-token via `streamChat` async generator; `✦ Pistachio` header on first chunk
+- **Blocking mode** — `LLM_RESPONSE=blocking` env var; full markdown render after collection
+- **Markdown rendering** — `marked` + `marked-terminal`; code blocks, bold, lists, blockquotes in terminal
+- **Banner** — Slant ASCII font with green/red gradient via `figlet` + `gradient-string`
+- **`GlobalSpinner` singleton** — single `ora` instance shared across the session; tool wrappers stop/resume it to prevent TTY conflicts
+- **Readline prompt** — `❯ ` prompt with 100-entry arrow-key history; full-width `─` separator per turn
+- **Session header** — workspace path, provider, env vars loaded, `/help` hint
+- **Response footer** — `Worked for Xs` timing after every turn
+- **SIGINT safety** — idle: 1× Ctrl+C exits; running: 1× hint, 2× cancel
+- **Utility commands**: `/clear`, `/help`, `/history` (last 10 turns with timestamps)
+- **Dotenv quiet** — suppressed noisy dotenv output; shown cleanly in session header as `Env: .env (N vars loaded)`
+
+---
+
+## Phase 3: Advanced Context & Skills ✅
+
+- **Token Management** — `js-tiktoken` counting; sliding window prunes history to 100k tokens while preserving system prompt
+- **Workspace Indexing** — recursive file tree built on startup; `.gitignore` respected via `ignore` library
+- **Dynamic System Prompt** — project name, description, file tree, and skills injected via `PromptBuilder`
+- **Skill Parsing** — `ContextManager` parses `SKILLS.md` sections into `Skill[]` with name, description, instructions
+
+---
+
+## Phase 4: Safety & Security ✅
+
+- **HITL** — all `isSafe=false` tools require user confirmation via `inquirer`; readline paused during prompt
+- **Path Sandboxing** — `validatePath()` in `file-system.ts` enforces `process.cwd()` boundary; rejects `../../` traversal
+- **Available Tools**:
+  - `read_file` — safe, sandboxed
+  - `write_file` — HITL, sandboxed, shows path + content length in confirm message
+  - `list_directory` — safe, sandboxed
+  - `run_shell_command` — HITL, shows exact command in confirm message
+
+---
+
+## Phase 5: Distribution & Polish ✅ (Sprint 2 complete)
+
+- **First-run onboarding** — `needsOnboarding()` detects missing API key; `runOnboarding()` wizard guides provider selection and key entry; saved to `conf` store; runs only once
+- **`/settings` command** — interactive in-session menu for provider, model, auto-confirm; `rl.pause/resume` around inquirer
+- **`web_fetch` tool** (`src/tools/web.ts`) — Node.js built-in http/https, redirect following (max 5), 50k char truncation, 15s timeout, `isSafe=true`
+- **`ClaudeProvider`** (`src/providers/claude.ts`) — Anthropic SDK, `blockingResponse` + `streamResponse`, tool_use mapping, system message extraction; default model `claude-opus-4-6`
+- **Test coverage** — 19 tests across 4 suites; new suites for `WebFetchTool` (7) and `ClaudeProvider` (5)
+
+*Last Updated: 2026-02-19 (Sprint 2)*
