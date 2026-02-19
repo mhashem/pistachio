@@ -202,8 +202,25 @@ These four bugs predate the current development session and are documented in fu
 
 ---
 
-*Last updated: 2026-02-19 · 8 bugs tracked · 8 resolved · 0 open*
+*Last updated: 2026-02-19 · 9 bugs tracked · 9 resolved · 0 open*
 
 ---
 
 > **Versioning note:** From v0.1.0 onward the patch number increments with every sprint. New bugs will be tracked here as BUG-009, BUG-010, etc.
+
+---
+
+## BUG-009 · Vitest timeout on tiktoken encoding of repetitive 20k-char strings
+
+**Date:** 2026-02-19
+**Severity:** Low — test-only issue, no production impact
+**Fixed in:** v0.1.1
+
+**Symptoms**
+`truncates tool output exceeding MAX_TOOL_OUTPUT` test timed out at 5000 ms (ran for ~16 s) when the mock tool returned `'x'.repeat(25_000)`.
+
+**Root Cause**
+`TokenManager.pruneMessages` tokenises every message via `js-tiktoken` (WASM). Single ASCII characters like `x` each map to an individual BPE token in `cl100k_base`. Encoding 20,000 single-byte tokens in WASM is slow enough to exceed the default 5 s vitest timeout.
+
+**Fix**
+Replaced the repetitive single-char string with natural-language text (`'The quick brown fox…'.repeat(460)` ≈ 21 k chars). Natural phrases merge into multi-character BPE tokens (~5 k tokens instead of ~20 k), completing in <1 s. Added an explicit `10_000` ms timeout to the test as a safety margin.

@@ -28,7 +28,7 @@ import * as path from 'path';
 // Suppress dotenv's own console output; we surface env info in the session header.
 const dotenvResult = dotenv.config({ quiet: true } as any);
 
-const VERSION = '0.2.34';
+const VERSION = '0.2.35';
 const PISTACHIO_COLORS = ['#44aa44', '#cc3333', '#88cc88'];
 
 // ---------------------------------------------------------------------------
@@ -80,49 +80,102 @@ const renderMarkdown = (text: string): string => {
 type HistoryEntry = { role: 'user' | 'assistant'; content: string; timestamp: Date };
 
 // ---------------------------------------------------------------------------
-// @file mention expansion
+// @file and @url mention expansion
 // ---------------------------------------------------------------------------
 
+/** Matches @url (http/https) or @file/path patterns */
+const URL_MENTION_RE = /@(https?:\/\/[^\s]+)/g;
 const FILE_MENTION_RE = /@([\w./\-]+)/g;
-const MAX_FILE_INLINE = 50_000;
+const MAX_MENTION_INLINE = 50_000;
+
+/** Fetch a URL and return its text content (truncated). */
+const fetchUrl = (url: string): Promise<string> =>
+  new Promise((resolve, reject) => {
+    const mod = url.startsWith('https') ? require('https') : require('http');
+    const req = mod.get(
+      url,
+      {headers: {'User-Agent': `pistachio/${VERSION}`}, timeout: 15_000},
+      (res: any) => {
+        if ((res.statusCode === 301 || res.statusCode === 302) && res.headers.location) {
+          res.resume();
+          return fetchUrl(res.headers.location).then(resolve).catch(reject);
+        }
+        if (res.statusCode >= 400) {
+          res.resume();
+          return reject(new Error(`HTTP ${res.statusCode} — ${url}`));
+        }
+        res.setEncoding('utf8');
+        let body = '';
+        res.on('data', (c: string) => {
+          body += c;
+          if (body.length >= MAX_MENTION_INLINE) {
+            req.destroy();
+            resolve(
+              body.slice(0, MAX_MENTION_INLINE) +
+                `\n\n[Truncated at ${MAX_MENTION_INLINE.toLocaleString()} chars]`,
+            );
+          }
+        });
+        res.on('end', () => resolve(body));
+        res.on('error', reject);
+      },
+    );
+    req.on('timeout', () => { req.destroy(); reject(new Error(`Timeout — ${url}`)); });
+    req.on('error', reject);
+  });
 
 /**
- * Finds every @path/to/file pattern in the user's message, reads those files
- * (sandbox-checked, 50k char limit), and replaces each mention with a fenced
- * code block so the LLM receives the full content inline.
+ * Expands all @mentions in a user message before sending to the LLM:
+ *   @https://...  → fetched URL content as a code block
+ *   @path/to/file → file contents as a fenced code block (sandbox-checked)
  *
- * Files outside the workspace root or that don't exist are silently skipped.
- * Returns the expanded message and a list of successfully loaded paths.
+ * Unknown or inaccessible mentions are silently left as-is.
+ * Returns the expanded string and a human-readable list of what was loaded.
  */
-const expandFileMentions = async (
+const expandMentions = async (
   input: string,
 ): Promise<{expanded: string; loaded: string[]}> => {
-  const matches = [...input.matchAll(FILE_MENTION_RE)];
-  if (matches.length === 0) return {expanded: input, loaded: []};
-
   const root = process.cwd();
   let expanded = input;
   const loaded: string[] = [];
 
-  for (const match of matches) {
+  // ---- URL mentions -------------------------------------------------------
+  for (const match of [...input.matchAll(URL_MENTION_RE)]) {
+    const url = match[1];
+    try {
+      const content = await fetchUrl(url);
+      const block = `Content of <${url}>:\n\`\`\`\n${content}\n\`\`\``;
+      expanded = expanded.replace(match[0], block);
+      const wasTruncated = content.includes('[Truncated at');
+      loaded.push(url + (wasTruncated ? ' (truncated)' : ''));
+    } catch {
+      // unreachable URL — leave as-is
+    }
+  }
+
+  // ---- File mentions (skip anything already expanded as a URL) -------------
+  // Re-run on the *original* input to avoid double-matching URL path segments
+  for (const match of [...input.matchAll(FILE_MENTION_RE)]) {
     const rawPath = match[1];
+    // Skip if this looks like it was part of a URL mention already handled
+    if (rawPath.startsWith('http')) continue;
+
     const resolved = path.resolve(rawPath);
     const relative = path.relative(root, resolved);
 
-    // Sandbox: must stay inside workspace
     if (relative.startsWith('..') || path.isAbsolute(relative)) continue;
 
     try {
       let content = await fsPromises.readFile(resolved, 'utf-8');
-      const wasTruncated = content.length > MAX_FILE_INLINE;
-      if (wasTruncated) content = content.slice(0, MAX_FILE_INLINE) + '\n[...truncated]';
+      const wasTruncated = content.length > MAX_MENTION_INLINE;
+      if (wasTruncated) content = content.slice(0, MAX_MENTION_INLINE) + '\n[...truncated]';
 
       const ext = path.extname(rawPath).slice(1);
       const block = `\`${relative}\`:\n\`\`\`${ext}\n${content}\n\`\`\``;
       expanded = expanded.replace(match[0], block);
       loaded.push(relative + (wasTruncated ? ' (truncated)' : ''));
     } catch {
-      // File not found or unreadable — leave @mention as-is
+      // file not found — leave as-is
     }
   }
 
@@ -630,6 +683,7 @@ const startChat = async (options: { provider?: string }) => {
         console.log(`  ${chalk.green('/help')}      Show this message`);
         console.log(`  ${chalk.green('/history')}   Show conversation history`);
         console.log(`  ${chalk.green('/export')}    Save session to .agent/sessions/`);
+        console.log(`  ${chalk.green('/resume')}    Load a previously exported session`);
         console.log(`  ${chalk.green('/settings')}  Change provider, model, or preferences`);
         console.log(`  ${chalk.green('exit')}       Quit Pistachio`);
         console.log(chalk.dim('\n  Tip: end a line with \\ to continue on the next line\n'));
@@ -645,28 +699,101 @@ const startChat = async (options: { provider?: string }) => {
           await fsPromises.mkdir(sessionsDir, {recursive: true});
 
           const ts = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
-          const outFile = path.join(sessionsDir, `session-${ts}.md`);
+          const base = path.join(sessionsDir, `session-${ts}`);
 
           const cwd = process.cwd();
           const home = process.env.HOME ?? '';
           const displayCwd = cwd.startsWith(home) ? cwd.replace(home, '~') : cwd;
 
+          // --- Markdown (human-readable) ---
           let md = `# Pistachio Session\n\n`;
           md += `| | |\n|---|---|\n`;
           md += `| **Date** | ${new Date().toLocaleString()} |\n`;
           md += `| **Provider** | ${String(providerName)} |\n`;
           md += `| **Workspace** | ${displayCwd} |\n`;
           md += `| **Turns** | ${conversationHistory.length} |\n\n---\n\n`;
-
           for (const entry of conversationHistory) {
             const time = entry.timestamp.toLocaleTimeString([], {hour: '2-digit', minute: '2-digit'});
             const label = entry.role === 'user' ? `**You** · ${time}` : `**✦ Pistachio** · ${time}`;
             md += `### ${label}\n\n${entry.content}\n\n---\n\n`;
           }
+          await fsPromises.writeFile(`${base}.md`, md, 'utf-8');
 
-          await fsPromises.writeFile(outFile, md, 'utf-8');
-          const rel = path.relative(process.cwd(), outFile);
-          console.log(chalk.green(`\n  ${figures.tick} Exported to ${chalk.white(rel)}\n`));
+          // --- JSON sidecar (machine-readable, used by /resume) ---
+          // Exclude system prompt — it is rebuilt on startup from the workspace.
+          const resumePayload = {
+            version: VERSION,
+            provider: String(providerName),
+            exportedAt: new Date().toISOString(),
+            messages: agent.getMessages().filter((m) => m.role !== 'system'),
+            conversationHistory: conversationHistory.map((e) => ({
+              ...e,
+              timestamp: e.timestamp.toISOString(),
+            })),
+          };
+          await fsPromises.writeFile(`${base}.json`, JSON.stringify(resumePayload, null, 2), 'utf-8');
+
+          const rel = path.relative(process.cwd(), `${base}.md`);
+          console.log(chalk.green(`\n  ${figures.tick} Exported → ${chalk.white(rel)}`));
+          console.log(chalk.dim(`             ${path.relative(process.cwd(), `${base}.json`)} (resume sidecar)\n`));
+        }
+        continue;
+      }
+
+      if (lowerInput === '/resume') {
+        const sessionsDir = path.join(process.cwd(), '.agent', 'sessions');
+        let jsonFiles: string[] = [];
+        try {
+          const all = await fsPromises.readdir(sessionsDir);
+          jsonFiles = all.filter((f) => f.endsWith('.json')).sort().reverse(); // newest first
+        } catch {
+          // directory doesn't exist yet
+        }
+
+        if (jsonFiles.length === 0) {
+          console.log(chalk.dim('\n  No saved sessions found. Use /export to save one.\n'));
+        } else {
+          rl.pause();
+          try {
+            const {chosen} = await inquirer.prompt<{chosen: string}>([
+              {
+                type: 'list',
+                name: 'chosen',
+                message: 'Choose a session to resume:',
+                choices: jsonFiles.map((f) => ({
+                  name: f.replace('session-', '').replace('.json', '').replace(/T(\d+)-(\d+)-(\d+)$/, ' $1:$2:$3'),
+                  value: f,
+                })),
+              },
+            ]);
+
+            const raw = await fsPromises.readFile(path.join(sessionsDir, chosen), 'utf-8');
+            const payload = JSON.parse(raw) as {
+              provider: string;
+              messages: any[];
+              conversationHistory: any[];
+            };
+
+            agent.loadHistory(payload.messages);
+            conversationHistory.length = 0;
+            for (const e of payload.conversationHistory) {
+              conversationHistory.push({
+                role: e.role,
+                content: e.content,
+                timestamp: new Date(e.timestamp),
+              });
+            }
+
+            console.log(
+              chalk.green(`\n  ${figures.tick} Session resumed`) +
+                chalk.dim(` — ${conversationHistory.length} turns loaded from ${payload.provider}\n`),
+            );
+          } catch (err: unknown) {
+            const msg = err instanceof Error ? err.message : String(err);
+            console.error(chalk.red(`\n  ${figures.cross} Resume failed: ${msg}\n`));
+          } finally {
+            rl.resume();
+          }
         }
         continue;
       }
@@ -704,7 +831,7 @@ const startChat = async (options: { provider?: string }) => {
       ctrlCDuringRun = 0;
 
       // Expand @file mentions before sending to the LLM
-      const {expanded: expandedInput, loaded: loadedFiles} = await expandFileMentions(trimmedInput);
+      const {expanded: expandedInput, loaded: loadedFiles} = await expandMentions(trimmedInput);
       if (loadedFiles.length > 0) {
         for (const f of loadedFiles) {
           process.stdout.write(chalk.dim(`  ↳ loaded: ${chalk.white(f)}\n`));

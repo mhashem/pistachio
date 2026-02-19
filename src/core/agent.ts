@@ -8,6 +8,13 @@ import {TokenManager} from './token-manager.js';
 const MAX_TOKENS = 100000;
 
 /**
+ * Maximum characters kept from a single tool result before it is truncated.
+ * Prevents large file reads (or shell output) from consuming the entire
+ * context window in one shot.
+ */
+const MAX_TOOL_OUTPUT = 20_000;
+
+/**
  * Maximum number of tool-call round-trips per user turn.
  * Prevents infinite loops where the LLM repeatedly calls the same tool
  * (e.g. reading a file that grows with every read because it is a live log).
@@ -29,6 +36,18 @@ export class AgentCore {
     const systemPrompt = this.promptBuilder.buildSystemPrompt(this.context, this.skills);
     this.messages.push({role: 'system', content: systemPrompt});
     logger.debug('AgentCore initialized with system prompt');
+  }
+
+  private truncateToolOutput(raw: unknown, toolName: string): string {
+    const str = typeof raw === 'string' ? raw : JSON.stringify(raw);
+    if (str.length <= MAX_TOOL_OUTPUT) return str;
+    logger.debug(
+      `Tool output truncated for ${toolName}: ${str.length} → ${MAX_TOOL_OUTPUT} chars`,
+    );
+    return (
+      str.slice(0, MAX_TOOL_OUTPUT) +
+      `\n\n[Output truncated — ${str.length.toLocaleString()} chars total, showing first ${MAX_TOOL_OUTPUT.toLocaleString()}]`
+    );
   }
 
   registerTool(tool: Tool) {
@@ -84,7 +103,7 @@ export class AgentCore {
             const result = await tool.execute(toolCall.arguments);
             this.messages.push({
               role: 'tool',
-              content: typeof result === 'string' ? result : JSON.stringify(result),
+              content: this.truncateToolOutput(result, toolCall.name),
               name: toolCall.name,
               tool_call_id: toolCall.id,
             });
@@ -162,7 +181,7 @@ export class AgentCore {
             const result = await tool.execute(toolCall.arguments);
             this.messages.push({
               role: 'tool',
-              content: typeof result === 'string' ? result : JSON.stringify(result),
+              content: this.truncateToolOutput(result, toolCall.name),
               name: toolCall.name,
               tool_call_id: toolCall.id,
             });
@@ -197,6 +216,16 @@ export class AgentCore {
 
   getMessages(): Message[] {
     return this.messages;
+  }
+
+  /**
+   * Replaces the conversation history (everything after the system prompt)
+   * with the provided messages. Used by /resume to restore a previous session.
+   */
+  loadHistory(messages: Message[]): void {
+    const system = this.messages.find((m) => m.role === 'system');
+    this.messages = system ? [system, ...messages] : [...messages];
+    logger.debug(`History loaded: ${messages.length} messages restored`);
   }
 
   private getToolDefinitions(): ToolDefinition[] {

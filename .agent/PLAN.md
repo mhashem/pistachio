@@ -1,119 +1,91 @@
-# Pistachio - Professional Grade Evolution Plan
+# Pistachio — Living Roadmap
 
-This document is the **living roadmap** for `pistachio`. It is updated at the end of every sprint to reflect reality, not aspirations.
+Updated at the end of every sprint to reflect reality, not aspirations.
 
-## 🎯 Objective
-
-Create a robust, beautiful, and safe CLI tool that developers trust for daily tasks. Focus on "Interaction Design", "Reliability", and "Extensibility".
+**Current version:** `0.1.1` · **Patch increments each sprint**
 
 ---
 
-## Phase 1: Foundation Hardening & Architecture ✅ DONE
+## Phase 1: Foundation ✅ DONE
+- [x] LLM-agnostic `LLMProvider` — `GeminiProvider`, `OpenAIProvider`, `ClaudeProvider`, `MockProvider`
+- [x] Persistent config (`conf`) — API keys, model, provider, TLS, proxy
+- [x] File-only logging (`winston`) → `.agent/logs/debug.log` (5 MB / 5 files)
+- [x] Global error boundary — `isAuthError` + `displayError`; auth vs general display
+- [x] Unit tests (`vitest`) — 35 tests / 6 suites
 
-*Goal: Solidify the core engine and ensure robust LLM interactions.*
+## Phase 2: UX/UI ✅ DONE
+- [x] Real-time streaming + blocking mode
+- [x] Markdown + syntax highlighting in terminal
+- [x] Gradient ASCII banner
+- [x] `GlobalSpinner` singleton — no concurrent ora TTY conflicts
+- [x] `❯ ` readline prompt with 100-entry history
+- [x] Multi-line input (`\` continuation)
+- [x] `✦ Pistachio` header + `Worked for Xs` timing
+- [x] `/clear`, `/help`, `/history`, `/settings`, `/export` commands
+- [x] Polished error boundaries
+- [x] Dotenv quiet mode + session header
 
-- [x] LLM-agnostic `LLMProvider` interface — `GeminiProvider`, `OpenAIProvider`, `MockProvider`
-- [x] Official `@google/generative-ai` SDK integration for GeminiProvider
-- [x] Persistent configuration (`conf`) — API keys, model, provider, theme, TLS, proxy
-- [x] File-only structured logging (`winston`) → `.agent/logs/debug.log` (5 MB rotation, 5 files)
-- [x] Global error boundary with graceful degradation
-- [x] Unit tests for `AgentCore` and `GeminiProvider` (`vitest`)
-
----
-
-## Phase 2: High-Fidelity UX/UI ✅ DONE
-
-*Goal: Make the CLI feel alive, responsive, and visually polished.*
-
-- [x] Real-time token-by-token streaming output
-- [x] Markdown + syntax highlighting in terminal (`marked`, `marked-terminal`, `cli-highlight`)
-- [x] Gradient ASCII banner (`figlet`, `gradient-string`)
-- [x] `GlobalSpinner` singleton — prevents concurrent `ora` TTY conflicts during tool execution
-- [x] `❯ ` readline prompt with 100-entry arrow-key history (persistent per session)
-- [x] Full-width `─` separator before every prompt
-- [x] `✦ Pistachio` agent response header + `Worked for Xs` timing
-- [x] `/clear`, `/help`, `/history` utility commands
-- [x] Polished error boundaries — auth errors get actionable fix; others truncated + log pointer
-- [x] Dotenv noise suppressed; env info shown in session header
-- [ ] `/settings` — in-chat interactive config toggle *(Sprint 2)*
-- [ ] Multi-line input (`Alt+Enter`) — *deferred to Phase 6*
-
----
-
-## Phase 3: Advanced Context & Skills ✅ DONE
-
-*Goal: Make the agent "smart" about the project and extensible.*
-
-- [x] `js-tiktoken` token counting with 100k sliding-window pruning
-- [x] Automated workspace file-tree indexing respecting `.gitignore`
-- [x] Dynamic system prompt injection (project name, description, file tree, skills)
-- [x] Robust Markdown skill parser (`SKILLS.md` → `Skill[]`)
-
----
+## Phase 3: Context & Skills ✅ DONE
+- [x] `js-tiktoken` token counting; atomic group sliding-window pruning
+- [x] Workspace file-tree indexing (`.gitignore` respected)
+- [x] Dynamic system prompt injection
+- [x] Skill parsing (`SKILLS.md` → `Skill[]`)
 
 ## Phase 4: Safety & Security ✅ DONE
+- [x] HITL via direct `rl.once('line')` — no two-readline stdin conflict
+- [x] Path sandboxing + blocked internal paths (`.agent/logs/`, `.agent/sessions/`)
+- [x] `MAX_TOOL_ITERATIONS = 10` anti-loop guard
+- [x] `assistant(tool_calls)` message ordering fix (OpenAI/Gemini/Claude)
 
-*Goal: Ensure the agent is safe to use in any environment.*
+## Phase 5: Distribution & Polish ✅ DONE
+- [x] First-run onboarding wizard
+- [x] `/settings` in-chat command
+- [x] `web_fetch` tool
+- [x] `ClaudeProvider`
 
-- [x] Human-in-the-Loop (HITL) for all side-effect tools with custom confirm messages
-- [x] Path sandboxing — all FS operations validated against workspace root
-- [x] SIGINT safety — idle: 1× exits; running: 2× cancels (no accidental termination)
-
----
-
-## Phase 5: Distribution & Polish 🚧 IN PROGRESS
-
-*Goal: Prepare for production use and public release.*
-
-- [ ] **`/settings` command** — in-chat interactive toggle for provider/model/preferences *(Sprint 2)*
-- [ ] **First-run onboarding** — guided setup wizard when no API key is configured *(Sprint 2)*
-- [ ] **`web_fetch` tool** — allow the agent to fetch content from URLs *(Sprint 2)*
-- [ ] **`ClaudeProvider`** — Anthropic Claude as a first-class provider option *(Sprint 2)*
-- [ ] **Update Notifier** — check for newer versions on startup *(Sprint 3 — requires npm publish)*
-- [ ] **More unit tests** — `WebFetchTool`, `ClaudeProvider`, onboarding guard *(Sprint 2)*
+## Phase 6: Power Features ✅ DONE (Sprint 3)
+- [x] `@file` mention expansion
+- [x] Multi-line input
+- [x] `/export` — session save to `.agent/sessions/`
 
 ---
 
-## Phase 6: Power Features (Planned)
+## 📝 Sprint History
 
-*Goal: Close the gap with `claude-code` / `gemini-cli` on power-user features.*
+### Sprint 1 — Production CLI Overhaul
+`readline` prompt, `GlobalSpinner`, iterative loop, error handling, SIGINT, logger file-only, dotenv quiet.
 
-- [ ] Multi-line input (`Alt+Enter` to newline, `Enter` to submit)
-- [ ] Conversation export (`/export` → saves chat to `.agent/sessions/`)
-- [ ] Tool output truncation with expandable detail (`ctrl+o` hint)
-- [ ] `@file` mention syntax — include file content inline in a message
-- [ ] Session resume — reload last conversation from disk
-- [ ] Plugin system — load custom tools from `.agent/tools/`
+### Sprint 2 — Phase 5 Features
+`/settings`, onboarding wizard, `web_fetch`, `ClaudeProvider`, 35 tests.
+
+### Hotfix 1 — tool_calls ordering (v0.2.7)
+`assistant(tool_calls)` message persistence; OpenAI/Gemini wire format; atomic TokenManager pruning.
+
+### Hotfix 2 — infinite hang + readline crash (v0.2.8)
+`.agent/logs/` blocked; `MAX_TOOL_ITERATIONS`; inquirer HITL replaced with direct readline.
+
+### Sprint 3 — v0.1.0
+Multi-line input (`\` continuation), `@file` expansion, `/export`, `.agent/sessions/` blocked.
+
+### Sprint 4 — v0.1.1
+Tool output truncation (`MAX_TOOL_OUTPUT`), `@url` mentions, session resume (`/resume` + JSON sidecar), `AgentCore.loadHistory()`, full doc sync.
 
 ---
 
-## 📝 Sprint 2 — Done ✅
+## 📝 Sprint 4 — Done ✅
 
 | # | Item | Status |
 |---|---|---|
-| 1 | `/settings` in-chat command | ✅ |
-| 2 | First-run onboarding wizard | ✅ |
-| 3 | `web_fetch` tool | ✅ |
-| 4 | `ClaudeProvider` | ✅ |
-| 5 | Unit tests (19 total / 4 suites) | ✅ |
-| 6 | Sync docs + CHANGE_LOG | ✅ |
+| 1 | Tool output truncation (`MAX_TOOL_OUTPUT = 20k`) | ✅ |
+| 2 | `@url` mention — inline fetched web content | ✅ |
+| 3 | Session resume (`/resume`) + JSON sidecar in `/export` | ✅ |
+| 4 | `AgentCore.loadHistory()` method | ✅ |
+| 5 | FEATURES.md + PLAN.md fully synced | ✅ |
 
-## 📝 Sprint 3 — Done ✅
-
-| # | Item | Status |
-|---|---|---|
-| 1 | Multi-line input (`\` continuation) | ✅ |
-| 2 | `@file` mention expansion | ✅ |
-| 3 | `/export` command | ✅ |
-| 4 | Block `.agent/sessions/` from FS tools | ✅ |
-| 5 | Version scheme → `0.2.x`, patch-increment per sprint | ✅ |
-
-## 📝 Sprint 4 — Next
+## 📝 Sprint 5 — Planned
 
 | # | Item | Priority |
 |---|---|---|
-| 1 | Session resume (`/resume` — load exported session) | High |
-| 2 | Update Notifier (requires npm publish first) | Low |
-| 3 | `@url` mention — inline web content like `@file` | Medium |
-| 4 | Tool output truncation with expandable detail | Medium |
-| 5 | Plugin system — load custom tools from `.agent/tools/` | Low |
+| 1 | Plugin system — load custom tools from `.agent/tools/` | Medium |
+| 2 | `@url` if not in Sprint 4 | Medium |
+| 3 | Conversation branching / fork | Low |

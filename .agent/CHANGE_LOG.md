@@ -2,6 +2,76 @@
 
 ---
 
+## v0.2.35 — Sprint 4: Tool truncation, @url mentions, session resume
+**Date:** 2026-02-19
+
+---
+
+### 1. Tool output truncation (`MAX_TOOL_OUTPUT = 20,000`)
+
+**Before**
+Large tool results (e.g. `read_file` on a 200k file) were stored verbatim in the message history and sent in full to the LLM, consuming most of the context window in a single shot.
+
+**After**
+`AgentCore.truncateToolOutput()` (private helper) caps every tool result at 20,000 characters before storing it. Applied identically in both `chat()` and `streamChat()`.
+```
+[Output truncated — 182,450 chars total, showing first 20,000]
+```
+A debug log entry notes the truncation with before/after sizes.
+
+---
+
+### 2. `@url` mention expansion
+
+**Before**
+`@file` expanded local files. Web URLs required a separate "fetch this URL" prompt, adding a tool-call round trip.
+
+**After**
+`expandMentions()` (renamed from `expandFileMentions`) now handles both patterns:
+- `@https://docs.example.com/api` → fetched and inlined as a code block
+- `@src/cli.ts` → file read and inlined (unchanged behaviour)
+
+URL fetching uses the same `https`/`http` module and 50k truncation logic as `WebFetchTool`. Redirects (301/302) are followed up to once. The `↳ loaded:` / `↳ fetched:` indicator line is shown for each expanded mention.
+
+---
+
+### 3. Session resume — JSON sidecar + `/resume` command
+
+**`/export` enhanced**
+Now writes two files alongside each other:
+- `session-TIMESTAMP.md` — human-readable markdown (unchanged)
+- `session-TIMESTAMP.json` — machine-readable sidecar containing:
+  - `version`, `provider`, `exportedAt`
+  - `messages` — full `Message[]` array from `agent.getMessages()` (system prompt excluded; it is rebuilt from workspace on next startup)
+  - `conversationHistory` — user/assistant text turns with ISO timestamps
+
+**`AgentCore.loadHistory(messages)`** — new public method that replaces everything after the system prompt with the provided message array.
+
+**`/resume` command (new)**
+```
+/resume  →  Opens an inquirer list of .agent/sessions/*.json files (newest first)
+           → Loads the selected file
+           → Restores agent message history + conversationHistory
+  ✔ Session resumed — 14 turns loaded from gemini
+```
+`/help` updated to include `/resume`. `/resume` uses `rl.pause/resume` around the inquirer list prompt (same pattern as `/settings`).
+
+---
+
+### 4. Docs: FEATURES.md and PLAN.md fully synced
+
+Both files were two full sprints behind. Rewrote to reflect the complete current state:
+- FEATURES.md now tracks all implemented features with a hotfix table
+- PLAN.md now shows accurate ✅/✘ state for every phase and sprint history
+
+---
+
+### Tests
+- `agent.test.ts`: 2 new cases — truncation check, `loadHistory` check. 37 total, all green.
+- Truncation test uses natural-language content (not single-char repetition) to avoid slow BPE encoding in tiktoken.
+
+---
+
 ## v0.2.34 — Sprint 3: Multi-line input, @file mentions, /export
 **Date:** 2026-02-19
 **Version scheme:** Switched to `0.MINOR.PATCH`. Patch increments with every sprint going forward.
