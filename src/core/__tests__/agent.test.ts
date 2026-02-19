@@ -114,6 +114,41 @@ describe('AgentCore', () => {
     expect(agent.getMessages()).toContainEqual({role: 'assistant', content: 'Hello world!'});
   });
 
+  it('truncates tool output exceeding MAX_TOOL_OUTPUT', async () => {
+    provider.blockingResponse
+      .mockResolvedValueOnce({
+        content: null,
+        toolCalls: [{id: '1', name: 'test_tool', arguments: {}}],
+      })
+      .mockResolvedValueOnce({content: 'done'});
+
+    // 21k chars of natural-language text — tokenises as ~5k BPE tokens (fast),
+    // but is still above MAX_TOOL_OUTPUT (20k chars).
+    const bigOutput = 'The quick brown fox jumped over the lazy dog.\n'.repeat(460);
+    tool.execute.mockResolvedValue(bigOutput);
+
+    await agent.chat('run big tool');
+
+    const toolMsg = agent.getMessages().find((m) => m.role === 'tool');
+    expect(toolMsg).toBeDefined();
+    expect(toolMsg!.content.length).toBeLessThan(bigOutput.length);
+    expect(toolMsg!.content).toContain('[Output truncated');
+  }, 10_000);
+
+  it('loadHistory replaces conversation keeping system prompt', () => {
+    const extra: any[] = [
+      {role: 'user', content: 'restored question'},
+      {role: 'assistant', content: 'restored answer'},
+    ];
+    agent.loadHistory(extra);
+
+    const msgs = agent.getMessages();
+    expect(msgs[0].role).toBe('system');
+    expect(msgs[1]).toMatchObject({role: 'user', content: 'restored question'});
+    expect(msgs[2]).toMatchObject({role: 'assistant', content: 'restored answer'});
+    expect(msgs.length).toBe(3);
+  });
+
   it('breaks the tool-call loop after MAX_TOOL_ITERATIONS to prevent infinite hang', async () => {
     // Always return a new tool call — simulates the infinite-read-log scenario
     provider.blockingResponse.mockResolvedValue({
