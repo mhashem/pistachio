@@ -2,6 +2,50 @@
 
 ---
 
+## v0.1.6 — Ink Migration: React-based CLI rendering
+
+**Date:** 2026-02-20
+
+### Summary
+
+Replaced all terminal rendering in `cli.ts` with **Ink** (React for CLI). The 1305-line monolith (`cli.ts`) that managed raw `process.stdout.write`, manual ANSI cursor control, `ora` spinners, `inquirer` prompts, and a custom `LineEditor`-based input system is now split into declarative React components under `src/ui/`.
+
+### What changed
+
+| Before (v0.1.5) | After (v0.1.6) |
+|---|---|
+| `cli.ts` — 1305 lines, monolithic | `cli.ts` — 255 lines, orchestration only |
+| `process.stdout.write` + ANSI escapes | Ink `<Box>`, `<Text>`, `<Static>` components |
+| `ora` spinners (fight TTY with Ink) | `@inkjs/ui <Spinner>` + React state |
+| `inquirer` for onboarding/settings | `<Onboarding>` Ink component |
+| Raw-mode `collectInput()` (~300 lines) | `<InputPrompt>` with `LineEditor` + `useInput` |
+| Manual `hitlConfirm()` (raw keypress) | `<HitlConfirm>` component + phase transition |
+| `console.log` banner | `<Banner>` in `<Static>` list |
+| No tool status in UI | `<ToolStatus>` items in `<Static>` list |
+
+### New files
+
+- `src/ui/App.tsx` — Root component, state machine (`useReducer`), routing
+- `src/ui/Banner.tsx` — Figlet + gradient banner
+- `src/ui/SessionHeader.tsx` — Workspace, provider, env info
+- `src/ui/InputPrompt.tsx` — Full input with history, slash-menu, multi-line
+- `src/ui/HitlConfirm.tsx` — Single-keypress y/N confirmation
+- `src/ui/Onboarding.tsx` — First-run provider + API key setup
+- `src/ui/helpers.ts` — Pure functions (expandMentions, error classification, types)
+- `src/ui/hooks/useSpinner.ts` — SpinnerFns bridge for AI SDK adapter
+
+### Dependencies
+
+- **Added**: `ink@^6.8.0`, `react@^19.2.4`, `@inkjs/ui@^2.0.0`
+- **Added (dev)**: `@types/react@^19.2.14`, `ink-testing-library@^4.0.0`
+- **Removed from cli.ts usage**: `ora` (kept in package.json for now), `inquirer` (removed from cli.ts)
+
+### Test results
+
+131 tests, 9 suites — all green. No regressions.
+
+---
+
 ## v0.1.5 — AI SDK Migration: Vercel AI SDK replaces hand-rolled providers
 
 **Date:** 2026-02-19

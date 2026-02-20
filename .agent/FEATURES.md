@@ -3,7 +3,7 @@
 Single source of truth for **what is currently implemented and shipped**.
 Updated at the end of every sprint.
 
-*Version: 0.1.5 · Last Updated: 2026-02-19 (AI SDK Migration)*
+*Version: 0.1.6 · Last Updated: 2026-02-20 (Ink Migration)*
 
 ---
 
@@ -22,21 +22,23 @@ Updated at the end of every sprint.
 
 ---
 
-## Phase 2: UX/UI ✅
+## Phase 2: UX/UI ✅ (Ink Migration v0.1.6)
 
 | Feature                   | Detail                                                                                                  |
 |---------------------------|---------------------------------------------------------------------------------------------------------|
-| Streaming                 | Token-by-token via `streamChat` async generator; `✦ Pistachio` header on first chunk                    |
-| Blocking mode             | `LLM_RESPONSE=blocking` env var; full `marked()` render after collection                                |
+| **Ink rendering**         | React for CLI via `ink@^6` + `react@^19`; declarative components replace all manual ANSI/cursor control |
+| **Component architecture**| `src/ui/` — `App.tsx` (root state machine), `Banner.tsx`, `SessionHeader.tsx`, `InputPrompt.tsx`, `HitlConfirm.tsx`, `Onboarding.tsx`, `hooks/useSpinner.ts` |
+| **`useReducer` state machine** | `AppPhase`: `onboarding` → `idle` → `running` → `hitl` → `error`; single source of truth        |
+| Streaming                 | Token-by-token via `streamChat`; chunks collected in React state; `✦ Pistachio` header on first chunk   |
 | Markdown rendering        | `marked` + `marked-terminal`; code blocks, bold, lists, blockquotes                                     |
-| Gradient banner           | Slant ASCII + green/red gradient (`figlet`, `gradient-string`)                                          |
-| `GlobalSpinner` singleton | Single `ora` instance; tool wrappers stop/resume it to prevent TTY garbling                             |
-| Raw-mode input            | `LineEditor` + `setRawMode(true)`; Delete, arrows, Home/End, Alt+word-jump all correct; 100-entry ↑/↓ history |
-| Multi-line input          | End line with `\` → continues on `...` prompt; lines joined with `\n` before send                       |
-| Session header            | Workspace, provider, `.env` var count                                                                   |
-| Response footer           | `Worked for Xs` timing after every turn                                                                 |
-| SIGINT                    | Idle: 1× Ctrl+C exits; Running: 1× hint, 2× cancels                                                     |
-| HITL confirmation         | Direct `rl.once('line')` question — **no inquirer** in hot path; eliminates two-readline stdin conflict |
+| Gradient banner           | `<Banner />` component; Slant ASCII + green/red gradient (`figlet`, `gradient-string`)                  |
+| Tool status               | Callback-based `ToolStatusFns` bridge → React state; tick/cross rendered in `<Static>` list             |
+| Spinner                   | `@inkjs/ui` `<Spinner>` component; `useSpinner` hook bridges `SpinnerFns` → React dispatch             |
+| Input                     | `<InputPrompt />` — `LineEditor` buffer + `useInput` hook; Shift+Enter multi-line; 100-entry ↑/↓ history; Ctrl+A/E/U/K/W, Alt+arrows |
+| Slash-command menu        | Inline in `<InputPrompt />`; reuses `slash-commands.ts` filter logic; arrow nav, Enter/Tab select       |
+| Session header            | `<SessionHeader />` — workspace, provider, `.env` var count                                             |
+| Response footer           | `Worked for Xs` timing rendered in `<Static>` after each turn                                           |
+| HITL confirmation         | `<HitlConfirm />` component; `useInput` single-keypress y/N; promise resolved via `HitlFns` bridge     |
 | Dotenv                    | `{ quiet: true }` suppresses dotenv output; var count shown in session header                           |
 
 ---
@@ -56,7 +58,7 @@ Updated at the end of every sprint.
 
 | Feature                | Detail                                                                                             |
 |------------------------|----------------------------------------------------------------------------------------------------|
-| HITL                   | `isSafe=false` tools → `rl.once('line')` y/N question; `globalSpinner.stop()` before prompt        |
+| HITL                   | `isSafe=false` tools → `<HitlConfirm />` Ink component; single-keypress y/N via `useInput`        |
 | Path sandboxing        | `validatePath()` enforces `process.cwd()` boundary; rejects `../../` traversal                     |
 | Blocked internal paths | `.agent/logs/` and `.agent/sessions/` blocked from all FS tools to prevent read-loops              |
 | Tool iteration cap     | `stopWhen: stepCountIs(10)` in AI SDK `generateText`/`streamText`; breaks infinite loops           |
@@ -85,8 +87,8 @@ Updated at the end of every sprint.
 
 | Feature              | Detail                                                                                                     |
 |----------------------|------------------------------------------------------------------------------------------------------------|
-| First-run onboarding | `needsOnboarding()` detects missing key; wizard → provider select + key entry → saved to `conf`; runs once |
-| `/settings` command  | In-session menu (provider, model, auto-confirm); `rl.pause/resume` around inquirer                         |
+| First-run onboarding | `<Onboarding />` Ink component; `needsOnboarding()` detects missing key; provider select + masked key input → saved to `conf` |
+| `/settings` command  | In-session menu (provider, model, auto-confirm); planned for Ink `<SettingsMenu />` component              |
 | `/export` command    | Saves session to `.agent/sessions/session-TIMESTAMP.md` + `.json` sidecar; markdown with metadata table    |
 | `/history` command   | Last 10 turns with HH:MM timestamps and 120-char previews                                                  |
 | `/clear` command     | Clears terminal and reprints banner                                                                        |
