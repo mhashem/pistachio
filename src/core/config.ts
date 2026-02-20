@@ -8,6 +8,7 @@ interface ConfigSchema {
   autoConfirmTools: boolean;
   allowInsecureTLS: boolean;
   proxy?: string;
+  ollamaHost: string;
 }
 
 const schema: any = {
@@ -37,6 +38,10 @@ const schema: any = {
   },
   proxy: {
     type: 'string',
+  },
+  ollamaHost: {
+    type: 'string',
+    default: 'http://localhost:11434/api',
   },
 };
 

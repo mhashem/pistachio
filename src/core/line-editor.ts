@@ -24,8 +24,8 @@ export class LineEditor {
   }
 
   /** Current cursor position. */
-  getCursor(): {row: number; col: number} {
-    return {row: this.row, col: this.col};
+  getCursor(): { row: number; col: number } {
+    return { row: this.row, col: this.col };
   }
 
   /** Content of a specific row. */

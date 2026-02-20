@@ -1,47 +1,24 @@
 import * as fs from 'fs/promises';
 import * as path from 'path';
 import ignore from 'ignore';
-import {Tool} from '../types/tools.js';
+import { Tool } from '../types/tools.js';
 
 const MAX_SEARCH_RESULTS = 100;
 const MAX_LINE_LENGTH = 300;
 const MAX_FILE_SIZE = 10 * 1024 * 1024; // 10 MB — skip larger files
 
-const SEARCH_IGNORE = ['node_modules', '.git', 'dist', '.DS_Store', '.agent/logs', '.agent/sessions'];
+const SEARCH_IGNORE = [
+  'node_modules',
+  '.git',
+  'dist',
+  '.DS_Store',
+  '.agent/logs',
+  '.agent/sessions',
+];
 
 // ---------------------------------------------------------------------------
 // Shared helpers
 // ---------------------------------------------------------------------------
-
-/** Convert a simple glob pattern to a RegExp. Supports * ? ** */
-function globToRegex(pattern: string): RegExp {
-  let src = '';
-  let i = 0;
-  while (i < pattern.length) {
-    const ch = pattern[i];
-    if (ch === '*' && pattern[i + 1] === '*') {
-      src += pattern[i + 2] === '/' ? '(?:[^/]+/)*)' : '.*';
-      i += pattern[i + 2] === '/' ? 3 : 2;
-      if (src.endsWith(')')) src = src.slice(0, -1); // tidy the optional group
-      // simplified: ** → .*
-      src = src.slice(0, -2) + '.*';
-      i = i; // already advanced
-    } else if (ch === '*') {
-      src += '[^/]*';
-      i++;
-    } else if (ch === '?') {
-      src += '[^/]';
-      i++;
-    } else if ('.+^${}()|[]\\'.includes(ch)) {
-      src += '\\' + ch;
-      i++;
-    } else {
-      src += ch;
-      i++;
-    }
-  }
-  return new RegExp(`^${src}$`);
-}
 
 /** Simpler, cleaner glob-to-regex used throughout. */
 function makeGlob(pattern: string): RegExp {
@@ -131,7 +108,7 @@ export class SearchFilesTool implements Tool {
       if (truncated) return;
       let entries;
       try {
-        entries = await fs.readdir(dir, {withFileTypes: true});
+        entries = await fs.readdir(dir, { withFileTypes: true });
       } catch {
         return;
       }
@@ -202,7 +179,8 @@ export class FindFilesTool implements Tool {
     properties: {
       pattern: {
         type: 'string',
-        description: 'Glob pattern to match against relative file paths (e.g. "**/*.ts", "src/*.json").',
+        description:
+          'Glob pattern to match against relative file paths (e.g. "**/*.ts", "src/*.json").',
       },
       path: {
         type: 'string',
@@ -231,7 +209,7 @@ export class FindFilesTool implements Tool {
       if (matches.length >= MAX_FIND_RESULTS) return;
       let entries;
       try {
-        entries = await fs.readdir(dir, {withFileTypes: true});
+        entries = await fs.readdir(dir, { withFileTypes: true });
       } catch {
         return;
       }

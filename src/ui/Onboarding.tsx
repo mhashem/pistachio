@@ -8,6 +8,7 @@ const PROVIDERS = [
   { name: 'Gemini  (Google AI)', value: 'gemini' },
   { name: 'OpenAI  (GPT-4o)', value: 'openai' },
   { name: 'Claude  (Anthropic)', value: 'claude' },
+  { name: 'Ollama  (Local)', value: 'ollama' },
   { name: 'Mock    (no key — for testing)', value: 'mock' },
 ] as const;
 
@@ -32,14 +33,14 @@ export const Onboarding: React.FC<OnboardingProps> = ({ onComplete }) => {
   useInput((input, key) => {
     if (step === 'provider') {
       if (key.upArrow) {
-        setSelectedIdx(prev => (prev - 1 + PROVIDERS.length) % PROVIDERS.length);
+        setSelectedIdx((prev) => (prev - 1 + PROVIDERS.length) % PROVIDERS.length);
       } else if (key.downArrow) {
-        setSelectedIdx(prev => (prev + 1) % PROVIDERS.length);
+        setSelectedIdx((prev) => (prev + 1) % PROVIDERS.length);
       } else if (key.return) {
         const provider = PROVIDERS[selectedIdx].value;
         config.set('provider', provider);
         setChosenProvider(provider);
-        if (provider === 'mock') {
+        if (provider === 'mock' || provider === 'ollama') {
           setStep('done');
           setTimeout(onComplete, 500);
         } else {
@@ -56,10 +57,10 @@ export const Onboarding: React.FC<OnboardingProps> = ({ onComplete }) => {
           setStep('done');
           setTimeout(onComplete, 500);
         }
-      } else if (key.backspace || key.delete) {
-        setApiKeyInput(prev => prev.slice(0, -1));
-      } else if (input && !key.ctrl && !key.meta) {
-        setApiKeyInput(prev => prev + input);
+      } else if (key.backspace || key.delete || input === '\u007f' || input === '\b') {
+        setApiKeyInput((prev) => prev.slice(0, -1));
+      } else if (input && !key.ctrl && !key.meta && input !== '\r' && input !== '\n') {
+        setApiKeyInput((prev) => prev + input);
       }
       return;
     }
@@ -72,11 +73,13 @@ export const Onboarding: React.FC<OnboardingProps> = ({ onComplete }) => {
 
       {step === 'provider' && (
         <Box flexDirection="column">
-          <Text>  Choose your LLM provider:</Text>
+          <Text> Choose your LLM provider:</Text>
           <Text>{''}</Text>
           {PROVIDERS.map((p, i) => (
             <Text key={p.value}>
-              {'  '}{i === selectedIdx ? chalk.green.bold('❯') : ' '} {i === selectedIdx ? chalk.green.bold(p.name) : p.name}
+              {'  '}
+              {i === selectedIdx ? chalk.green.bold('❯') : ' '}{' '}
+              {i === selectedIdx ? chalk.green.bold(p.name) : p.name}
             </Text>
           ))}
         </Box>
@@ -84,9 +87,16 @@ export const Onboarding: React.FC<OnboardingProps> = ({ onComplete }) => {
 
       {step === 'apiKey' && (
         <Box flexDirection="column">
-          <Text>  Enter your {chosenProvider} API key (or set ${ENV_KEY_MAP[chosenProvider]}):</Text>
+          <Text>
+            {' '}
+            Enter your {chosenProvider} API key (or set ${ENV_KEY_MAP[chosenProvider]}):
+          </Text>
           <Text>{''}</Text>
-          <Text>  {'•'.repeat(apiKeyInput.length)}<Text dimColor>{'█'}</Text></Text>
+          <Text>
+            {' '}
+            {'•'.repeat(apiKeyInput.length)}
+            <Text dimColor>{'█'}</Text>
+          </Text>
         </Box>
       )}
 
@@ -103,7 +113,7 @@ export const Onboarding: React.FC<OnboardingProps> = ({ onComplete }) => {
  */
 export const needsOnboarding = (): boolean => {
   const provider = String(config.get('provider'));
-  if (provider === 'mock') return false;
+  if (provider === 'mock' || provider === 'ollama') return false;
   if (config.get('apiKey')) return false;
   const envKey = ENV_KEY_MAP[provider];
   return !(envKey && process.env[envKey]);

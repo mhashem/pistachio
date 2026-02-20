@@ -1,8 +1,7 @@
-import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { RegexParser } from '../regex-parser.js';
 import { RepoMapGenerator } from '../generator.js';
 import * as fs from 'fs/promises';
-import * as path from 'path';
 
 vi.mock('fs/promises');
 
@@ -45,7 +44,7 @@ describe('RegexParser', () => {
     const content = 'class X { async myMethod() {} }';
     const symbols = await parser.parse('test.ts', content);
     // Should find the class AND the method
-    expect(symbols.map(s => s.name)).toContain('myMethod');
+    expect(symbols.map((s) => s.name)).toContain('myMethod');
   });
 });
 
@@ -57,12 +56,12 @@ describe('RepoMapGenerator', () => {
   it('generates a formatted map of multiple files', async () => {
     const parser = new RegexParser();
     const generator = new RepoMapGenerator(parser);
-    
+
     (fs.readFile as any).mockResolvedValueOnce('class A {}');
     (fs.readFile as any).mockResolvedValueOnce('class B {}');
 
     const result = await generator.generate('/root', ['a.ts', 'b.ts']);
-    
+
     expect(result).toContain('REPO MAP:');
     expect(result).toContain('a.ts:');
     expect(result).toContain('│ class A');
@@ -73,7 +72,7 @@ describe('RepoMapGenerator', () => {
   it('ranks files based on imports', async () => {
     const parser = new RegexParser();
     const generator = new RepoMapGenerator(parser);
-    
+
     // b.ts imports a.ts
     (fs.readFile as any).mockResolvedValueOnce('class A {}');
     (fs.readFile as any).mockResolvedValueOnce('import { A } from "./a"; class B {}');

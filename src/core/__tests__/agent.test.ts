@@ -1,8 +1,8 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { AgentCoreV2 } from '../agent.js';
-import { tool, jsonSchema } from 'ai';
-import { MockLanguageModelV3, simulateReadableStream } from 'ai/test';
 import type { LanguageModel } from 'ai';
+import { jsonSchema, tool } from 'ai';
+import { MockLanguageModelV3, simulateReadableStream } from 'ai/test';
 
 vi.mock('../logger.js', () => ({
   logger: {
@@ -45,19 +45,25 @@ function createTextModel(responses: string[]): LanguageModel {
   }) as LanguageModel;
 }
 
-function createToolCallingModel(toolCallName: string, toolCallArgs: Record<string, any>, finalText: string): LanguageModel {
+function createToolCallingModel(
+  toolCallName: string,
+  toolCallArgs: Record<string, any>,
+  finalText: string,
+): LanguageModel {
   let callIndex = 0;
   return new MockLanguageModelV3({
     doGenerate: async () => {
       callIndex++;
       if (callIndex === 1) {
         return {
-          content: [{
-            type: 'tool-call',
-            toolCallId: `call-${callIndex}`,
-            toolName: toolCallName,
-            input: JSON.stringify(toolCallArgs),
-          }],
+          content: [
+            {
+              type: 'tool-call',
+              toolCallId: `call-${callIndex}`,
+              toolName: toolCallName,
+              input: JSON.stringify(toolCallArgs),
+            },
+          ],
           finishReason: { unified: 'tool-calls', raw: undefined },
           usage: { inputTokens: 10, outputTokens: 5 },
           warnings: [],
@@ -176,12 +182,13 @@ describe('AgentCoreV2', () => {
 
   it('should return fallback when no content generated', async () => {
     const model = new MockLanguageModelV3({
-      doGenerate: async () => ({
-        content: [],
-        finishReason: { unified: 'stop', raw: undefined },
-        usage: { inputTokens: 5, outputTokens: 0 },
-        warnings: [],
-      } as any),
+      doGenerate: async () =>
+        ({
+          content: [],
+          finishReason: { unified: 'stop', raw: undefined },
+          usage: { inputTokens: 5, outputTokens: 0 },
+          warnings: [],
+        }) as any,
     }) as LanguageModel;
 
     const agent = new AgentCoreV2(model, { name: 'Test' }, [], {});

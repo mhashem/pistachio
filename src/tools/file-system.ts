@@ -1,6 +1,6 @@
 import * as fs from 'fs/promises';
 import * as path from 'path';
-import {Tool} from '../types/tools.js';
+import { Tool } from '../types/tools.js';
 
 /**
  * Paths (relative to workspace root) the agent must never read, write, or list.
@@ -42,12 +42,12 @@ export class ReadFileTool implements Tool {
   parameters = {
     type: 'object',
     properties: {
-      path: {type: 'string', description: 'The path to the file to read.'},
+      path: { type: 'string', description: 'The path to the file to read.' },
     },
     required: ['path'],
   };
 
-  async execute({path: filePath}: {path: string}): Promise<string> {
+  async execute({ path: filePath }: { path: string }): Promise<string> {
     const validatedPath = validatePath(filePath);
     return await fs.readFile(validatedPath, 'utf-8');
   }
@@ -58,20 +58,21 @@ export class WriteFileTool implements Tool {
   description =
     'Write (or overwrite) a file in the workspace. For small targeted changes prefer patch_file to avoid rewriting the entire file.';
   isSafe = false;
-  confirmMessage = (args: any) =>
-    `Agent wants to write to "${args.path}". Content length: ${args.content?.length ?? 0} chars.`;
   parameters = {
     type: 'object',
     properties: {
-      path: {type: 'string', description: 'The path to the file to write.'},
-      content: {type: 'string', description: 'The content to write.'},
+      path: { type: 'string', description: 'The path to the file to write.' },
+      content: { type: 'string', description: 'The content to write.' },
     },
     required: ['path', 'content'],
   };
 
-  async execute({path: filePath, content}: {path: string; content: string}): Promise<string> {
+  confirmMessage = (args: any) =>
+    `Agent wants to write to "${args.path}". Content length: ${args.content?.length ?? 0} chars.`;
+
+  async execute({ path: filePath, content }: { path: string; content: string }): Promise<string> {
     const validatedPath = validatePath(filePath);
-    await fs.mkdir(path.dirname(validatedPath), {recursive: true});
+    await fs.mkdir(path.dirname(validatedPath), { recursive: true });
     await fs.writeFile(validatedPath, content, 'utf-8');
     return `Successfully wrote to ${filePath}`;
   }
@@ -84,12 +85,12 @@ export class ListDirectoryTool implements Tool {
   parameters = {
     type: 'object',
     properties: {
-      path: {type: 'string', description: 'The path to the directory to list.'},
+      path: { type: 'string', description: 'The path to the directory to list.' },
     },
     required: ['path'],
   };
 
-  async execute({path: dirPath}: {path: string}): Promise<string[]> {
+  async execute({ path: dirPath }: { path: string }): Promise<string[]> {
     const validatedPath = validatePath(dirPath);
     return await fs.readdir(validatedPath);
   }
@@ -111,14 +112,10 @@ export class PatchFileTool implements Tool {
   description =
     'Apply a surgical find-and-replace to a file. old_content must match the existing text EXACTLY (including whitespace and newlines). The operation fails if old_content is not found or appears more than once. Preferred over write_file for targeted edits since it preserves surrounding code.';
   isSafe = false;
-  confirmMessage = (args: any) => {
-    const lines = String(args.old_content ?? '').split('\n').length;
-    return `Agent wants to patch "${args.path}" — replacing ~${lines} line${lines !== 1 ? 's' : ''}`;
-  };
   parameters = {
     type: 'object',
     properties: {
-      path: {type: 'string', description: 'Path to the file to patch.'},
+      path: { type: 'string', description: 'Path to the file to patch.' },
       old_content: {
         type: 'string',
         description: 'The exact text to find and replace. Must match character-for-character.',
@@ -129,6 +126,11 @@ export class PatchFileTool implements Tool {
       },
     },
     required: ['path', 'old_content', 'new_content'],
+  };
+
+  confirmMessage = (args: any) => {
+    const lines = String(args.old_content ?? '').split('\n').length;
+    return `Agent wants to patch "${args.path}" — replacing ~${lines} line${lines !== 1 ? 's' : ''}`;
   };
 
   async execute({
@@ -158,7 +160,7 @@ export class PatchFileTool implements Tool {
       );
     }
 
-    await fs.mkdir(path.dirname(validatedPath), {recursive: true});
+    await fs.mkdir(path.dirname(validatedPath), { recursive: true });
     await fs.writeFile(validatedPath, content.replace(old_content, new_content), 'utf-8');
     return `Successfully patched "${filePath}"`;
   }
@@ -168,18 +170,19 @@ export class CreateDirectoryTool implements Tool {
   name = 'create_directory';
   description = 'Create a directory (and any missing parent directories) in the workspace.';
   isSafe = false;
-  confirmMessage = (args: any) => `Agent wants to create directory "${args.path}"`;
   parameters = {
     type: 'object',
     properties: {
-      path: {type: 'string', description: 'Directory path to create.'},
+      path: { type: 'string', description: 'Directory path to create.' },
     },
     required: ['path'],
   };
 
-  async execute({path: dirPath}: {path: string}): Promise<string> {
+  confirmMessage = (args: any) => `Agent wants to create directory "${args.path}"`;
+
+  async execute({ path: dirPath }: { path: string }): Promise<string> {
     const validatedPath = validatePath(dirPath);
-    await fs.mkdir(validatedPath, {recursive: true});
+    await fs.mkdir(validatedPath, { recursive: true });
     return `Created directory "${dirPath}"`;
   }
 }
@@ -189,20 +192,21 @@ export class MoveFileTool implements Tool {
   description =
     'Move or rename a file or directory within the workspace. Creates the destination parent directory if it does not exist.';
   isSafe = false;
-  confirmMessage = (args: any) => `Agent wants to move "${args.source}" → "${args.destination}"`;
   parameters = {
     type: 'object',
     properties: {
-      source: {type: 'string', description: 'Current path of the file or directory.'},
-      destination: {type: 'string', description: 'Target path after the move.'},
+      source: { type: 'string', description: 'Current path of the file or directory.' },
+      destination: { type: 'string', description: 'Target path after the move.' },
     },
     required: ['source', 'destination'],
   };
 
-  async execute({source, destination}: {source: string; destination: string}): Promise<string> {
+  confirmMessage = (args: any) => `Agent wants to move "${args.source}" → "${args.destination}"`;
+
+  async execute({ source, destination }: { source: string; destination: string }): Promise<string> {
     const srcPath = validatePath(source);
     const destPath = validatePath(destination);
-    await fs.mkdir(path.dirname(destPath), {recursive: true});
+    await fs.mkdir(path.dirname(destPath), { recursive: true });
     await fs.rename(srcPath, destPath);
     return `Moved "${source}" → "${destination}"`;
   }
@@ -213,16 +217,17 @@ export class DeleteFileTool implements Tool {
   description =
     'Delete a single file from the workspace. Refuses to delete directories — use the shell for that. This action cannot be undone.';
   isSafe = false;
-  confirmMessage = (args: any) => `Agent wants to permanently DELETE "${args.path}"`;
   parameters = {
     type: 'object',
     properties: {
-      path: {type: 'string', description: 'Path to the file to delete.'},
+      path: { type: 'string', description: 'Path to the file to delete.' },
     },
     required: ['path'],
   };
 
-  async execute({path: filePath}: {path: string}): Promise<string> {
+  confirmMessage = (args: any) => `Agent wants to permanently DELETE "${args.path}"`;
+
+  async execute({ path: filePath }: { path: string }): Promise<string> {
     const validatedPath = validatePath(filePath);
     const stat = await fs.stat(validatedPath);
     if (stat.isDirectory()) {
@@ -241,12 +246,12 @@ export class GetFileInfoTool implements Tool {
   parameters = {
     type: 'object',
     properties: {
-      path: {type: 'string', description: 'Path to the file or directory.'},
+      path: { type: 'string', description: 'Path to the file or directory.' },
     },
     required: ['path'],
   };
 
-  async execute({path: targetPath}: {path: string}): Promise<string> {
+  async execute({ path: targetPath }: { path: string }): Promise<string> {
     const validatedPath = validatePath(targetPath);
     const stat = await fs.stat(validatedPath);
 

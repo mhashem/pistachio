@@ -1,5 +1,5 @@
-import { generateText, streamText, tool, stepCountIs } from 'ai';
 import type { LanguageModel, ModelMessage, ToolSet } from 'ai';
+import { generateText, stepCountIs, streamText } from 'ai';
 import { ProjectContext, Skill } from '../types/agent.js';
 import { PromptBuilder } from './prompt-builder.js';
 import { logger } from './logger.js';
@@ -27,10 +27,10 @@ const MAX_TOOL_ITERATIONS = 10;
  * - HITL, truncation, and spinner are handled by tool adapter wrappers
  */
 export class AgentCoreV2 {
+  public onThought?: (text: string) => void;
   private messages: ModelMessage[] = [];
   private systemPrompt: string;
   private tokenManager: TokenManager = new TokenManager();
-  public onThought?: (text: string) => void;
 
   constructor(
     private model: LanguageModel,
@@ -93,7 +93,9 @@ export class AgentCoreV2 {
           this.onThought(text);
         }
         if (toolCalls && toolCalls.length > 0) {
-          logger.debug(`Tool calls (stream): ${JSON.stringify(toolCalls.map((tc: any) => tc.toolName))}`);
+          logger.debug(
+            `Tool calls (stream): ${JSON.stringify(toolCalls.map((tc: any) => tc.toolName))}`,
+          );
         }
       },
     });
@@ -138,7 +140,7 @@ export class AgentCoreV2 {
     ];
     const pruned = this.tokenManager.pruneMessages(legacyMessages, MAX_TOKENS);
     // Remove system message (AI SDK handles it separately via `system` param)
-    return this.legacyToModelMessages(pruned.filter(m => m.role !== 'system'));
+    return this.legacyToModelMessages(pruned.filter((m) => m.role !== 'system'));
   }
 
   /**
@@ -150,12 +152,13 @@ export class AgentCoreV2 {
 
     for (const m of messages) {
       if (m.role === 'user') {
-        const text = typeof m.content === 'string'
-          ? m.content
-          : (m.content as any[])
-              .filter((p: any) => p.type === 'text')
-              .map((p: any) => p.text)
-              .join('');
+        const text =
+          typeof m.content === 'string'
+            ? m.content
+            : (m.content as any[])
+                .filter((p: any) => p.type === 'text')
+                .map((p: any) => p.text)
+                .join('');
         result.push({ role: 'user', content: text });
       } else if (m.role === 'assistant') {
         // Handle both string content and content parts array
@@ -189,12 +192,9 @@ export class AgentCoreV2 {
           if (p.type === 'tool-result') {
             const raw = p.output ?? p.result ?? '';
             // AI SDK v6 wraps output as { type: 'text', value: string }
-            const rawOutput = (raw && typeof raw === 'object' && raw.type === 'text')
-              ? raw.value
-              : raw;
-            const output = typeof rawOutput === 'string'
-              ? rawOutput
-              : JSON.stringify(rawOutput);
+            const rawOutput =
+              raw && typeof raw === 'object' && raw.type === 'text' ? raw.value : raw;
+            const output = typeof rawOutput === 'string' ? rawOutput : JSON.stringify(rawOutput);
             result.push({
               role: 'tool',
               content: output,
@@ -243,12 +243,14 @@ export class AgentCoreV2 {
         // AI SDK accepts multiple tool messages
         result.push({
           role: 'tool',
-          content: [{
-            type: 'tool-result',
-            toolCallId: m.tool_call_id!,
-            toolName: m.name!,
-            output: { type: 'text', value: m.content },
-          }],
+          content: [
+            {
+              type: 'tool-result',
+              toolCallId: m.tool_call_id!,
+              toolName: m.name!,
+              output: { type: 'text', value: m.content },
+            },
+          ],
         } as ModelMessage);
       }
       // system messages are handled separately via `system` param
