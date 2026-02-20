@@ -5,6 +5,9 @@ export interface ProjectContext {
   techStack?: string[];
   conventions?: string[];
   fileTree?: string;
+  repoMap?: string;
+  persona?: string;
+  instructions?: string;
 }
 
 export interface Skill {

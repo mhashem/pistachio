@@ -1,6 +1,6 @@
 {
   "name": "pistachio",
-  "version": "0.1.7",
+  "version": "0.1.10",
   "type": "module",
   "description": "",
   "main": "dist/cli.js",
@@ -64,6 +64,7 @@
     "react": "^19.2.4",
     "remark": "^15.0.1",
     "remark-parse": "^11.0.0",
+    "web-tree-sitter": "^0.26.5",
     "winston": "^3.19.0",
     "zod": "^4.3.6"
   }

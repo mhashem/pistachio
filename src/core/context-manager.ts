@@ -2,10 +2,12 @@ import * as fs from 'fs/promises';
 import * as path from 'path';
 import { ProjectContext, Skill } from '../types/agent.js';
 import ignore from 'ignore';
+import { CodebaseIndexer } from './indexer/index.js';
 
 export class ContextManager {
   private projectContext: ProjectContext = {};
   private skills: Skill[] = [];
+  private indexer = new CodebaseIndexer();
 
   async loadContext(workspaceRoot: string): Promise<void> {
     const agentDirs = ['.agent', '.agents'];
@@ -23,7 +25,11 @@ export class ContextManager {
     }
 
     // Generate file tree after loading other context
-    this.projectContext.fileTree = await this.getFileTree(workspaceRoot);
+    const { tree, files } = await this.getFileTreeAndList(workspaceRoot);
+    this.projectContext.fileTree = tree;
+    
+    // Generate Repo Map
+    this.projectContext.repoMap = await this.indexer.index(workspaceRoot, files);
   }
 
   getProjectContext(): ProjectContext {
@@ -34,7 +40,7 @@ export class ContextManager {
     return this.skills;
   }
 
-  private async getFileTree(dir: string): Promise<string> {
+  private async getFileTreeAndList(dir: string): Promise<{ tree: string; files: string[] }> {
     const ig = ignore();
     ig.add(['node_modules', '.git', '.agent', 'dist', '.DS_Store']);
 
@@ -44,6 +50,8 @@ export class ContextManager {
     } catch {
       // No .gitignore, that's fine
     }
+
+    const allFiles: string[] = [];
 
     const buildTree = async (currentDir: string, prefix = ''): Promise<string> => {
       let result = '';
@@ -59,18 +67,22 @@ export class ContextManager {
         const file = filteredFiles[i];
         const isLast = i === filteredFiles.length - 1;
         const connector = isLast ? '└── ' : '├── ';
+        const relPath = path.join(relativePath, file.name);
 
         result += `${prefix}${connector}${file.name}${file.isDirectory() ? '/' : ''}\n`;
 
         if (file.isDirectory()) {
           const newPrefix = prefix + (isLast ? '    ' : '│   ');
           result += await buildTree(path.join(currentDir, file.name), newPrefix);
+        } else {
+          allFiles.push(relPath);
         }
       }
       return result;
     };
 
-    return await buildTree(dir);
+    const tree = await buildTree(dir);
+    return { tree, files: allFiles };
   }
 
   private async processAgentDir(dirPath: string): Promise<void> {
@@ -79,10 +91,15 @@ export class ContextManager {
     for (const file of files) {
       const filePath = path.join(dirPath, file);
       if (file === 'PROJECT.md' || file === 'PISTACHIO.md') {
-        this.projectContext = await this.parseProjectMd(filePath);
+        const projectContext = await this.parseProjectMd(filePath);
+        this.projectContext = { ...this.projectContext, ...projectContext };
       } else if (file === 'SKILLS.md') {
         const newSkills = await this.parseSkillsMd(filePath);
         this.skills.push(...newSkills);
+      } else if (file === 'AGENT_PERSONA.md') {
+        this.projectContext.persona = await fs.readFile(filePath, 'utf-8');
+      } else if (file === 'INSTRUCTIONS.md' || file === 'PROMPT.md') {
+        this.projectContext.instructions = await fs.readFile(filePath, 'utf-8');
       }
     }
   }

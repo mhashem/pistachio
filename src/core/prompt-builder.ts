@@ -2,7 +2,17 @@ import { ProjectContext, Skill } from '../types/agent.js';
 
 export class PromptBuilder {
   buildSystemPrompt(context: ProjectContext, skills: Skill[]): string {
-    let prompt = `You are an AI Code Agent. Your goal is to assist the developer in their workspace.\n\n`;
+    let prompt = '';
+
+    if (context.persona) {
+      prompt += `${context.persona}\n\n`;
+    } else {
+      prompt += `You are an AI Code Agent. Your goal is to assist the developer in their workspace.\n\n`;
+    }
+
+    if (context.instructions) {
+      prompt += `### Custom Instructions\n${context.instructions}\n\n`;
+    }
 
     if (context.name || context.description || context.fileTree) {
       prompt += `### Project Context\n`;
@@ -10,6 +20,9 @@ export class PromptBuilder {
       if (context.description) prompt += `**Description:** ${context.description}\n`;
       if (context.fileTree) {
         prompt += `\n**Directory Structure:**\n\`\`\`\n${context.fileTree}\`\`\`\n`;
+      }
+      if (context.repoMap) {
+        prompt += `\n**Repository Map (Signatures):**\n\`\`\`\n${context.repoMap}\`\`\`\n`;
       }
       prompt += `\n`;
     }

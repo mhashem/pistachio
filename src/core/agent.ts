@@ -30,6 +30,7 @@ export class AgentCoreV2 {
   private messages: ModelMessage[] = [];
   private systemPrompt: string;
   private tokenManager: TokenManager = new TokenManager();
+  public onThought?: (text: string) => void;
 
   constructor(
     private model: LanguageModel,
@@ -54,7 +55,10 @@ export class AgentCoreV2 {
       messages: pruned,
       tools: this.tools,
       stopWhen: stepCountIs(MAX_TOOL_ITERATIONS),
-      onStepFinish: ({ toolCalls }) => {
+      onStepFinish: ({ toolCalls, text }) => {
+        if (text && this.onThought) {
+          this.onThought(text);
+        }
         if (toolCalls && toolCalls.length > 0) {
           logger.debug(`Tool calls: ${JSON.stringify(toolCalls.map((tc: any) => tc.toolName))}`);
         }
@@ -84,7 +88,10 @@ export class AgentCoreV2 {
       messages: pruned,
       tools: this.tools,
       stopWhen: stepCountIs(MAX_TOOL_ITERATIONS),
-      onStepFinish: ({ toolCalls }) => {
+      onStepFinish: ({ toolCalls, text }) => {
+        if (text && this.onThought) {
+          this.onThought(text);
+        }
         if (toolCalls && toolCalls.length > 0) {
           logger.debug(`Tool calls (stream): ${JSON.stringify(toolCalls.map((tc: any) => tc.toolName))}`);
         }

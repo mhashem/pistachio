@@ -28,7 +28,7 @@ import type { ToolStatusFns, HitlFns } from './ui/helpers.js';
 // Suppress dotenv's own console output; we surface env info in the session header.
 const dotenvResult = dotenv.config({ quiet: true } as any);
 
-const VERSION = '0.4.1';
+const VERSION = '0.4.4';
 
 // ---------------------------------------------------------------------------
 // No-op spinner — Ink handles spinner display via React state.
@@ -140,7 +140,7 @@ const startChat = async (options: { provider?: string }) => {
       return {
         ...t,
         execute: async (args: any) => {
-          toolStatusFns.onStart(t.name);
+          toolStatusFns.onStart(t.name, args);
           try {
             const result = await originalExecute(args);
             toolStatusFns.onEnd(t.name, true);
