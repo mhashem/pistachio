@@ -147,6 +147,7 @@ Slash-command menu: type `/` on empty line → inline command picker (claude-cod
 
 | # | Item | Priority |
 |---|---|---|
-| 1 | Plugin system — load custom tools from `.agent/tools/` | Medium |
-| 2 | `@mention` auto-complete (Tab while typing `@`) | Medium |
-| 3 | Conversation branching / fork | Low |
+| 1 | **Bun Migration** — Transition to Bun runtime & tooling | High |
+| 2 | **Session Management** — Persistent history, resume, and forking | High |
+| 3 | **Repo Map Indexer** — Tree-sitter structural indexing (Aider style) | High |
+| 4 | Plugin system — load custom tools from `.agent/tools/` | Medium |
