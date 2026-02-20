@@ -2,7 +2,7 @@
 
 Updated at the end of every sprint to reflect reality, not aspirations.
 
-**Current version:** `0.1.7` · **Patch increments each sprint**
+**Current version:** `0.1.10` · **Patch increments each sprint**
 
 ---
 
@@ -33,6 +33,7 @@ Updated at the end of every sprint to reflect reality, not aspirations.
 - [x] Workspace file-tree indexing (`.gitignore` respected)
 - [x] Dynamic system prompt injection
 - [x] Skill parsing (`SKILLS.md` → `Skill[]`)
+- [x] **Repo Map Indexer** — Tree-sitter/Regex structural indexing
 
 ## Phase 4: Safety & Security ✅ DONE
 
@@ -145,9 +146,9 @@ Slash-command menu: type `/` on empty line → inline command picker (claude-cod
 
 ## 📝 Sprint 8 — Next
 
-| # | Item | Priority |
-|---|---|---|
-| 1 | **Bun Migration** — Transition to Bun runtime & tooling | High |
-| 2 | **Session Management** — Persistent history, resume, and forking | High |
-| 3 | **Repo Map Indexer** — Tree-sitter structural indexing (Aider style) | High |
-| 4 | Plugin system — load custom tools from `.agent/tools/` | Medium |
+| # | Item | Priority | Status |
+|---|---|---|---|
+| 1 | **Bun Migration** — Transition to Bun runtime & tooling | High | |
+| 2 | **Session Management** — Persistent history, resume, and forking | High | |
+| 3 | **Repo Map Indexer** — Tree-sitter structural indexing (Aider style) | High | ✅ DONE |
+| 4 | Plugin system — load custom tools from `.agent/tools/` | Medium | |

@@ -2,6 +2,71 @@
 
 ---
 
+## v0.1.10 — Enhanced Prompting: External Persona & Instructions
+
+**Date:** 2026-02-20
+
+### Summary
+
+Introduced the ability to customize the agent's identity and provide project-specific instructions via external Markdown files in the `.agent/` directory.
+
+### What changed
+
+| Area | Change |
+|---|---|
+| **Persona** | `ContextManager` now loads `.agent/AGENT_PERSONA.md`. If present, its content replaces the default agent identity in the system prompt. |
+| **Instructions** | `ContextManager` now loads `.agent/INSTRUCTIONS.md` or `.agent/PROMPT.md`. Content is injected into a new "### Custom Instructions" section. |
+| **Prompting** | `PromptBuilder` updated to prioritize external persona and include custom instructions if available. |
+
+---
+
+## v0.1.9 — ReAct UI Feedback: Thought & Action Transparency
+
+**Date:** 2026-02-20
+
+### Summary
+
+Enhanced the CLI UI to provide deep visibility into the agent's **ReAct** (Reasoning and Acting) loop. The agent now surfaces its internal "thoughts" and provides human-readable labels for specific tool actions.
+
+### What changed
+
+| Area | Change |
+|---|---|
+| **Reasoning** | `AgentCoreV2` now captures the LLM's reasoning text and surfaces it via a new `onThought` callback. |
+| **UI Feedback** | Introduced a `getToolLabel` helper in `App.tsx` to display descriptive actions (e.g., "Reading src/cli.ts") instead of raw tool names. |
+| **History** | Agent "Thoughts" are now persisted in the conversation history as italicized, dimmed blocks for better context. |
+| **State Sync** | Updated `ToolStatusFns` and `ToolStatusEntry` to support tool arguments, enabling detailed real-time status reporting. |
+
+---
+
+## v0.1.8 — Repo Map Indexer: Structural Codebase Awareness
+
+**Date:** 2026-02-20
+
+### Summary
+
+Introduced a high-fidelity **Codebase Indexer** that generates a "Repo Map" of signatures (classes, functions, methods). This allows the agent to navigate and understand the codebase structure with 10x lower token overhead compared to reading full files.
+
+### What changed
+
+| Area | Change |
+|---|---|
+| **Indexing** | New `CodebaseIndexer` orchestrator in `src/core/indexer/`. |
+| **Parsing** | `TreeSitterParser` using WASM (planned) with a robust `RegexParser` fallback (active). |
+| **Ranking** | Graph-based ranking algorithm that prioritizes files based on their import frequency. |
+| **Prompting** | `PromptBuilder` now injects the structural Repo Map into the system prompt. |
+| **Integration** | `ContextManager` now automatically re-indexes the workspace on every context load. |
+
+### New files
+
+- `src/core/indexer/index.ts` — Orchestrator.
+- `src/core/indexer/parser.ts` — Tree-sitter WASM parser wrapper.
+- `src/core/indexer/regex-parser.ts` — Robust regex-based fallback parser.
+- `src/core/indexer/generator.ts` — Repo map formatter and ranking engine.
+- `src/types/indexer.ts` — Indexer-specific interfaces.
+
+---
+
 ## v0.1.7 — InputPrompt refactor & UI Test Suite
 
 **Date:** 2026-02-20

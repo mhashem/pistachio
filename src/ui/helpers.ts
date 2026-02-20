@@ -10,7 +10,7 @@ import { logger } from '../core/logger.js';
 // ---------------------------------------------------------------------------
 // Version (shared with cli.ts)
 // ---------------------------------------------------------------------------
-export const VERSION = '0.4.1';
+export const VERSION = '0.4.4';
 
 // ---------------------------------------------------------------------------
 // @file and @url mention expansion
@@ -165,6 +165,7 @@ export type HistoryEntry = {
 
 export interface ToolStatusEntry {
   name: string;
+  args?: any;
   status: 'running' | 'success' | 'error';
   errorMessage?: string;
 }
@@ -174,7 +175,7 @@ export interface ToolStatusEntry {
  * Wired from cli.ts (tool wrapper) → App.tsx (React state).
  */
 export interface ToolStatusFns {
-  onStart: (name: string) => void;
+  onStart: (name: string, args?: any) => void;
   onEnd: (name: string, success: boolean, errorMessage?: string) => void;
 }
 

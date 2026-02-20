@@ -59,6 +59,7 @@ interface AppState {
   streamChunks: string[];
   toolStatuses: ToolStatusEntry[];
   spinnerText: string | null;
+  thought: string | null;
 }
 
 type Action =
@@ -71,6 +72,7 @@ type Action =
   | { type: 'ADD_USER_MESSAGE'; content: string }
   | { type: 'SET_SPINNER'; text: string | null }
   | { type: 'TOOL_STATUS'; entry: ToolStatusEntry }
+  | { type: 'SET_THOUGHT'; text: string | null }
   | { type: 'SET_HITL'; toolName: string; message?: string; resolve: (ok: boolean) => void }
   | { type: 'RESOLVE_HITL' }
   | { type: 'SET_ERROR'; message: string; isAuth: boolean }
@@ -89,6 +91,7 @@ function reducer(state: AppState, action: Action): AppState {
         streamChunks: [],
         toolStatuses: [],
         spinnerText: 'Thinking...',
+        thought: null,
       };
     case 'STREAM_CHUNK':
       return { ...state, streamChunks: [...state.streamChunks, action.chunk] };
@@ -103,10 +106,11 @@ function reducer(state: AppState, action: Action): AppState {
         history: newHistory,
         streamChunks: [],
         spinnerText: null,
+        thought: null,
       };
     }
     case 'CANCEL_RUN':
-      return { ...state, phase: { type: 'idle' }, streamChunks: [], spinnerText: null };
+      return { ...state, phase: { type: 'idle' }, streamChunks: [], spinnerText: null, thought: null };
     case 'ADD_USER_MESSAGE':
       return {
         ...state,
@@ -116,6 +120,8 @@ function reducer(state: AppState, action: Action): AppState {
       return { ...state, spinnerText: action.text };
     case 'TOOL_STATUS':
       return { ...state, toolStatuses: [...state.toolStatuses, action.entry] };
+    case 'SET_THOUGHT':
+      return { ...state, thought: action.text };
     case 'SET_HITL':
       return { ...state, phase: { type: 'hitl', toolName: action.toolName, message: action.message, resolve: action.resolve }, spinnerText: null };
     case 'RESOLVE_HITL':
@@ -135,6 +141,7 @@ const initialState: AppState = {
   streamChunks: [],
   toolStatuses: [],
   spinnerText: null,
+  thought: null,
 };
 
 // ---------------------------------------------------------------------------
@@ -155,7 +162,7 @@ interface AppProps {
 // ---------------------------------------------------------------------------
 interface StaticItem {
   id: string;
-  type: 'banner' | 'header' | 'user' | 'assistant' | 'tool' | 'timing' | 'loaded';
+  type: 'banner' | 'header' | 'user' | 'assistant' | 'tool' | 'timing' | 'loaded' | 'thought';
   content?: string;
   providerName?: string;
   envVarCount?: number;
@@ -163,6 +170,27 @@ interface StaticItem {
   elapsed?: string;
   files?: string[];
 }
+
+const getToolLabel = (ts: ToolStatusEntry): string => {
+  const { name, args } = ts;
+  if (!args) return name;
+
+  switch (name) {
+    case 'read_file': return `Reading ${args.path}`;
+    case 'write_file': return `Writing ${args.path}`;
+    case 'patch_file': return `Patching ${args.path}`;
+    case 'list_directory': return `Listing ${args.path || '.'}`;
+    case 'run_shell_command': return `Running: ${args.command}`;
+    case 'web_fetch': return `Fetching ${args.url}`;
+    case 'search_files': return `Searching for "${args.pattern}"`;
+    case 'find_files': return `Finding files matching "${args.pattern}"`;
+    case 'get_file_info': return `Getting info for ${args.path}`;
+    case 'create_directory': return `Creating directory ${args.path}`;
+    case 'move_file': return `Moving ${args.source} → ${args.destination}`;
+    case 'delete_file': return `Deleting ${args.path}`;
+    default: return name;
+  }
+};
 
 // ---------------------------------------------------------------------------
 // App
@@ -204,14 +232,20 @@ export const App: React.FC<AppProps> = ({ agent, providerName, envVarCount, spin
 
   // Wire toolStatusFns to dispatch + static items
   useEffect(() => {
-    toolStatusFns.onStart = (name: string) => {
-      dispatch({ type: 'TOOL_STATUS', entry: { name, status: 'running' } });
+    toolStatusFns.onStart = (name: string, args?: any) => {
+      dispatch({ type: 'TOOL_STATUS', entry: { name, args, status: 'running' } });
     };
     toolStatusFns.onEnd = (name: string, success: boolean, errorMessage?: string) => {
+      // Find the running entry to get its args
       const entry: ToolStatusEntry = success
         ? { name, status: 'success' }
         : { name, status: 'error', errorMessage };
+      
       dispatch({ type: 'TOOL_STATUS', entry });
+      
+      // We'll use the args from the current running state if possible
+      // but since we don't have easy access to latest state here without refs,
+      // we just push the completion item. The live area uses the state.
       setStaticItems(prev => [...prev, {
         id: `tool-${name}-${Date.now()}`,
         type: 'tool' as const,
@@ -219,6 +253,18 @@ export const App: React.FC<AppProps> = ({ agent, providerName, envVarCount, spin
       }]);
     };
   }, [toolStatusFns]);
+
+  // Wire onThought callback
+  useEffect(() => {
+    agent.onThought = (text: string) => {
+      dispatch({ type: 'SET_THOUGHT', text });
+      setStaticItems(prev => [...prev, {
+        id: `thought-${Date.now()}`,
+        type: 'thought',
+        content: text,
+      }]);
+    };
+  }, [agent]);
 
   const handleSubmit = useCallback(async (text: string) => {
     const trimmed = text.trim();
@@ -297,7 +343,7 @@ export const App: React.FC<AppProps> = ({ agent, providerName, envVarCount, spin
     dispatch({ type: 'ADD_USER_MESSAGE', content: trimmed });
     setStaticItems(prev => [...prev, {
       id: `user-${turnId}`, type: 'user',
-      content: chalk.dim('─'.repeat(process.stdout.columns || 80)) + '\n' + chalk.green.bold('You') + '\n\n' + trimmed,
+      content: chalk.dim('─'.repeat(process.stdout.columns || 80)) + '\n' + chalk.green.bold('') + '\n\n' + trimmed,
     }]);
 
     dispatch({ type: 'START_RUN' });
@@ -379,14 +425,21 @@ export const App: React.FC<AppProps> = ({ agent, providerName, envVarCount, spin
           if (item.type === 'timing') return (
             <Text key={item.id} dimColor>{'\n  Worked for ' + item.elapsed + 's'}</Text>
           );
+          if (item.type === 'thought') return (
+            <Box key={item.id} marginBottom={1}>
+              <Text italic dimColor>  Thought: {item.content}</Text>
+            </Box>
+          );
           if (item.type === 'tool' && item.toolStatus) {
             const ts = item.toolStatus;
             const icon = ts.status === 'success'
               ? chalk.green(figures.tick)
-              : chalk.red(figures.cross);
+              : ts.status === 'running' ? chalk.yellow(figures.info) : chalk.red(figures.cross);
+            
             const label = ts.status === 'error'
-              ? chalk.red(`${ts.name}: ${ts.errorMessage}`)
-              : chalk.dim(ts.name);
+              ? chalk.red(`${getToolLabel(ts)}: ${ts.errorMessage}`)
+              : ts.status === 'running' ? chalk.white(getToolLabel(ts)) : chalk.dim(getToolLabel(ts));
+            
             return <Text key={item.id}>  {icon} {label}</Text>;
           }
           return null;
@@ -399,7 +452,7 @@ export const App: React.FC<AppProps> = ({ agent, providerName, envVarCount, spin
           {state.toolStatuses.filter(t => t.status === 'running').map((t, i) => (
             <Box key={i}>
               <Text dimColor>  </Text>
-              <Spinner label={t.name} />
+              <Spinner label={getToolLabel(t)} />
             </Box>
           ))}
           {state.toolStatuses.filter(t => t.status === 'running').length === 0 && state.spinnerText && (
