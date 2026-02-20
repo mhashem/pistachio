@@ -10,7 +10,7 @@ import { logger } from '../core/logger.js';
 // ---------------------------------------------------------------------------
 // Version (shared with cli.ts)
 // ---------------------------------------------------------------------------
-export const VERSION = '0.4.0';
+export const VERSION = '0.4.1';
 
 // ---------------------------------------------------------------------------
 // @file and @url mention expansion
@@ -21,9 +21,9 @@ const FILE_MENTION_RE = /@([\w./\-]+)/g;
 const MAX_MENTION_INLINE = 50_000;
 
 /** Fetch a URL and return its text content (truncated). */
-const fetchUrl = (url: string): Promise<string> =>
-  new Promise((resolve, reject) => {
-    const mod = url.startsWith('https') ? require('https') : require('http');
+const fetchUrl = async (url: string): Promise<string> => {
+  const mod = url.startsWith('https') ? await import('node:https') : await import('node:http');
+  return new Promise((resolve, reject) => {
     const req = mod.get(
       url,
       { headers: { 'User-Agent': `pistachio/${VERSION}` }, timeout: 15_000 },
@@ -58,6 +58,7 @@ const fetchUrl = (url: string): Promise<string> =>
     });
     req.on('error', reject);
   });
+};
 
 /**
  * Expands all @mentions in a user message before sending to the LLM.

@@ -1,4 +1,4 @@
-import React, { useRef, useState, useCallback } from 'react';
+import React, { useRef, useState, useCallback, useMemo } from 'react';
 import { Box, Text, useInput } from 'ink';
 import chalk from 'chalk';
 import { LineEditor } from '../core/line-editor.js';
@@ -15,9 +15,21 @@ interface InputPromptProps {
 }
 
 export const InputPrompt: React.FC<InputPromptProps> = ({ onSubmit }) => {
-  const editorRef = useRef(new LineEditor());
-  const [renderKey, setRenderKey] = useState(0);
-  const rerender = useCallback(() => setRenderKey(k => k + 1), []);
+  const [editor] = useState(() => new LineEditor());
+  // We mirror editor state in React to trigger re-renders
+  const [editorState, setEditorState] = useState({
+    text: '',
+    cursor: { row: 0, col: 0 },
+    lineCount: 1
+  });
+
+  const updateState = useCallback(() => {
+    setEditorState({
+      text: editor.text,
+      cursor: editor.getCursor(),
+      lineCount: editor.lineCount
+    });
+  }, [editor]);
 
   // Input history
   const historyRef = useRef<string[]>([]);
@@ -26,23 +38,23 @@ export const InputPrompt: React.FC<InputPromptProps> = ({ onSubmit }) => {
 
   // Slash-command menu
   const [menuActive, setMenuActive] = useState(false);
-  const [menuItems, setMenuItems] = useState<SlashCommand[]>([]);
   const [menuSelectedIdx, setMenuSelectedIdx] = useState(0);
 
-  const editor = editorRef.current;
+  const menuItems = useMemo(() => {
+    if (menuActive) {
+      return filterSlashCommands(SLASH_COMMANDS, editorState.text);
+    }
+    return [];
+  }, [menuActive, editorState.text]);
 
-  const syncMenu = useCallback(() => {
-    if (shouldShowSlashMenu(editor.text, editor.lineCount)) {
+  const syncMenu = useCallback((text: string, lineCount: number) => {
+    if (shouldShowSlashMenu(text, lineCount)) {
       setMenuActive(true);
-      const items = filterSlashCommands(SLASH_COMMANDS, editor.text);
-      setMenuItems(items);
-      setMenuSelectedIdx(prev => Math.min(prev, Math.max(0, items.length - 1)));
     } else {
       setMenuActive(false);
-      setMenuItems([]);
       setMenuSelectedIdx(0);
     }
-  }, [editor]);
+  }, []);
 
   const submit = useCallback((text: string) => {
     if (text.trim()) {
@@ -53,24 +65,21 @@ export const InputPrompt: React.FC<InputPromptProps> = ({ onSubmit }) => {
     histIdxRef.current = -1;
     savedDraftRef.current = '';
     setMenuActive(false);
-    setMenuItems([]);
     setMenuSelectedIdx(0);
-    rerender();
+    updateState();
     onSubmit(text);
-  }, [editor, onSubmit, rerender]);
+  }, [editor, onSubmit, updateState]);
 
   useInput((input, key) => {
     // Enter / Shift+Enter
-    if (key.return) {
+    if (key.return || input === '\r' || input === '\n') {
       if (key.shift) {
         setMenuActive(false);
         editor.newline();
-        syncMenu();
-        rerender();
+        updateState();
       } else if (menuActive && menuItems.length > 0) {
         submit(menuItems[menuSelectedIdx].name);
       } else {
-        setMenuActive(false);
         submit(editor.text);
       }
       return;
@@ -88,44 +97,51 @@ export const InputPrompt: React.FC<InputPromptProps> = ({ onSubmit }) => {
     if (key.escape) {
       if (menuActive) {
         setMenuActive(false);
-        rerender();
       }
       return;
     }
 
     // Backspace
-    if (key.backspace || key.delete) {
+    if (key.backspace) {
       editor.backspace();
-      syncMenu();
-      rerender();
+      syncMenu(editor.text, editor.lineCount);
+      updateState();
+      return;
+    }
+
+    // Delete (forward)
+    if (key.delete) {
+      editor.deleteForward();
+      syncMenu(editor.text, editor.lineCount);
+      updateState();
       return;
     }
 
     // Arrow keys
     if (key.leftArrow) {
       key.meta ? editor.moveWordLeft() : editor.moveLeft();
-      rerender();
+      updateState();
       return;
     }
     if (key.rightArrow) {
       key.meta ? editor.moveWordRight() : editor.moveRight();
-      rerender();
+      updateState();
       return;
     }
     if (key.upArrow) {
       if (menuActive && menuItems.length > 0) {
         setMenuSelectedIdx(prev => (prev - 1 + menuItems.length) % menuItems.length);
-      } else if (editor.lineCount > 1) {
+      } else if (editor.lineCount > 1 && editor.getCursor().row > 0) {
         editor.moveUp();
-        rerender();
+        updateState();
       } else {
         // History navigation
         if (histIdxRef.current === -1) savedDraftRef.current = editor.text;
         if (histIdxRef.current < historyRef.current.length - 1) {
           histIdxRef.current++;
           editor.setContent(historyRef.current[historyRef.current.length - 1 - histIdxRef.current]);
-          syncMenu();
-          rerender();
+          syncMenu(editor.text, editor.lineCount);
+          updateState();
         }
       }
       return;
@@ -133,60 +149,79 @@ export const InputPrompt: React.FC<InputPromptProps> = ({ onSubmit }) => {
     if (key.downArrow) {
       if (menuActive && menuItems.length > 0) {
         setMenuSelectedIdx(prev => (prev + 1) % menuItems.length);
-      } else if (editor.lineCount > 1) {
+      } else if (editor.lineCount > 1 && editor.getCursor().row < editor.lineCount - 1) {
         editor.moveDown();
-        rerender();
+        updateState();
       } else if (histIdxRef.current >= 0) {
         histIdxRef.current--;
         editor.setContent(
           histIdxRef.current < 0 ? savedDraftRef.current : historyRef.current[historyRef.current.length - 1 - histIdxRef.current],
         );
-        syncMenu();
-        rerender();
+        syncMenu(editor.text, editor.lineCount);
+        updateState();
       }
       return;
     }
 
     // Ctrl shortcuts
     if (key.ctrl) {
-      if (input === 'a') { editor.moveToLineStart(); rerender(); return; }
-      if (input === 'e') { editor.moveToLineEnd(); rerender(); return; }
-      if (input === 'u') { editor.deleteToLineStart(); syncMenu(); rerender(); return; }
-      if (input === 'k') { editor.deleteToLineEnd(); syncMenu(); rerender(); return; }
-      if (input === 'w') { editor.moveWordLeft(); editor.deleteToLineEnd(); syncMenu(); rerender(); return; }
+      if (input === 'a') { editor.moveToLineStart(); updateState(); return; }
+      if (input === 'e') { editor.moveToLineEnd(); updateState(); return; }
+      if (input === 'u') { editor.deleteToLineStart(); syncMenu(editor.text, editor.lineCount); updateState(); return; }
+      if (input === 'k') { editor.deleteToLineEnd(); syncMenu(editor.text, editor.lineCount); updateState(); return; }
+      // Ctrl+W: Delete word left
+      if (input === 'w') {
+        editor.moveWordLeft();
+        // This is a bit simplified, but better than before
+        editor.deleteToLineEnd();
+        syncMenu(editor.text, editor.lineCount);
+        updateState();
+        return;
+      }
       return;
     }
 
     // Printable characters
-    if (input && !key.meta) {
+    if (input && !key.meta && !key.ctrl) {
       for (const ch of input) {
         if (ch.charCodeAt(0) >= 32) editor.insert(ch);
       }
-      syncMenu();
-      rerender();
+      syncMenu(editor.text, editor.lineCount);
+      updateState();
     }
   });
 
-  // Render editor lines
-  const editorLines = editor.text.split('\n');
-  const { row: cursorRow, col: cursorCol } = editor.getCursor();
+  // Render editor lines with proper cursor
+  const editorLines = editorState.text.split('\n');
 
   return (
     <Box flexDirection="column">
-      {editorLines.map((line, i) => (
-        <Text key={`${renderKey}-line-${i}`}>
-          <Text color="green" bold>{i === 0 ? '❯ ' : '  '}</Text>
-          <Text>{line}</Text>
-          {i === cursorRow && <Text dimColor>{'█'}</Text>}
-        </Text>
-      ))}
+      {editorLines.map((line, i) => {
+        const isCursorRow = i === editorState.cursor.row;
+        const col = editorState.cursor.col;
+
+        return (
+          <Text key={`line-${i}`}>
+            <Text color="green" bold>{i === 0 ? '❯ ' : '  '}</Text>
+            {isCursorRow ? (
+              <>
+                <Text>{line.slice(0, col)}</Text>
+                <Text inverse>{line[col] || ' '}</Text>
+                <Text>{line.slice(col + 1)}</Text>
+              </>
+            ) : (
+              <Text>{line}</Text>
+            )}
+          </Text>
+        );
+      })}
 
       {menuActive && menuItems.length === 0 && (
         <Text dimColor>  No matching commands</Text>
       )}
       {menuActive && menuItems.map((item, i) => {
         const selected = i === menuSelectedIdx;
-        const selector = selected ? chalk.green.bold('❯') : chalk.dim(' ');
+        const selector = selected ? chalk.green.bold('❯') : ' ';
         const nameStr = (selected ? chalk.green.bold : chalk.white)(
           item.name.padEnd(CMD_NAME_WIDTH + 2),
         );

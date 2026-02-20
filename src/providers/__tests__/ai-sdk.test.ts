@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { generateText, streamText, tool, jsonSchema } from 'ai';
-import { createMockModel } from '../ai-sdk/mock';
-import { createModel } from '../ai-sdk/index';
+import { createMockModel } from '../ai-sdk/mock.js';
+import { createModel } from '../ai-sdk/index.js';
 
 describe('AI SDK - Mock Provider', () => {
   const model = createMockModel();

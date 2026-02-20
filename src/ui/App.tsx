@@ -398,12 +398,13 @@ export const App: React.FC<AppProps> = ({ agent, providerName, envVarCount, spin
         <Box flexDirection="column">
           {state.toolStatuses.filter(t => t.status === 'running').map((t, i) => (
             <Box key={i}>
-              <Text dimColor>  <Spinner label={t.name} /></Text>
+              <Text dimColor>  </Text>
+              <Spinner label={t.name} />
             </Box>
           ))}
           {state.toolStatuses.filter(t => t.status === 'running').length === 0 && state.spinnerText && (
             <Box>
-              <Text dimColor><Spinner label={state.spinnerText} /></Text>
+              <Spinner label={state.spinnerText} />
             </Box>
           )}
         </Box>

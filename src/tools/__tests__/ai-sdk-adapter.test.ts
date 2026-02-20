@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
-import { adaptTool, adaptTools } from '../ai-sdk-adapter';
-import type { Tool } from '../../types/tools';
+import { adaptTool, adaptTools } from '../ai-sdk-adapter.js';
+import type { Tool } from '../../types/tools.js';
 
 vi.mock('../../core/logger.js', () => ({
   logger: {
