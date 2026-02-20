@@ -15,7 +15,13 @@ export function useSpinner(
   useEffect(() => {
     const origStop = spinnerFns.stop;
     const origStart = spinnerFns.start;
-    spinnerFns.stop = () => { setSpinner(null); origStop(); };
-    spinnerFns.start = (text: string) => { setSpinner(text); origStart(text); };
+    spinnerFns.stop = () => {
+      setSpinner(null);
+      origStop();
+    };
+    spinnerFns.start = (text: string) => {
+      setSpinner(text);
+      origStart(text);
+    };
   }, [spinnerFns, setSpinner]);
 }

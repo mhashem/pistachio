@@ -15,7 +15,11 @@ export class CodebaseIndexer {
     this.generator = new RepoMapGenerator(parser);
   }
 
-  async index(workspaceRoot: string, files: string[], options: RepoMapOptions = {}): Promise<string> {
+  async index(
+    workspaceRoot: string,
+    files: string[],
+    options: RepoMapOptions = {},
+  ): Promise<string> {
     return this.generator.generate(workspaceRoot, files, options);
   }
 }

@@ -1,4 +1,4 @@
-import { ICodeParser, FileMap, RepoMapOptions } from '../../types/indexer.js';
+import { FileMap, ICodeParser, RepoMapOptions } from '../../types/indexer.js';
 import * as path from 'path';
 
 /**
@@ -7,22 +7,26 @@ import * as path from 'path';
 export class RepoMapGenerator {
   constructor(private parser: ICodeParser) {}
 
-  async generate(workspaceRoot: string, files: string[], options: RepoMapOptions = {}): Promise<string> {
+  async generate(
+    workspaceRoot: string,
+    files: string[],
+    options: RepoMapOptions = {},
+  ): Promise<string> {
     const fileMaps: FileMap[] = [];
 
     // 1. Parse all files and build dependency graph
     const graph: Record<string, string[]> = {};
-    
+
     for (const file of files) {
       try {
         const fullPath = path.isAbsolute(file) ? file : path.join(workspaceRoot, file);
-        const content = await import('fs/promises').then(fs => fs.readFile(fullPath, 'utf-8'));
-        
+        const content = await import('fs/promises').then((fs) => fs.readFile(fullPath, 'utf-8'));
+
         const symbols = await this.parser.parse(file, content);
         fileMaps.push({
           path: path.relative(workspaceRoot, fullPath),
           symbols,
-          rank: 0
+          rank: 0,
         });
 
         // Simple import extraction for ranking
@@ -55,7 +59,7 @@ export class RepoMapGenerator {
 
   private rankFiles(fileMaps: FileMap[], graph: Record<string, string[]>) {
     const incoming: Record<string, number> = {};
-    
+
     for (const file in graph) {
       for (const imp of graph[file]) {
         // Resolve simple relative imports

@@ -25,7 +25,10 @@ export const HitlConfirm: React.FC<HitlConfirmProps> = ({ toolName, message, onR
 
   return (
     <Box flexDirection="column">
-      <Text color="yellow">  {figures.warning}  {displayMessage}  <Text dimColor>[y/N]</Text></Text>
+      <Text color="yellow">
+        {' '}
+        {figures.warning} {displayMessage} <Text dimColor>[y/N]</Text>
+      </Text>
     </Box>
   );
 };

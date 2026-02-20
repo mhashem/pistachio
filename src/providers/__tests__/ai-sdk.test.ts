@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { generateText, streamText, tool, jsonSchema } from 'ai';
+import { generateText, jsonSchema, streamText, tool } from 'ai';
 import { createMockModel } from '../ai-sdk/mock.js';
 import { createModel } from '../ai-sdk/index.js';
 
@@ -33,9 +33,7 @@ describe('AI SDK - Mock Provider', () => {
   it('should work with messages array format', async () => {
     const result = await generateText({
       model,
-      messages: [
-        { role: 'user' as const, content: 'What is 2+2?' },
-      ],
+      messages: [{ role: 'user' as const, content: 'What is 2+2?' }],
     });
 
     expect(result.text).toBe('Mock response to: What is 2+2?');
@@ -93,12 +91,21 @@ describe('AI SDK - createModel factory', () => {
   });
 
   it('should create Anthropic model with API key (no network call)', () => {
-    const model = createModel({ provider: 'claude', apiKey: 'sk-ant-test', model: 'claude-opus-4-6' });
+    const model = createModel({
+      provider: 'claude',
+      apiKey: 'sk-ant-test',
+      model: 'claude-opus-4-6',
+    });
     expect(model).toBeDefined();
   });
 
   it('should create Gemini model with API key (no network call)', () => {
     const model = createModel({ provider: 'gemini', apiKey: 'test-key', model: 'gemini-1.5-pro' });
+    expect(model).toBeDefined();
+  });
+
+  it('should create Ollama model without API key', () => {
+    const model = createModel({ provider: 'ollama', model: 'llama3.2' });
     expect(model).toBeDefined();
   });
 });

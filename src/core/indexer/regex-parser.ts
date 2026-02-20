@@ -1,4 +1,4 @@
-import { ICodeParser, CodeSymbol } from '../../types/indexer.js';
+import { CodeSymbol, ICodeParser } from '../../types/indexer.js';
 
 /**
  * Fallback parser that uses Regex to extract symbols.
@@ -13,8 +13,14 @@ export class RegexParser implements ICodeParser {
       { re: /class\s+([a-zA-Z0-9_$]+)/g, kind: 'class' as const },
       { re: /interface\s+([a-zA-Z0-9_$]+)/g, kind: 'interface' as const },
       { re: /function\s+([a-zA-Z0-9_$]+)/g, kind: 'function' as const },
-      { re: /const\s+([a-zA-Z0-9_$]+)\s*=\s*(?:async\s*)?\([^)]*\)\s*=>/g, kind: 'function' as const },
-      { re: /(?:public|private|protected|async)?\s*([a-zA-Z0-9_$]+)\s*\([^)]*\)\s*[:{]/g, kind: 'method' as const },
+      {
+        re: /const\s+([a-zA-Z0-9_$]+)\s*=\s*(?:async\s*)?\([^)]*\)\s*=>/g,
+        kind: 'function' as const,
+      },
+      {
+        re: /(?:public|private|protected|async)?\s*([a-zA-Z0-9_$]+)\s*\([^)]*\)\s*[:{]/g,
+        kind: 'method' as const,
+      },
     ];
 
     const IGNORED_NAMES = new Set(['constructor', 'if', 'for', 'while', 'switch', 'catch']);
@@ -33,17 +39,17 @@ export class RegexParser implements ICodeParser {
           if (IGNORED_NAMES.has(name)) continue;
 
           // Check if we already found this symbol name on this line to prevent duplicates from overlapping regex
-          if (!lineSymbols.some(s => s.name === name)) {
+          if (!lineSymbols.some((s) => s.name === name)) {
             lineSymbols.push({
               name,
               kind,
               line: i + 1,
-              signature: line.replace('{', '').trim()
+              signature: line.replace('{', '').trim(),
             });
           }
         }
       }
-      
+
       symbols.push(...lineSymbols);
     }
 

@@ -1,5 +1,5 @@
 import React from 'react';
-import { Text, Box } from 'ink';
+import { Box, Text } from 'ink';
 
 interface SessionHeaderProps {
   providerName: string;
@@ -13,14 +13,24 @@ export const SessionHeader: React.FC<SessionHeaderProps> = ({ providerName, envV
 
   return (
     <Box flexDirection="column">
-      <Text dimColor>  ℹ Workspace: <Text>{displayCwd}</Text></Text>
-      <Text dimColor>  ℹ Provider:  <Text>{providerName}</Text></Text>
+      <Text dimColor>
+        {' '}
+        ℹ Workspace: <Text>{displayCwd}</Text>
+      </Text>
+      <Text dimColor>
+        {' '}
+        ℹ Provider: <Text>{providerName}</Text>
+      </Text>
       {envVarCount > 0 && (
         <Text dimColor>
-          {'  ℹ Env:       '}<Text>.env</Text>{' '}<Text dimColor>({envVarCount} var{envVarCount !== 1 ? 's' : ''} loaded)</Text>
+          {'  ℹ Env:       '}
+          <Text>.env</Text>{' '}
+          <Text dimColor>
+            ({envVarCount} var{envVarCount !== 1 ? 's' : ''} loaded)
+          </Text>
         </Text>
       )}
-      <Text dimColor>  ℹ /help for commands · Ctrl+C to exit</Text>
+      <Text dimColor> ℹ /help for commands · Ctrl+C to exit</Text>
       <Text>{''}</Text>
     </Box>
   );

@@ -27,7 +27,7 @@ export class ContextManager {
     // Generate file tree after loading other context
     const { tree, files } = await this.getFileTreeAndList(workspaceRoot);
     this.projectContext.fileTree = tree;
-    
+
     // Generate Repo Map
     this.projectContext.repoMap = await this.indexer.index(workspaceRoot, files);
   }

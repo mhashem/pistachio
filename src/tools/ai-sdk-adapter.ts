@@ -1,5 +1,5 @@
-import { tool, jsonSchema } from 'ai';
 import type { ToolSet } from 'ai';
+import { jsonSchema, tool } from 'ai';
 import type { Tool } from '../types/tools.js';
 import { logger } from '../core/logger.js';
 
@@ -8,11 +8,7 @@ import { logger } from '../core/logger.js';
  */
 const MAX_TOOL_OUTPUT = 20_000;
 
-export type HitlFn = (
-  toolName: string,
-  args: unknown,
-  message?: string,
-) => Promise<boolean>;
+export type HitlFn = (toolName: string, args: unknown, message?: string) => Promise<boolean>;
 
 export interface SpinnerFns {
   stop: () => void;
@@ -37,11 +33,7 @@ function truncateToolOutput(raw: unknown, toolName: string): string {
  * Preserves isSafe/HITL semantics via execute wrapper.
  * Preserves spinner management and output truncation.
  */
-export function adaptTool(
-  t: Tool,
-  hitlFn?: HitlFn,
-  spinnerFns?: SpinnerFns,
-) {
+export function adaptTool(t: Tool, hitlFn?: HitlFn, spinnerFns?: SpinnerFns) {
   return tool({
     description: t.description,
     inputSchema: jsonSchema(t.parameters) as any,
@@ -81,11 +73,7 @@ export function adaptTool(
 /**
  * Converts a map of Pistachio Tools into AI SDK tools record.
  */
-export function adaptTools(
-  tools: Tool[],
-  hitlFn?: HitlFn,
-  spinnerFns?: SpinnerFns,
-): ToolSet {
+export function adaptTools(tools: Tool[], hitlFn?: HitlFn, spinnerFns?: SpinnerFns): ToolSet {
   const result: ToolSet = {};
   for (const t of tools) {
     result[t.name] = adaptTool(t, hitlFn, spinnerFns) as any;

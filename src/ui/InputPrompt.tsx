@@ -1,13 +1,12 @@
-import React, { useRef, useState, useCallback, useMemo } from 'react';
+import React, { useCallback, useMemo, useRef, useState } from 'react';
 import { Box, Text, useInput } from 'ink';
 import chalk from 'chalk';
 import { LineEditor } from '../core/line-editor.js';
 import {
-  SLASH_COMMANDS,
   CMD_NAME_WIDTH,
   filterSlashCommands,
   shouldShowSlashMenu,
-  type SlashCommand,
+  SLASH_COMMANDS,
 } from '../core/slash-commands.js';
 
 interface InputPromptProps {
@@ -20,14 +19,14 @@ export const InputPrompt: React.FC<InputPromptProps> = ({ onSubmit }) => {
   const [editorState, setEditorState] = useState({
     text: '',
     cursor: { row: 0, col: 0 },
-    lineCount: 1
+    lineCount: 1,
   });
 
   const updateState = useCallback(() => {
     setEditorState({
       text: editor.text,
       cursor: editor.getCursor(),
-      lineCount: editor.lineCount
+      lineCount: editor.lineCount,
     });
   }, [editor]);
 
@@ -56,19 +55,22 @@ export const InputPrompt: React.FC<InputPromptProps> = ({ onSubmit }) => {
     }
   }, []);
 
-  const submit = useCallback((text: string) => {
-    if (text.trim()) {
-      historyRef.current.push(text);
-      if (historyRef.current.length > 100) historyRef.current.shift();
-    }
-    editor.reset();
-    histIdxRef.current = -1;
-    savedDraftRef.current = '';
-    setMenuActive(false);
-    setMenuSelectedIdx(0);
-    updateState();
-    onSubmit(text);
-  }, [editor, onSubmit, updateState]);
+  const submit = useCallback(
+    (text: string) => {
+      if (text.trim()) {
+        historyRef.current.push(text);
+        if (historyRef.current.length > 100) historyRef.current.shift();
+      }
+      editor.reset();
+      histIdxRef.current = -1;
+      savedDraftRef.current = '';
+      setMenuActive(false);
+      setMenuSelectedIdx(0);
+      updateState();
+      onSubmit(text);
+    },
+    [editor, onSubmit, updateState],
+  );
 
   useInput((input, key) => {
     // Enter / Shift+Enter
@@ -102,7 +104,7 @@ export const InputPrompt: React.FC<InputPromptProps> = ({ onSubmit }) => {
     }
 
     // Backspace
-    if (key.backspace) {
+    if (key.backspace || input === '\u007f' || input === '\b') {
       editor.backspace();
       syncMenu(editor.text, editor.lineCount);
       updateState();
@@ -130,7 +132,7 @@ export const InputPrompt: React.FC<InputPromptProps> = ({ onSubmit }) => {
     }
     if (key.upArrow) {
       if (menuActive && menuItems.length > 0) {
-        setMenuSelectedIdx(prev => (prev - 1 + menuItems.length) % menuItems.length);
+        setMenuSelectedIdx((prev) => (prev - 1 + menuItems.length) % menuItems.length);
       } else if (editor.lineCount > 1 && editor.getCursor().row > 0) {
         editor.moveUp();
         updateState();
@@ -148,14 +150,16 @@ export const InputPrompt: React.FC<InputPromptProps> = ({ onSubmit }) => {
     }
     if (key.downArrow) {
       if (menuActive && menuItems.length > 0) {
-        setMenuSelectedIdx(prev => (prev + 1) % menuItems.length);
+        setMenuSelectedIdx((prev) => (prev + 1) % menuItems.length);
       } else if (editor.lineCount > 1 && editor.getCursor().row < editor.lineCount - 1) {
         editor.moveDown();
         updateState();
       } else if (histIdxRef.current >= 0) {
         histIdxRef.current--;
         editor.setContent(
-          histIdxRef.current < 0 ? savedDraftRef.current : historyRef.current[historyRef.current.length - 1 - histIdxRef.current],
+          histIdxRef.current < 0
+            ? savedDraftRef.current
+            : historyRef.current[historyRef.current.length - 1 - histIdxRef.current],
         );
         syncMenu(editor.text, editor.lineCount);
         updateState();
@@ -165,10 +169,34 @@ export const InputPrompt: React.FC<InputPromptProps> = ({ onSubmit }) => {
 
     // Ctrl shortcuts
     if (key.ctrl) {
-      if (input === 'a') { editor.moveToLineStart(); updateState(); return; }
-      if (input === 'e') { editor.moveToLineEnd(); updateState(); return; }
-      if (input === 'u') { editor.deleteToLineStart(); syncMenu(editor.text, editor.lineCount); updateState(); return; }
-      if (input === 'k') { editor.deleteToLineEnd(); syncMenu(editor.text, editor.lineCount); updateState(); return; }
+      if (input === 'a') {
+        editor.moveToLineStart();
+        updateState();
+        return;
+      }
+      if (input === 'e') {
+        editor.moveToLineEnd();
+        updateState();
+        return;
+      }
+      if (input === 'd') {
+        editor.deleteForward();
+        syncMenu(editor.text, editor.lineCount);
+        updateState();
+        return;
+      }
+      if (input === 'u') {
+        editor.deleteToLineStart();
+        syncMenu(editor.text, editor.lineCount);
+        updateState();
+        return;
+      }
+      if (input === 'k') {
+        editor.deleteToLineEnd();
+        syncMenu(editor.text, editor.lineCount);
+        updateState();
+        return;
+      }
       // Ctrl+W: Delete word left
       if (input === 'w') {
         editor.moveWordLeft();
@@ -184,7 +212,7 @@ export const InputPrompt: React.FC<InputPromptProps> = ({ onSubmit }) => {
     // Printable characters
     if (input && !key.meta && !key.ctrl) {
       for (const ch of input) {
-        if (ch.charCodeAt(0) >= 32) editor.insert(ch);
+        if (ch.charCodeAt(0) >= 32 && ch.charCodeAt(0) !== 127) editor.insert(ch);
       }
       syncMenu(editor.text, editor.lineCount);
       updateState();
@@ -202,7 +230,9 @@ export const InputPrompt: React.FC<InputPromptProps> = ({ onSubmit }) => {
 
         return (
           <Text key={`line-${i}`}>
-            <Text color="green" bold>{i === 0 ? '❯ ' : '  '}</Text>
+            <Text color="green" bold>
+              {i === 0 ? '❯ ' : '  '}
+            </Text>
             {isCursorRow ? (
               <>
                 <Text>{line.slice(0, col)}</Text>
@@ -216,20 +246,23 @@ export const InputPrompt: React.FC<InputPromptProps> = ({ onSubmit }) => {
         );
       })}
 
-      {menuActive && menuItems.length === 0 && (
-        <Text dimColor>  No matching commands</Text>
-      )}
-      {menuActive && menuItems.map((item, i) => {
-        const selected = i === menuSelectedIdx;
-        const selector = selected ? chalk.green.bold('❯') : ' ';
-        const nameStr = (selected ? chalk.green.bold : chalk.white)(
-          item.name.padEnd(CMD_NAME_WIDTH + 2),
-        );
-        const descStr = chalk.dim(item.description);
-        return (
-          <Text key={item.name}>{'  '}{selector} {nameStr}{descStr}</Text>
-        );
-      })}
+      {menuActive && menuItems.length === 0 && <Text dimColor> No matching commands</Text>}
+      {menuActive &&
+        menuItems.map((item, i) => {
+          const selected = i === menuSelectedIdx;
+          const selector = selected ? chalk.green.bold('❯') : ' ';
+          const nameStr = (selected ? chalk.green.bold : chalk.white)(
+            item.name.padEnd(CMD_NAME_WIDTH + 2),
+          );
+          const descStr = chalk.dim(item.description);
+          return (
+            <Text key={item.name}>
+              {'  '}
+              {selector} {nameStr}
+              {descStr}
+            </Text>
+          );
+        })}
     </Box>
   );
 };

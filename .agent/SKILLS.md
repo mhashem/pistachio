@@ -90,8 +90,11 @@ Step-by-step guide for adding a new workspace tool to the agent's capabilities.
 4. **Register Tool**: In `src/cli.ts`, instantiate the tool and pass it to `registerToolWithFeedback`. This
    automatically integrates the `GlobalSpinner` stop/resume logic.
 5. **Test**: Create a unit test in `src/tools/__tests__/` to verify the tool's execution and error handling.
-6. **Output truncation is automatic**: `AgentCore.truncateToolOutput()` caps results at 20k chars — no need to truncate inside the tool.
-7. **For FS tools**: always call `validatePath()` from `file-system.ts`. For search tools that walk the workspace, load `.gitignore` via the `ignore` library and add `BLOCKED_RELATIVE_PATHS` (`.agent/logs`, `.agent/sessions`) to the ignore list.
+6. **Output truncation is automatic**: `AgentCore.truncateToolOutput()` caps results at 20k chars — no need to truncate
+   inside the tool.
+7. **For FS tools**: always call `validatePath()` from `file-system.ts`. For search tools that walk the workspace, load
+   `.gitignore` via the `ignore` library and add `BLOCKED_RELATIVE_PATHS` (`.agent/logs`, `.agent/sessions`) to the
+   ignore list.
 
 ---
 

@@ -19,7 +19,7 @@ pistachio config set …  → configure provider / key
 pistachio --help        → full command reference
 ```
 
-**Current version:** `0.1.10`
+**Current version:** `0.1.13`
 **Version scheme:** `0.MINOR.PATCH` — patch bumps each sprint.
 **Test suite:** `npm test` → 68 tests / 7 suites, all green.
 **Build:** `node_modules/.bin/tsc && chmod +x dist/cli.js`
@@ -48,16 +48,16 @@ All project knowledge lives under `.agent/`. Read in this order on any new sessi
 
 ### Quick-reference: which file answers which question
 
-| Question | File |
-|---|---|
-| What should I work on next? | `PLAN.md` → Sprint 6 table |
-| What is already built? | `FEATURES.md` |
-| Why does X work the way it does? | `CHANGE_LOG.md` (version entries) |
-| What bugs exist / were fixed? | `BUGS.md` |
-| How is the code structured? | `ARCHITECTURE.md` |
-| What coding conventions must I follow? | `CODING_GUIDELINES.md` |
-| What skill should I follow for this task? | `SKILLS.md` |
-| How should Pistachio behave and communicate? | `AGENT_PERSONA.md` |
+| Question                                     | File                              |
+|----------------------------------------------|-----------------------------------|
+| What should I work on next?                  | `PLAN.md` → Sprint 6 table        |
+| What is already built?                       | `FEATURES.md`                     |
+| Why does X work the way it does?             | `CHANGE_LOG.md` (version entries) |
+| What bugs exist / were fixed?                | `BUGS.md`                         |
+| How is the code structured?                  | `ARCHITECTURE.md`                 |
+| What coding conventions must I follow?       | `CODING_GUIDELINES.md`            |
+| What skill should I follow for this task?    | `SKILLS.md`                       |
+| How should Pistachio behave and communicate? | `AGENT_PERSONA.md`                |
 
 ---
 
@@ -95,14 +95,14 @@ src/
 
 All phases 1–6 are **complete**. The project is production-ready.
 
-| Phase | Status | Key deliverables |
-|---|---|---|
-| 1 Foundation | ✅ | LLM-agnostic providers, config, file-only logging, tests |
-| 2 UX/UI | ✅ | Streaming, markdown, banner, GlobalSpinner, error display |
-| 3 Context | ✅ | Token sliding window, workspace indexer, skill parser |
-| 4 Safety | ✅ | HITL, path sandbox, tool iteration cap, tool_calls ordering |
-| 5 Distribution | ✅ | Onboarding wizard, /settings, web_fetch, ClaudeProvider |
-| 6 Power Features | ✅ | @file/@url, Shift+Enter, /export, /resume, LineEditor |
+| Phase            | Status | Key deliverables                                            |
+|------------------|--------|-------------------------------------------------------------|
+| 1 Foundation     | ✅      | LLM-agnostic providers, config, file-only logging, tests    |
+| 2 UX/UI          | ✅      | Streaming, markdown, banner, GlobalSpinner, error display   |
+| 3 Context        | ✅      | Token sliding window, workspace indexer, skill parser       |
+| 4 Safety         | ✅      | HITL, path sandbox, tool iteration cap, tool_calls ordering |
+| 5 Distribution   | ✅      | Onboarding wizard, /settings, web_fetch, ClaudeProvider     |
+| 6 Power Features | ✅      | @file/@url, Shift+Enter, /export, /resume, LineEditor       |
 
 **Sprint 6 is next.** See `PLAN.md` → Sprint 6 table.
 
@@ -126,18 +126,23 @@ All phases 1–6 are **complete**. The project is production-ready.
 ```
 
 ### Version bumping rule
+
 - Patch (`0.2.X`) bumps **every sprint**
 - Minor (`0.X.0`) bumps on a major architectural overhaul
 - Always update **both** `package.json` and the `VERSION` constant in `src/cli.ts`
 
 ### Logging changes
+
 Every change is logged to `CHANGE_LOG.md` with:
+
 - Version + date header
 - Before / after description
 - Code snippets where the change is non-obvious
 
 ### Bug workflow
+
 If a bug is found:
+
 1. Document it in `BUGS.md` with: date, severity, symptoms, root cause, fix
 2. Write a failing test that demonstrates the bug (RED)
 3. Fix the code → test goes GREEN
@@ -148,22 +153,30 @@ If a bug is found:
 ## 6. Critical Rules — Do Not Break These
 
 ### Architecture
+
 - **Hexagonal**: `core/` knows nothing about `cli.ts`. `cli.ts` orchestrates everything.
 - **No `any`**: use `unknown` + type guards. The only exception is the `Tool` interface's `execute(args: any)` boundary.
-- **No console in logger**: `logger` is file-only. All terminal output goes through `chalk` / `ora` / `process.stdout.write` in `cli.ts`.
+- **No console in logger**: `logger` is file-only. All terminal output goes through `chalk` / `ora` /
+  `process.stdout.write` in `cli.ts`.
 
 ### Safety
+
 - **Path sandbox**: all FS tools call `validatePath()`. Never bypass it.
-- **Blocked paths**: `.agent/logs/` and `.agent/sessions/` are in `BLOCKED_RELATIVE_PATHS`. The agent must never read its own logs (creates infinite loops — see BUG-008).
+- **Blocked paths**: `.agent/logs/` and `.agent/sessions/` are in `BLOCKED_RELATIVE_PATHS`. The agent must never read
+  its own logs (creates infinite loops — see BUG-008).
 - **HITL**: `isSafe=false` tools must call `hitlConfirm()`. Never skip it.
 - **Tool iterations**: `MAX_TOOL_ITERATIONS = 10`. Never raise it without discussion.
 
 ### CLI input (raw mode)
-- **Never** re-introduce `readline.createInterface` for user input. The ANSI-code cursor bug (BUG-010, BUG-011) cannot be fixed in readline's cooked mode.
+
+- **Never** re-introduce `readline.createInterface` for user input. The ANSI-code cursor bug (BUG-010, BUG-011) cannot
+  be fixed in readline's cooked mode.
 - Input uses `process.stdin.setRawMode(true)` + `LineEditor`. See `CHANGE_LOG.md → v0.1.2`.
-- Inquirer (`/settings`, `/resume`, onboarding) is called **only** when raw mode is OFF (i.e., after `collectInput()` has returned). No `rl.pause()/resume()` needed.
+- Inquirer (`/settings`, `/resume`, onboarding) is called **only** when raw mode is OFF (i.e., after `collectInput()`
+  has returned). No `rl.pause()/resume()` needed.
 
 ### Tool registration pattern
+
 ```typescript
 registerToolWithFeedback(new SomeTool());
 // This wraps execute() with GlobalSpinner stop/resume automatically.
@@ -171,6 +184,7 @@ registerToolWithFeedback(new SomeTool());
 ```
 
 ### Spinner pattern
+
 ```typescript
 // In registerToolWithFeedback (auto): globalSpinner.stop() → tool spinner → globalSpinner.start()
 // In cli.ts streaming path: globalSpinner.start('Thinking...')
@@ -178,15 +192,20 @@ registerToolWithFeedback(new SomeTool());
 ```
 
 ### Message ordering
+
 Every `blockingResponse` that returns `toolCalls` must be followed immediately by:
+
 ```typescript
 this.messages.push({ role: 'assistant', content: '', tool_calls: response.toolCalls });
 // THEN push tool results
 ```
+
 This satisfies OpenAI/Gemini/Claude's spec (BUG-006 root cause).
 
 ### Token pruning
-`TokenManager.pruneMessages()` uses **atomic group pruning**: `assistant(tool_calls)` + all following `tool` messages = one indivisible unit. Never separate them (recreates BUG-006).
+
+`TokenManager.pruneMessages()` uses **atomic group pruning**: `assistant(tool_calls)` + all following `tool` messages =
+one indivisible unit. Never separate them (recreates BUG-006).
 
 ---
 
@@ -219,12 +238,12 @@ tail -f .agent/logs/debug.log
 
 ## 8. Provider Setup
 
-| Provider | Env var | Config command |
-|---|---|---|
-| Gemini | `GEMINI_API_KEY` | `pistachio config set apiKey <key>` |
-| OpenAI | `OPENAI_API_KEY` | `pistachio config set apiKey <key>` |
-| Claude | `ANTHROPIC_API_KEY` | `pistachio config set apiKey <key>` |
-| Mock | — | `pistachio config set provider mock` |
+| Provider | Env var             | Config command                       |
+|----------|---------------------|--------------------------------------|
+| Gemini   | `GEMINI_API_KEY`    | `pistachio config set apiKey <key>`  |
+| OpenAI   | `OPENAI_API_KEY`    | `pistachio config set apiKey <key>`  |
+| Claude   | `ANTHROPIC_API_KEY` | `pistachio config set apiKey <key>`  |
+| Mock     | —                   | `pistachio config set provider mock` |
 
 Custom Gemini endpoint: set `GEMINI_HOST` + `ALLOW_INSECURE_TLS=true` if needed.
 Config is persisted at `~/.config/pistachio/config.json` via `conf`.
@@ -233,32 +252,32 @@ Config is persisted at `~/.config/pistachio/config.json` via `conf`.
 
 ## 9. In-Session Commands
 
-| Command | What it does |
-|---|---|
-| `/help` | List all commands + keyboard tips |
-| `/clear` | Clear terminal, reprint banner |
-| `/history` | Last 10 turns with timestamps |
-| `/settings` | Interactive provider / model / auto-confirm toggle |
-| `/export` | Save `.agent/sessions/session-TIMESTAMP.{md,json}` |
-| `/resume` | Load a previously exported session |
-| `exit` / `quit` | End session |
+| Command         | What it does                                       |
+|-----------------|----------------------------------------------------|
+| `/help`         | List all commands + keyboard tips                  |
+| `/clear`        | Clear terminal, reprint banner                     |
+| `/history`      | Last 10 turns with timestamps                      |
+| `/settings`     | Interactive provider / model / auto-confirm toggle |
+| `/export`       | Save `.agent/sessions/session-TIMESTAMP.{md,json}` |
+| `/resume`       | Load a previously exported session                 |
+| `exit` / `quit` | End session                                        |
 
 **Keyboard shortcuts in input:**
 
-| Key | Action |
-|---|---|
-| `Enter` | Submit |
-| `Shift+Enter` | New line |
-| `⌦ Delete` | Forward-delete at cursor |
-| `← →` | Cursor left / right |
-| `↑ ↓` | History (single-line) or row movement (multi-line) |
-| `Alt+← / Alt+→` | Word jump |
-| `Home` / `Ctrl+A` | Line start |
-| `End` / `Ctrl+E` | Line end |
-| `Ctrl+U` | Delete to line start |
-| `Ctrl+K` | Delete to line end |
-| `@path/to/file` | Inline file content in message |
-| `@https://...` | Inline URL content in message |
+| Key               | Action                                             |
+|-------------------|----------------------------------------------------|
+| `Enter`           | Submit                                             |
+| `Shift+Enter`     | New line                                           |
+| `⌦ Delete`        | Forward-delete at cursor                           |
+| `← →`             | Cursor left / right                                |
+| `↑ ↓`             | History (single-line) or row movement (multi-line) |
+| `Alt+← / Alt+→`   | Word jump                                          |
+| `Home` / `Ctrl+A` | Line start                                         |
+| `End` / `Ctrl+E`  | Line end                                           |
+| `Ctrl+U`          | Delete to line start                               |
+| `Ctrl+K`          | Delete to line end                                 |
+| `@path/to/file`   | Inline file content in message                     |
+| `@https://...`    | Inline URL content in message                      |
 
 ---
 
@@ -287,19 +306,19 @@ Total: 68 tests / 7 suites — run with: npm test
 
 All 11 bugs are fully documented in `BUGS.md`.
 
-| ID | Summary | Fixed in |
-|---|---|---|
+| ID      | Summary                                                                      | Fixed in |
+|---------|------------------------------------------------------------------------------|----------|
 | BUG-001 | 4 pre-session incidents (duplicate cmd, chmod, vitest dist, marked renderer) | pre-v1.4 |
-| BUG-002 | `marked@11.3.0` in lock file blocked `npm install` | v1.4.0 |
-| BUG-003 | Recursive `chatLoop` stack growth | v0.2.4 |
-| BUG-004 | Concurrent `ora` spinners garbled TTY | v0.2.4 |
-| BUG-005 | Winston JSON timestamps printed to terminal | v0.2.5 |
-| BUG-006 | OpenAI 400: tool messages without preceding tool_calls | v0.2.7 |
-| BUG-007 | `ERR_USE_AFTER_CLOSE` from inquirer HITL | v0.2.8 |
-| BUG-008 | Infinite hang: LLM read debug log, log grew, LLM read again | v0.2.8 |
-| BUG-009 | Vitest timeout on tiktoken with repetitive string | v0.1.1 |
-| BUG-010 | Delete key removed wrong character (ANSI cursor tracking) | v0.1.2 |
-| BUG-011 | Right arrow desynced cursor (same root cause as BUG-010) | v0.1.2 |
+| BUG-002 | `marked@11.3.0` in lock file blocked `npm install`                           | v1.4.0   |
+| BUG-003 | Recursive `chatLoop` stack growth                                            | v0.2.4   |
+| BUG-004 | Concurrent `ora` spinners garbled TTY                                        | v0.2.4   |
+| BUG-005 | Winston JSON timestamps printed to terminal                                  | v0.2.5   |
+| BUG-006 | OpenAI 400: tool messages without preceding tool_calls                       | v0.2.7   |
+| BUG-007 | `ERR_USE_AFTER_CLOSE` from inquirer HITL                                     | v0.2.8   |
+| BUG-008 | Infinite hang: LLM read debug log, log grew, LLM read again                  | v0.2.8   |
+| BUG-009 | Vitest timeout on tiktoken with repetitive string                            | v0.1.1  |
+| BUG-010 | Delete key removed wrong character (ANSI cursor tracking)                    | v0.1.2  |
+| BUG-011 | Right arrow desynced cursor (same root cause as BUG-010)                     | v0.1.2  |
 
 ---
 
@@ -307,13 +326,14 @@ All 11 bugs are fully documented in `BUGS.md`.
 
 From `PLAN.md`:
 
-| # | Item | Priority |
-|---|---|---|
-| 1 | Plugin system — load custom tools from `.agent/tools/` | Medium |
-| 2 | `@mention` auto-complete (Tab to list files/URLs) | Medium |
-| 3 | Conversation branching / fork | Low |
+| # | Item                                                   | Priority |
+|---|--------------------------------------------------------|----------|
+| 1 | Plugin system — load custom tools from `.agent/tools/` | Medium   |
+| 2 | `@mention` auto-complete (Tab to list files/URLs)      | Medium   |
+| 3 | Conversation branching / fork                          | Low      |
 
 Before starting Sprint 6:
+
 1. Run `npm test` — confirm 68 tests green
 2. Run `node_modules/.bin/tsc` — confirm clean compile
 3. Re-read `FEATURES.md` to avoid re-implementing anything

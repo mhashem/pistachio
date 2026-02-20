@@ -12,12 +12,12 @@ export interface SlashCommand {
 
 /** All available in-session slash commands, in display order. */
 export const SLASH_COMMANDS: ReadonlyArray<SlashCommand> = [
-  {name: '/clear',    description: 'Clear the terminal'},
-  {name: '/export',   description: 'Save session to .agent/sessions/'},
-  {name: '/help',     description: 'Show available commands'},
-  {name: '/history',  description: 'Show conversation history'},
-  {name: '/resume',   description: 'Load a previous session'},
-  {name: '/settings', description: 'Change provider, model, or preferences'},
+  { name: '/clear', description: 'Clear the terminal' },
+  { name: '/export', description: 'Save session to .agent/sessions/' },
+  { name: '/help', description: 'Show available commands' },
+  { name: '/history', description: 'Show conversation history' },
+  { name: '/resume', description: 'Load a previous session' },
+  { name: '/settings', description: 'Change provider, model, or preferences' },
 ];
 
 /** Visual width of the widest command name — used to align descriptions. */
@@ -34,9 +34,7 @@ export function filterSlashCommands(
   commands: ReadonlyArray<SlashCommand>,
   prefix: string,
 ): SlashCommand[] {
-  return commands.filter((cmd) =>
-    cmd.name.startsWith(prefix.toLowerCase()),
-  ) as SlashCommand[];
+  return commands.filter((cmd) => cmd.name.startsWith(prefix.toLowerCase())) as SlashCommand[];
 }
 
 /**

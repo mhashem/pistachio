@@ -9,38 +9,38 @@ Updated at the end of every sprint.
 
 ## Phase 1: Foundation ✅
 
-| Feature                    | Detail                                                                                                                                              |
-|----------------------------|-----------------------------------------------------------------------------------------------------------------------------------------------------|
-| **Vercel AI SDK** (`ai@^6`) | Unified provider layer via `@ai-sdk/openai`, `@ai-sdk/anthropic`, `@ai-sdk/google`; wire-format handled internally |
-| `createModel()` factory    | Single function creates any provider's `LanguageModel`; no hand-rolled adapters                                                                      |
-| `AgentCoreV2`              | Uses `generateText()` / `streamText()` with `stopWhen: stepCountIs(10)` for automatic tool loop                                                     |
-| AI SDK tool adapter        | `adaptTools()` converts Pistachio `Tool[]` → AI SDK `ToolSet` with HITL, spinner, and truncation preserved                                          |
-| Persistent config          | `conf` store at `~/.config/pistachio/config.json`; keys: `apiKey`, `model`, `provider`, `theme`, `autoConfirmTools`, `allowInsecureTLS`, `proxy` |
-| File-only logging          | `winston` → `.agent/logs/debug.log`; 5 MB / 5 files rotation; **zero** console output                                                               |
-| Error display              | `isAuthError` + `displayError`; auth errors → actionable fix hint; others → 160-char truncation + log pointer                                       |
-| Unit tests                 | 142 tests across 10 suites (`AgentCoreV2`, `TokenManager`, `AI SDK providers`, `AI SDK adapter`, `FileSystem`, `Search`, `Web`, `LineEditor`, `SlashCommands`, `InputPrompt`) |
+| Feature                     | Detail                                                                                                                                                                        |
+|-----------------------------|-------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
+| **Vercel AI SDK** (`ai@^6`) | Unified provider layer via `@ai-sdk/openai`, `@ai-sdk/anthropic`, `@ai-sdk/google`; wire-format handled internally                                                            |
+| `createModel()` factory     | Single function creates any provider's `LanguageModel`; no hand-rolled adapters                                                                                               |
+| `AgentCoreV2`               | Uses `generateText()` / `streamText()` with `stopWhen: stepCountIs(10)` for automatic tool loop                                                                               |
+| AI SDK tool adapter         | `adaptTools()` converts Pistachio `Tool[]` → AI SDK `ToolSet` with HITL, spinner, and truncation preserved                                                                    |
+| Persistent config           | `conf` store at `~/.config/pistachio/config.json`; keys: `apiKey`, `model`, `provider`, `theme`, `autoConfirmTools`, `allowInsecureTLS`, `proxy`                           |
+| File-only logging           | `winston` → `.agent/logs/debug.log`; 5 MB / 5 files rotation; **zero** console output                                                                                         |
+| Error display               | `isAuthError` + `displayError`; auth errors → actionable fix hint; others → 160-char truncation + log pointer                                                                 |
+| Unit tests                  | 142 tests across 10 suites (`AgentCoreV2`, `TokenManager`, `AI SDK providers`, `AI SDK adapter`, `FileSystem`, `Search`, `Web`, `LineEditor`, `SlashCommands`, `InputPrompt`) |
 
 ---
 
 ## Phase 2: UX/UI ✅ (Ink Migration v0.1.6, Refactor v0.1.7)
 
-| Feature                   | Detail                                                                                                  |
-|---------------------------|---------------------------------------------------------------------------------------------------------|
-| **Ink rendering**         | React for CLI via `ink@^6` + `react@^19`; declarative components replace all manual ANSI/cursor control |
-| **Component architecture**| `src/ui/` — `App.tsx` (root state machine), `Banner.tsx`, `SessionHeader.tsx`, `InputPrompt.tsx`, `HitlConfirm.tsx`, `Onboarding.tsx`, `hooks/useSpinner.ts` |
-| **`useReducer` state machine** | `AppPhase`: `onboarding` → `idle` → `running` → `hitl` → `error`; single source of truth        |
-| Streaming                 | Token-by-token via `streamChat`; chunks collected in React state; `✦ Pistachio` header on first chunk   |
-| Markdown rendering        | `marked` + `marked-terminal`; code blocks, bold, lists, blockquotes                                     |
-| Gradient banner           | `<Banner />` component; Slant ASCII + green/red gradient (`figlet`, `gradient-string`)                  |
-| Tool status               | Callback-based `ToolStatusFns` bridge → React state; tick/cross rendered in `<Static>` list             |
-| Spinner                   | `@inkjs/ui` `<Spinner>` component; `useSpinner` hook bridges `SpinnerFns` → React dispatch             |
-| Input                     | `<InputPrompt />` — **Refactored in v0.1.7**; proper mid-line cursor rendering; `useState` state sync; 100-entry history; shortcuts; Shift+Enter |
-| Slash-command menu        | Inline in `<InputPrompt />`; reuses `slash-commands.ts` filter logic; arrow nav, Enter/Tab select       |
-| Session header            | `<SessionHeader />` — workspace, provider, `.env` var count                                             |
-| Response footer           | `Worked for Xs` timing rendered in `<Static>` after each turn                                           |
-| HITL confirmation         | `<HitlConfirm />` component; `useInput` single-keypress y/N; promise resolved via `HitlFns` bridge     |
-| Dotenv                    | `{ quiet: true }` suppresses dotenv output; var count shown in session header                           |
-| UI Tests                  | `InputPrompt.test.tsx` achieving high coverage of key input and menu logic                               |
+| Feature                        | Detail                                                                                                                                                       |
+|--------------------------------|--------------------------------------------------------------------------------------------------------------------------------------------------------------|
+| **Ink rendering**              | React for CLI via `ink@^6` + `react@^19`; declarative components replace all manual ANSI/cursor control                                                      |
+| **Component architecture**     | `src/ui/` — `App.tsx` (root state machine), `Banner.tsx`, `SessionHeader.tsx`, `InputPrompt.tsx`, `HitlConfirm.tsx`, `Onboarding.tsx`, `hooks/useSpinner.ts` |
+| **`useReducer` state machine** | `AppPhase`: `onboarding` → `idle` → `running` → `hitl` → `error`; single source of truth                                                                     |
+| Streaming                      | Token-by-token via `streamChat`; chunks collected in React state; `✦ Pistachio` header on first chunk                                                        |
+| Markdown rendering             | `marked` + `marked-terminal`; code blocks, bold, lists, blockquotes                                                                                          |
+| Gradient banner                | `<Banner />` component; Slant ASCII + green/red gradient (`figlet`, `gradient-string`)                                                                       |
+| Tool status                    | Callback-based `ToolStatusFns` bridge → React state; tick/cross rendered in `<Static>` list                                                                  |
+| Spinner                        | `@inkjs/ui` `<Spinner>` component; `useSpinner` hook bridges `SpinnerFns` → React dispatch                                                                   |
+| Input                          | `<InputPrompt />` — **Refactored in v0.1.7**; proper mid-line cursor rendering; `useState` state sync; 100-entry history; shortcuts; Shift+Enter             |
+| Slash-command menu             | Inline in `<InputPrompt />`; reuses `slash-commands.ts` filter logic; arrow nav, Enter/Tab select                                                            |
+| Session header                 | `<SessionHeader />` — workspace, provider, `.env` var count                                                                                                  |
+| Response footer                | `Worked for Xs` timing rendered in `<Static>` after each turn                                                                                                |
+| HITL confirmation              | `<HitlConfirm />` component; `useInput` single-keypress y/N; promise resolved via `HitlFns` bridge                                                           |
+| Dotenv                         | `{ quiet: true }` suppresses dotenv output; var count shown in session header                                                                                |
+| UI Tests                       | `InputPrompt.test.tsx` achieving high coverage of key input and menu logic                                                                                   |
 
 ---
 
@@ -57,57 +57,57 @@ Updated at the end of every sprint.
 
 ## Phase 4: Safety & Security ✅
 
-| Feature                | Detail                                                                                             |
-|------------------------|----------------------------------------------------------------------------------------------------|
-| HITL                   | `isSafe=false` tools → `<HitlConfirm />` Ink component; single-keypress y/N via `useInput`        |
-| Path sandboxing        | `validatePath()` enforces `process.cwd()` boundary; rejects `../../` traversal                     |
-| Blocked internal paths | `.agent/logs/` and `.agent/sessions/` blocked from all FS tools to prevent read-loops              |
-| Tool iteration cap     | `stopWhen: stepCountIs(10)` in AI SDK `generateText`/`streamText`; breaks infinite loops           |
-| Tool call ordering     | Handled internally by AI SDK — no manual message ordering needed                                   |
+| Feature                | Detail                                                                                     |
+|------------------------|--------------------------------------------------------------------------------------------|
+| HITL                   | `isSafe=false` tools → `<HitlConfirm />` Ink component; single-keypress y/N via `useInput` |
+| Path sandboxing        | `validatePath()` enforces `process.cwd()` boundary; rejects `../../` traversal             |
+| Blocked internal paths | `.agent/logs/` and `.agent/sessions/` blocked from all FS tools to prevent read-loops      |
+| Tool iteration cap     | `stopWhen: stepCountIs(10)` in AI SDK `generateText`/`streamText`; breaks infinite loops   |
+| Tool call ordering     | Handled internally by AI SDK — no manual message ordering needed                           |
 
 **Available tools:**
 
-| Tool                | Safe | Notes                                                  |
-|---------------------|------|--------------------------------------------------------|
-| `read_file`         | ✅    | sandboxed, `.agent/logs/` + `.agent/sessions/` blocked |
-| `write_file`        | HITL | sandboxed; **creates missing parent directories** (BUG-013) |
-| `list_directory`    | ✅    | sandboxed, blocked paths excluded                      |
-| `run_shell_command` | HITL | confirm shows exact command                            |
-| `web_fetch`         | ✅    | https/http; 5 redirects; 50k truncation; 15s timeout   |
+| Tool                | Safe | Notes                                                              |
+|---------------------|------|--------------------------------------------------------------------|
+| `read_file`         | ✅    | sandboxed, `.agent/logs/` + `.agent/sessions/` blocked             |
+| `write_file`        | HITL | sandboxed; **creates missing parent directories** (BUG-013)        |
+| `list_directory`    | ✅    | sandboxed, blocked paths excluded                                  |
+| `run_shell_command` | HITL | confirm shows exact command                                        |
+| `web_fetch`         | ✅    | https/http; 5 redirects; 50k truncation; 15s timeout               |
 | `search_files`      | ✅    | regex grep; `file:line:content`; .gitignore-aware; max 100 results |
-| `find_files`        | ✅    | glob discovery (`**/*.ts`); .gitignore-aware; max 500 results |
-| `patch_file`        | HITL | exact find/replace; **creates missing parent directories** |
-| `get_file_info`     | ✅    | stat + line count; use before reading large files |
-| `create_directory`  | HITL | mkdir -p within workspace |
-| `move_file`         | HITL | rename/move; creates destination parents |
-| `delete_file`       | HITL | files only; refuses directories |
+| `find_files`        | ✅    | glob discovery (`**/*.ts`); .gitignore-aware; max 500 results      |
+| `patch_file`        | HITL | exact find/replace; **creates missing parent directories**         |
+| `get_file_info`     | ✅    | stat + line count; use before reading large files                  |
+| `create_directory`  | HITL | mkdir -p within workspace                                          |
+| `move_file`         | HITL | rename/move; creates destination parents                           |
+| `delete_file`       | HITL | files only; refuses directories                                    |
 
 ---
 
 ## Phase 5: Distribution & Polish ✅
 
-| Feature              | Detail                                                                                                     |
-|----------------------|------------------------------------------------------------------------------------------------------------|
+| Feature              | Detail                                                                                                                        |
+|----------------------|-------------------------------------------------------------------------------------------------------------------------------|
 | First-run onboarding | `<Onboarding />` Ink component; `needsOnboarding()` detects missing key; provider select + masked key input → saved to `conf` |
-| `/settings` command  | In-session menu (provider, model, auto-confirm); planned for Ink `<SettingsMenu />` component              |
-| `/export` command    | Saves session to `.agent/sessions/session-TIMESTAMP.md` + `.json` sidecar; markdown with metadata table    |
-| `/history` command   | Last 10 turns with HH:MM timestamps and 120-char previews                                                  |
-| `/clear` command     | Clears terminal and reprints banner                                                                        |
-| `/help` command      | Lists all commands + tips for `\` continuation and `@file`                                                 |
+| `/settings` command  | In-session menu (provider, model, auto-confirm); planned for Ink `<SettingsMenu />` component                                 |
+| `/export` command    | Saves session to `.agent/sessions/session-TIMESTAMP.md` + `.json` sidecar; markdown with metadata table                       |
+| `/history` command   | Last 10 turns with HH:MM timestamps and 120-char previews                                                                     |
+| `/clear` command     | Clears terminal and reprints banner                                                                                           |
+| `/help` command      | Lists all commands + tips for `\` continuation and `@file`                                                                    |
 
 ---
 
 ## Phase 6: Power Features ✅ (Sprints 3–4)
 
-| Feature                   | Detail                                                                                                           |
-|---------------------------|------------------------------------------------------------------------------------------------------------------|
-| `@file` mention           | `@src/foo.ts` inlines file as fenced code block; sandboxed + 50k truncation; `↳ loaded:` indicator               |
-| `@url` mention            | `@https://...` fetches URL and inlines content; same 50k truncation; `↳ fetched:` indicator                      |
-| Multi-line input          | **Shift+Enter** inserts newline in buffer; Enter submits; `LineEditor` manages multi-row state                   |
-| `/export`                 | Saves `.agent/sessions/session-TIMESTAMP.md` + `.json` sidecar; sidecar contains full `Message[]` for resume     |
-| `/resume`                 | Lists `.agent/sessions/*.json`; restores `agent.messages` + `conversationHistory`; uses `rl.pause/resume`        |
-| Tool output truncation    | `MAX_TOOL_OUTPUT = 20,000` chars; applied in AI SDK tool adapter `truncateToolOutput()` wrapper                  |
-| `AgentCoreV2.loadHistory()` | Converts legacy `Message[]` → `ModelMessage[]` and restores conversation; used by `/resume`                    |
+| Feature                     | Detail                                                                                                       |
+|-----------------------------|--------------------------------------------------------------------------------------------------------------|
+| `@file` mention             | `@src/foo.ts` inlines file as fenced code block; sandboxed + 50k truncation; `↳ loaded:` indicator           |
+| `@url` mention              | `@https://...` fetches URL and inlines content; same 50k truncation; `↳ fetched:` indicator                  |
+| Multi-line input            | **Shift+Enter** inserts newline in buffer; Enter submits; `LineEditor` manages multi-row state               |
+| `/export`                   | Saves `.agent/sessions/session-TIMESTAMP.md` + `.json` sidecar; sidecar contains full `Message[]` for resume |
+| `/resume`                   | Lists `.agent/sessions/*.json`; restores `agent.messages` + `conversationHistory`; uses `rl.pause/resume`    |
+| Tool output truncation      | `MAX_TOOL_OUTPUT = 20,000` chars; applied in AI SDK tool adapter `truncateToolOutput()` wrapper              |
+| `AgentCoreV2.loadHistory()` | Converts legacy `Message[]` → `ModelMessage[]` and restores conversation; used by `/resume`                  |
 
 ---
 
@@ -115,7 +115,7 @@ Updated at the end of every sprint.
 
 | Bug     | Symptom                                             | Fix                                                                                    |
 |---------|-----------------------------------------------------|----------------------------------------------------------------------------------------|
-| BUG-013 | `write_file` fails with ENOENT for nested paths    | Automatically create parent directories via `fs.mkdir(..., {recursive:true})`         |
+| BUG-013 | `write_file` fails with ENOENT for nested paths     | Automatically create parent directories via `fs.mkdir(..., {recursive:true})`          |
 | BUG-008 | Infinite hang on `read_file(.agent/logs/debug.log)` | Blocked `.agent/logs/` + `MAX_TOOL_ITERATIONS=10`                                      |
 | BUG-007 | `ERR_USE_AFTER_CLOSE` readline crash after HITL     | Replaced inquirer HITL with direct `rl.once('line')`                                   |
 | BUG-006 | OpenAI 400: `tool` must follow `tool_calls`         | Persist `assistant(tool_calls)` msg before tool execution; atomic TokenManager pruning |

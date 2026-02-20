@@ -1,16 +1,18 @@
 import type { LanguageModel } from 'ai';
 import { createOpenAIModel } from './openai.js';
 import { createAnthropicModel } from './claude.js';
-import { createGeminiModel } from './gemini.js';
 import type { GeminiModelOptions } from './gemini.js';
+import { createGeminiModel } from './gemini.js';
 import { createMockModel } from './mock.js';
+import { createOllamaModel } from './ollama.js';
 
-export type ProviderName = 'openai' | 'claude' | 'gemini' | 'mock';
+export type ProviderName = 'openai' | 'claude' | 'gemini' | 'mock' | 'ollama';
 
 export interface ModelFactoryOptions {
   provider: ProviderName;
   apiKey?: string;
   model?: string;
+  host?: string;
   geminiOptions?: Omit<GeminiModelOptions, 'apiKey' | 'model'>;
 }
 
@@ -19,7 +21,7 @@ export interface ModelFactoryOptions {
  * based on the provider name and configuration.
  */
 export function createModel(options: ModelFactoryOptions): LanguageModel {
-  const { provider, apiKey, model } = options;
+  const { provider, apiKey, model, host } = options;
 
   switch (provider) {
     case 'openai':
@@ -38,6 +40,9 @@ export function createModel(options: ModelFactoryOptions): LanguageModel {
         ...options.geminiOptions,
       });
 
+    case 'ollama':
+      return createOllamaModel(model, host);
+
     case 'mock':
       return createMockModel();
 
@@ -51,3 +56,4 @@ export { createAnthropicModel } from './claude.js';
 export { createGeminiModel } from './gemini.js';
 export type { GeminiModelOptions } from './gemini.js';
 export { createMockModel } from './mock.js';
+export { createOllamaModel } from './ollama.js';

@@ -2,7 +2,7 @@
 
 Updated at the end of every sprint to reflect reality, not aspirations.
 
-**Current version:** `0.1.10` · **Patch increments each sprint**
+**Current version:** `0.1.13` · **Patch increments each sprint**
 
 ---
 
@@ -98,57 +98,60 @@ Tool output truncation (`MAX_TOOL_OUTPUT`), `@url` mentions, session resume (`/r
 
 ### Sprint 5 — v0.1.2
 
-TDD raw-mode input: `LineEditor` (31 tests), `collectInput` via `setRawMode`, Shift+Enter, Delete (BUG-010) + right-arrow (BUG-011) fixed, single-keypress HITL.
+TDD raw-mode input: `LineEditor` (31 tests), `collectInput` via `setRawMode`, Shift+Enter, Delete (BUG-010) +
+right-arrow (BUG-011) fixed, single-keypress HITL.
 
 ---
 
 ## 📝 Sprint 5 — Done ✅
 
-| # | Item | Status |
-|---|---|---|
-| 1 | `LineEditor` pure buffer class (31 unit tests, TDD) | ✅ |
-| 2 | Raw-mode `collectInput` — fixes Delete + right-arrow | ✅ |
-| 3 | Shift+Enter multi-line input | ✅ |
-| 4 | Single-keypress HITL confirmation | ✅ |
-| 5 | Remove readline interface dependency | ✅ |
+| # | Item                                                 | Status |
+|---|------------------------------------------------------|--------|
+| 1 | `LineEditor` pure buffer class (31 unit tests, TDD)  | ✅      |
+| 2 | Raw-mode `collectInput` — fixes Delete + right-arrow | ✅      |
+| 3 | Shift+Enter multi-line input                         | ✅      |
+| 4 | Single-keypress HITL confirmation                    | ✅      |
+| 5 | Remove readline interface dependency                 | ✅      |
 
 ### Sprint 6 — v0.1.3
 
-Slash-command menu: type `/` on empty line → inline command picker (claude-code / gemini-cli style). `slash-commands.ts` extracted (19 tests). `↑↓` navigate, `Enter`/`Tab` select, `Esc` dismiss.
+Slash-command menu: type `/` on empty line → inline command picker (claude-code / gemini-cli style). `slash-commands.ts`
+extracted (19 tests). `↑↓` navigate, `Enter`/`Tab` select, `Esc` dismiss.
 
 ---
 
 ## 📝 Sprint 6 — Done ✅
 
-| # | Item | Status |
-|---|---|---|
-| 1 | `slash-commands.ts` — registry + `filterSlashCommands` + `shouldShowSlashMenu` | ✅ |
-| 2 | 19 unit tests for slash-commands (TDD) | ✅ |
-| 3 | Menu state + rendering in `collectInput` | ✅ |
-| 4 | `↑↓` navigate · `Enter`/`Tab` select · `Esc`/`Ctrl+C` dismiss | ✅ |
+| # | Item                                                                           | Status |
+|---|--------------------------------------------------------------------------------|--------|
+| 1 | `slash-commands.ts` — registry + `filterSlashCommands` + `shouldShowSlashMenu` | ✅      |
+| 2 | 19 unit tests for slash-commands (TDD)                                         | ✅      |
+| 3 | Menu state + rendering in `collectInput`                                       | ✅      |
+| 4 | `↑↓` navigate · `Enter`/`Tab` select · `Esc`/`Ctrl+C` dismiss                  | ✅      |
 
 ### Sprint 7 — v0.1.4
 
-7 new actuation tools: `search_files`, `find_files`, `patch_file`, `get_file_info`, `create_directory`, `move_file`, `delete_file`. 31 new tests. 118 total green.
+7 new actuation tools: `search_files`, `find_files`, `patch_file`, `get_file_info`, `create_directory`, `move_file`,
+`delete_file`. 31 new tests. 118 total green.
 
 ---
 
 ## 📝 Sprint 7 — Done ✅
 
-| # | Item | Status |
-|---|---|---|
-| 1 | `search_files` — regex grep, .gitignore-aware | ✅ |
-| 2 | `find_files` — glob discovery | ✅ |
-| 3 | `patch_file` — surgical exact find/replace | ✅ |
-| 4 | `get_file_info` — stat + line count | ✅ |
-| 5 | `create_directory` / `move_file` / `delete_file` | ✅ |
-| 6 | TDD: 31 new tests | ✅ |
+| # | Item                                             | Status |
+|---|--------------------------------------------------|--------|
+| 1 | `search_files` — regex grep, .gitignore-aware    | ✅      |
+| 2 | `find_files` — glob discovery                    | ✅      |
+| 3 | `patch_file` — surgical exact find/replace       | ✅      |
+| 4 | `get_file_info` — stat + line count              | ✅      |
+| 5 | `create_directory` / `move_file` / `delete_file` | ✅      |
+| 6 | TDD: 31 new tests                                | ✅      |
 
 ## 📝 Sprint 8 — Next
 
-| # | Item | Priority | Status |
-|---|---|---|---|
-| 1 | **Bun Migration** — Transition to Bun runtime & tooling | High | |
-| 2 | **Session Management** — Persistent history, resume, and forking | High | |
-| 3 | **Repo Map Indexer** — Tree-sitter structural indexing (Aider style) | High | ✅ DONE |
-| 4 | Plugin system — load custom tools from `.agent/tools/` | Medium | |
+| # | Item                                                                 | Priority | Status |
+|---|----------------------------------------------------------------------|----------|--------|
+| 1 | **Bun Migration** — Transition to Bun runtime & tooling              | High     |        |
+| 2 | **Session Management** — Persistent history, resume, and forking     | High     |        |
+| 3 | **Repo Map Indexer** — Tree-sitter structural indexing (Aider style) | High     | ✅ DONE |
+| 4 | Plugin system — load custom tools from `.agent/tools/`               | Medium   |        |

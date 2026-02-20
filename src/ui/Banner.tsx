@@ -13,7 +13,7 @@ export const Banner: React.FC = () => {
   return (
     <Text>
       {'\n' + colored + '\n'}
-      <Text dimColor>  ℹ Pistachio v{VERSION} · Yet another AI Code Agent</Text>
+      <Text dimColor> ℹ Pistachio v{VERSION} · Yet another AI Code Agent</Text>
       {'\n'}
     </Text>
   );

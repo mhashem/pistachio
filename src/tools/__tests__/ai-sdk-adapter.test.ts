@@ -127,16 +127,17 @@ describe('adaptTool', () => {
     const adapted = adaptTool(mockTool, hitlFn);
     await (adapted as any).execute({ path: '/test/out.txt' });
 
-    expect(hitlFn).toHaveBeenCalledWith('test_tool', { path: '/test/out.txt' }, 'Write to /test/out.txt?');
+    expect(hitlFn).toHaveBeenCalledWith(
+      'test_tool',
+      { path: '/test/out.txt' },
+      'Write to /test/out.txt?',
+    );
   });
 });
 
 describe('adaptTools', () => {
   it('should convert an array of tools to a record', () => {
-    const tools = [
-      createMockTool({ name: 'read_file' }),
-      createMockTool({ name: 'write_file' }),
-    ];
+    const tools = [createMockTool({ name: 'read_file' }), createMockTool({ name: 'write_file' })];
 
     const result = adaptTools(tools);
     expect(Object.keys(result)).toEqual(['read_file', 'write_file']);

@@ -18,8 +18,11 @@ LLM providers and CLI frameworks.
   context overflow. Atomic group pruning keeps `assistant(tool_calls)+tool` pairs indivisible.
 * **`ContextManager`**: Scans `.agent/` for instructions and generates a project-wide file tree index while respecting
   `.gitignore`.
-* **`PromptBuilder`**: Constructs the final system prompt by combining persona, project metadata, file structure, repo map, and skills.
-* **`CodebaseIndexer`** (`src/core/indexer/`): Generates a structural "Repo Map" of the codebase. Extracts class, function, and method signatures to give the LLM structural awareness without reading full files. Uses a Tree-sitter WASM engine with a robust Regex fallback. Performs graph-based ranking to prioritize important files.
+* **`PromptBuilder`**: Constructs the final system prompt by combining persona, project metadata, file structure, repo
+  map, and skills.
+* **`CodebaseIndexer`** (`src/core/indexer/`): Generates a structural "Repo Map" of the codebase. Extracts class,
+  function, and method signatures to give the LLM structural awareness without reading full files. Uses a Tree-sitter
+  WASM engine with a robust Regex fallback. Performs graph-based ranking to prioritize important files.
 
 ### **Providers (`src/providers/ai-sdk/`)**
 
@@ -83,9 +86,11 @@ The `Tool` interface includes an `isSafe` flag.
 Pistachio uses **Ink** (React for CLI) for all terminal rendering:
 
 * **Declarative**: All UI is React components rendered by Ink's Yoga flexbox engine — no manual ANSI cursor control.
-* **`<Static>` for history**: Completed messages, tool statuses, and timing go into Ink's `<Static>` list — they never re-render.
+* **`<Static>` for history**: Completed messages, tool statuses, and timing go into Ink's `<Static>` list — they never
+  re-render.
 * **State machine**: Single `useReducer` in `App.tsx` manages all phase transitions.
-* **Callback bridges**: `cli.ts` ↔ `App.tsx` communicate via mutable callback objects (`SpinnerFns`, `ToolStatusFns`, `HitlFns`).
+* **Callback bridges**: `cli.ts` ↔ `App.tsx` communicate via mutable callback objects (`SpinnerFns`, `ToolStatusFns`,
+  `HitlFns`).
 * **Gradients**: `gradient-string` for the "Pistachio" banner.
 * **Icons**: `figures` for consistent status indicators.
 * **Streaming**: Real-time token delivery via React state updates.
@@ -115,11 +120,13 @@ sequenceDiagram
 ```
 
 1. **Input**: User types in `<InputPrompt />`. `@file` / `@url` mentions expanded by `expandMentions()`.
-2. **Context**: `ContextManager` re-scans the workspace for changes, updates the file tree, and generates a structural "Repo Map" via `CodebaseIndexer`.
+2. **Context**: `ContextManager` re-scans the workspace for changes, updates the file tree, and generates a structural "
+   Repo Map" via `CodebaseIndexer`.
     * **Parsing**: Signatures are extracted while omitting logic bodies.
     * **Ranking**: Files are prioritized based on dependency frequency (inbound imports).
 3. **Prune**: `TokenManager` ensures the history and repo map fit in the 100k token window using atomic group pruning.
-4. **Call**: AI SDK's `generateText()` or `streamText()` sends the pruned history + system prompt (including the repo map) + tool definitions to the provider.
+4. **Call**: AI SDK's `generateText()` or `streamText()` sends the pruned history + system prompt (including the repo
+   map) + tool definitions to the provider.
 5. **Tool loop**: AI SDK's `stopWhen: stepCountIs(10)` handles the tool-call loop automatically:
     * If `!isSafe`, the `HitlFns` bridge triggers `<HitlConfirm />` for user permission.
     * `ToolStatusFns` bridge reports tool start/end → rendered as tick/cross in `<Static>`.
@@ -130,9 +137,11 @@ sequenceDiagram
 
 ## 5. Current Project State (v0.1.8)
 
-The project has transitioned from a manual Node.js CLI to a **declarative React-based architecture (Ink)** with structural codebase awareness.
+The project has transitioned from a manual Node.js CLI to a **declarative React-based architecture (Ink)** with
+structural codebase awareness.
 
 * **Core Intelligence**: Powered by Vercel AI SDK with automatic tool loops.
-* **Context Fidelity**: The structural Repo Map provides the agent with deep navigation capabilities without high token costs.
+* **Context Fidelity**: The structural Repo Map provides the agent with deep navigation capabilities without high token
+  costs.
 * **UI Reliability**: Input and cursor glitches are resolved via the `LineEditor` and `useState` synchronization.
 * **Module System**: Fully ESM-compliant to support the latest industry-standard libraries.

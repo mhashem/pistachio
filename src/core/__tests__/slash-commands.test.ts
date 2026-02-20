@@ -3,12 +3,12 @@
  * Written RED before wiring the menu into collectInput.
  */
 
-import {describe, expect, it} from 'vitest';
+import { describe, expect, it } from 'vitest';
 import {
-  SLASH_COMMANDS,
   CMD_NAME_WIDTH,
   filterSlashCommands,
   shouldShowSlashMenu,
+  SLASH_COMMANDS,
 } from '../slash-commands.js';
 
 describe('SLASH_COMMANDS registry', () => {
@@ -79,8 +79,8 @@ describe('filterSlashCommands', () => {
 
   it('works with a custom command list', () => {
     const custom = [
-      {name: '/foo', description: 'Foo'},
-      {name: '/bar', description: 'Bar'},
+      { name: '/foo', description: 'Foo' },
+      { name: '/bar', description: 'Bar' },
     ];
     expect(filterSlashCommands(custom, '/f')).toHaveLength(1);
     expect(filterSlashCommands(custom, '/f')[0].name).toBe('/foo');

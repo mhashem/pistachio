@@ -1,6 +1,6 @@
 {
   "name": "pistachio",
-  "version": "0.1.10",
+  "version": "0.1.13",
   "type": "module",
   "description": "",
   "main": "dist/cli.js",
@@ -59,6 +59,7 @@
     "js-tiktoken": "^1.0.21",
     "marked": "^15.0.12",
     "marked-terminal": "^7.3.0",
+    "ollama-ai-provider": "^1.2.0",
     "openai": "^6.22.0",
     "ora": "^9.3.0",
     "react": "^19.2.4",

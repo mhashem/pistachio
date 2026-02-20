@@ -6,16 +6,16 @@ import { ContextManager } from './core/context-manager.js';
 import { createModel } from './providers/ai-sdk/index.js';
 import { adaptTools, type SpinnerFns } from './tools/ai-sdk-adapter.js';
 import {
-  ListDirectoryTool,
-  ReadFileTool,
-  WriteFileTool,
-  PatchFileTool,
   CreateDirectoryTool,
-  MoveFileTool,
   DeleteFileTool,
   GetFileInfoTool,
+  ListDirectoryTool,
+  MoveFileTool,
+  PatchFileTool,
+  ReadFileTool,
+  WriteFileTool,
 } from './tools/file-system.js';
-import { SearchFilesTool, FindFilesTool } from './tools/search.js';
+import { FindFilesTool, SearchFilesTool } from './tools/search.js';
 import { RunShellCommandTool } from './tools/shell.js';
 import { WebFetchTool } from './tools/web.js';
 import { type Tool } from './types/tools.js';
@@ -23,12 +23,12 @@ import { config } from './core/config.js';
 import { logger } from './core/logger.js';
 import * as dotenv from 'dotenv';
 import figures from 'figures';
-import type { ToolStatusFns, HitlFns } from './ui/helpers.js';
+import type { HitlFns, ToolStatusFns } from './ui/helpers.js';
 
 // Suppress dotenv's own console output; we surface env info in the session header.
 const dotenvResult = dotenv.config({ quiet: true } as any);
 
-const VERSION = '0.4.4';
+const VERSION = '0.4.7';
 
 // ---------------------------------------------------------------------------
 // No-op spinner — Ink handles spinner display via React state.
@@ -80,15 +80,23 @@ const startChat = async (options: { provider?: string }) => {
     const modelName =
       providerName === 'gemini'
         ? (process.env.GEMINI_MODEL ?? config.get('model') ?? 'gemini-1.5-pro')
-        : (config.get('model') ?? undefined);
+        : providerName === 'ollama'
+          ? (process.env.OLLAMA_MODEL ?? config.get('model') ?? 'llama3.2')
+          : (config.get('model') ?? undefined);
 
     // Gemini-specific: custom endpoint support
     const geminiOptions =
       providerName === 'gemini' ? { baseURL: process.env.GEMINI_HOST } : undefined;
 
+    // Ollama-specific: host configuration
+    const host =
+      providerName === 'ollama' ? (process.env.OLLAMA_HOST ?? config.get('ollamaHost')) : undefined;
+
     if (providerName === 'gemini') {
       const host = process.env.GEMINI_HOST;
       logger.debug(`Gemini: model=${modelName} host=${host ?? 'default'}`);
+    } else if (providerName === 'ollama') {
+      logger.debug(`Ollama: model=${modelName} host=${host}`);
     }
 
     let model;
@@ -98,6 +106,7 @@ const startChat = async (options: { provider?: string }) => {
         apiKey,
         model: modelName,
         geminiOptions,
+        host,
       });
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : String(err);

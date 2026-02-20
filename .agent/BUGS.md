@@ -13,13 +13,17 @@ Ordered from most recent to oldest.
 **Fixed in:** v0.1.6
 
 **Symptoms**
-When the LLM tried to write a file to a nested path (e.g., `src/pages/Home.tsx`) where the parent directory (`src/pages`) didn't exist yet, `fs.writeFile` threw `ENOENT`. The agent had to manually call `create_directory` first, leading to unnecessary tool-call round-trips or total failure.
+When the LLM tried to write a file to a nested path (e.g., `src/pages/Home.tsx`) where the parent directory (
+`src/pages`) didn't exist yet, `fs.writeFile` threw `ENOENT`. The agent had to manually call `create_directory` first,
+leading to unnecessary tool-call round-trips or total failure.
 
 **Root Cause**
 `WriteFileTool` called `fs.writeFile` directly without ensuring the parent directory structure existed.
 
 **Fix**
-Added `await fs.mkdir(path.dirname(validatedPath), {recursive: true});` to `WriteFileTool` and `PatchFileTool`. They now behave like `mkdir -p` followed by the write, matching the behavior of modern AI code agents. Updated unit tests to verify `fs.mkdir` call on nested paths.
+Added `await fs.mkdir(path.dirname(validatedPath), {recursive: true});` to `WriteFileTool` and `PatchFileTool`. They now
+behave like `mkdir -p` followed by the write, matching the behavior of modern AI code agents. Updated unit tests to
+verify `fs.mkdir` call on nested paths.
 
 ---
 
@@ -279,11 +283,17 @@ These four bugs predate the current development session and are documented in fu
 
 **Date:** 2026-02-19 · **Severity:** High — visible corruption · **Fixed in:** v0.1.3 patch
 
-**Symptoms:** Pressing ↑ or ↓ while the slash-command menu was open caused the entire menu to be appended below itself on every keystroke, producing a growing stack of duplicates.
+**Symptoms:** Pressing ↑ or ↓ while the slash-command menu was open caused the entire menu to be appended below itself
+on every keystroke, producing a growing stack of duplicates.
 
-**Root Cause:** `redraw()` clears the previously drawn area by first moving UP to row 0. The code used `readline.moveCursor(process.stdout, 0, -(drawnRows - 1))`, assuming the cursor was at the *bottom* of the drawn area. But `redraw()` always ends by repositioning the cursor to the *input row* (row 0 for single-line input). On the next call, the cursor was already at row 0 — moving up `drawnRows - 1` more rows went above the drawn area entirely. The old menu was never erased.
+**Root Cause:** `redraw()` clears the previously drawn area by first moving UP to row 0. The code used
+`readline.moveCursor(process.stdout, 0, -(drawnRows - 1))`, assuming the cursor was at the *bottom* of the drawn area.
+But `redraw()` always ends by repositioning the cursor to the *input row* (row 0 for single-line input). On the next
+call, the cursor was already at row 0 — moving up `drawnRows - 1` more rows went above the drawn area entirely. The old
+menu was never erased.
 
-**Fix:** Added `prevCursorRow` to track where `redraw()` last placed the terminal cursor. The clearing phase now moves up by `prevCursorRow` (not `drawnRows - 1`) to correctly reach row 0 of the drawn area before erasing.
+**Fix:** Added `prevCursorRow` to track where `redraw()` last placed the terminal cursor. The clearing phase now moves
+up by `prevCursorRow` (not `drawnRows - 1`) to correctly reach row 0 of the drawn area before erasing.
 
 ---
 
@@ -298,9 +308,12 @@ These four bugs predate the current development session and are documented in fu
 
 **Symptoms:** `⌦ Delete` either did nothing or deleted the wrong character.
 
-**Root Cause:** `chalk.green.bold('❯ ')` in `rl.setPrompt()` contains invisible ANSI bytes. readline measured the raw byte length (not visual width) when tracking cursor position, so its internal `col` counter was wrong. Forward-delete used this miscounted offset to choose which character to remove.
+**Root Cause:** `chalk.green.bold('❯ ')` in `rl.setPrompt()` contains invisible ANSI bytes. readline measured the raw
+byte length (not visual width) when tracking cursor position, so its internal `col` counter was wrong. Forward-delete
+used this miscounted offset to choose which character to remove.
 
-**Fix:** Replaced `readline.createInterface` with raw-mode keypress handling + `LineEditor`. `LineEditor` tracks `col` as a plain integer in the buffer object — no terminal state, no drift.
+**Fix:** Replaced `readline.createInterface` with raw-mode keypress handling + `LineEditor`. `LineEditor` tracks `col`
+as a plain integer in the buffer object — no terminal state, no drift.
 
 ---
 
@@ -310,9 +323,11 @@ These four bugs predate the current development session and are documented in fu
 
 **Symptoms:** `→` moved the terminal cursor visually but subsequent inserts/deletes hit the wrong column.
 
-**Root Cause:** Same ANSI-code cursor miscounting as BUG-010. Right-arrow updated the internal counter, but since the counter started from a wrong baseline, every subsequent operation was off-by-N.
+**Root Cause:** Same ANSI-code cursor miscounting as BUG-010. Right-arrow updated the internal counter, but since the
+counter started from a wrong baseline, every subsequent operation was off-by-N.
 
-**Fix:** Same as BUG-010 — `LineEditor.moveRight()` increments `this.col` in the buffer, completely independent of terminal state.
+**Fix:** Same as BUG-010 — `LineEditor.moveRight()` increments `this.col` in the buffer, completely independent of
+terminal state.
 
 ---
 
