@@ -19,7 +19,7 @@ pistachio config set …  → configure provider / key
 pistachio --help        → full command reference
 ```
 
-**Current version:** `0.1.2`
+**Current version:** `0.1.7`
 **Version scheme:** `0.MINOR.PATCH` — patch bumps each sprint.
 **Test suite:** `npm test` → 68 tests / 7 suites, all green.
 **Build:** `node_modules/.bin/tsc && chmod +x dist/cli.js`

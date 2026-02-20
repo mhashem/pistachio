@@ -1,6 +1,6 @@
 import { exec } from 'child_process';
 import { promisify } from 'util';
-import { Tool } from '../types/tools';
+import { Tool } from '../types/tools.js';
 
 const execPromise = promisify(exec);
 

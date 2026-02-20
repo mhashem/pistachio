@@ -1,6 +1,6 @@
 import * as fs from 'fs/promises';
 import * as path from 'path';
-import { ProjectContext, Skill } from '../types/agent';
+import { ProjectContext, Skill } from '../types/agent.js';
 import ignore from 'ignore';
 
 export class ContextManager {

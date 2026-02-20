@@ -5,6 +5,24 @@ Ordered from most recent to oldest.
 
 ---
 
+## BUG-013 · `write_file` fails with ENOENT for nested directories
+
+**Date:** 2026-02-20
+**Severity:** Medium — friction for LLM when scaffolding
+**Reported via:** User feedback (CLI error log)
+**Fixed in:** v0.1.6
+
+**Symptoms**
+When the LLM tried to write a file to a nested path (e.g., `src/pages/Home.tsx`) where the parent directory (`src/pages`) didn't exist yet, `fs.writeFile` threw `ENOENT`. The agent had to manually call `create_directory` first, leading to unnecessary tool-call round-trips or total failure.
+
+**Root Cause**
+`WriteFileTool` called `fs.writeFile` directly without ensuring the parent directory structure existed.
+
+**Fix**
+Added `await fs.mkdir(path.dirname(validatedPath), {recursive: true});` to `WriteFileTool` and `PatchFileTool`. They now behave like `mkdir -p` followed by the write, matching the behavior of modern AI code agents. Updated unit tests to verify `fs.mkdir` call on nested paths.
+
+---
+
 ## BUG-008 · Infinite tool-call hang on `.agent/logs/debug.log`
 
 **Date:** 2026-02-19

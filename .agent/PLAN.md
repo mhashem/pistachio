@@ -2,7 +2,7 @@
 
 Updated at the end of every sprint to reflect reality, not aspirations.
 
-**Current version:** `0.1.3` · **Patch increments each sprint**
+**Current version:** `0.1.7` · **Patch increments each sprint**
 
 ---
 

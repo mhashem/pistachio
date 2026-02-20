@@ -71,6 +71,7 @@ export class WriteFileTool implements Tool {
 
   async execute({path: filePath, content}: {path: string; content: string}): Promise<string> {
     const validatedPath = validatePath(filePath);
+    await fs.mkdir(path.dirname(validatedPath), {recursive: true});
     await fs.writeFile(validatedPath, content, 'utf-8');
     return `Successfully wrote to ${filePath}`;
   }
@@ -157,6 +158,7 @@ export class PatchFileTool implements Tool {
       );
     }
 
+    await fs.mkdir(path.dirname(validatedPath), {recursive: true});
     await fs.writeFile(validatedPath, content.replace(old_content, new_content), 'utf-8');
     return `Successfully patched "${filePath}"`;
   }

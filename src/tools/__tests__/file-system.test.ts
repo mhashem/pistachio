@@ -62,8 +62,16 @@ describe('file-system path validation', () => {
     const tool = new WriteFileTool();
 
     it('writes a file inside the workspace', async () => {
+      (fs.mkdir as any).mockResolvedValue(undefined);
       (fs.writeFile as any).mockResolvedValue(undefined);
       expect(await tool.execute({path: 'output.txt', content: 'hello'})).toContain('Successfully wrote');
+    });
+
+    it('automatically creates parent directories for nested paths', async () => {
+      (fs.mkdir as any).mockResolvedValue(undefined);
+      (fs.writeFile as any).mockResolvedValue(undefined);
+      await tool.execute({path: 'nested/dir/file.txt', content: 'hello'});
+      expect(fs.mkdir).toHaveBeenCalledWith(expect.stringContaining('nested/dir'), {recursive: true});
     });
 
     it('blocks writes outside workspace', async () => {
@@ -77,10 +85,12 @@ describe('file-system path validation', () => {
     const tool = new PatchFileTool();
 
     it('replaces old_content with new_content', async () => {
+      (fs.mkdir as any).mockResolvedValue(undefined);
       (fs.readFile as any).mockResolvedValue('hello world\nfoo bar\n');
       (fs.writeFile as any).mockResolvedValue(undefined);
       const result = await tool.execute({path: 'src/a.ts', old_content: 'hello world', new_content: 'goodbye world'});
       expect(result).toContain('Successfully patched');
+      expect(fs.mkdir).toHaveBeenCalledWith(expect.stringContaining('src'), {recursive: true});
       const written = (fs.writeFile as any).mock.calls[0][1];
       expect(written).toContain('goodbye world');
       expect(written).toContain('foo bar');

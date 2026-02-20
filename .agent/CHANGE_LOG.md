@@ -2,26 +2,42 @@
 
 ---
 
-## v0.1.6 — Ink Migration: React-based CLI rendering
+## v0.1.7 — InputPrompt refactor & UI Test Suite
 
 **Date:** 2026-02-20
 
 ### Summary
 
-Replaced all terminal rendering in `cli.ts` with **Ink** (React for CLI). The 1305-line monolith (`cli.ts`) that managed raw `process.stdout.write`, manual ANSI cursor control, `ora` spinners, `inquirer` prompts, and a custom `LineEditor`-based input system is now split into declarative React components under `src/ui/`.
+Refactored `InputPrompt.tsx` to resolve critical UI glitches related to cursor rendering and state synchronization. Introduced a new UI test suite using `ink-testing-library`.
 
 ### What changed
 
-| Before (v0.1.5) | After (v0.1.6) |
+| Area | Change |
 |---|---|
-| `cli.ts` — 1305 lines, monolithic | `cli.ts` — 255 lines, orchestration only |
-| `process.stdout.write` + ANSI escapes | Ink `<Box>`, `<Text>`, `<Static>` components |
-| `ora` spinners (fight TTY with Ink) | `@inkjs/ui <Spinner>` + React state |
-| `inquirer` for onboarding/settings | `<Onboarding>` Ink component |
-| Raw-mode `collectInput()` (~300 lines) | `<InputPrompt>` with `LineEditor` + `useInput` |
-| Manual `hitlConfirm()` (raw keypress) | `<HitlConfirm>` component + phase transition |
-| `console.log` banner | `<Banner>` in `<Static>` list |
-| No tool status in UI | `<ToolStatus>` items in `<Static>` list |
+| **Cursor Rendering** | Fixed mid-line and multi-line cursor rendering by splicing the cursor character into the text and using `inverse` styling. |
+| **State Sync** | Replaced `editorRef` + `rerender()` pattern with `useState` to ensure the UI is always in sync with the `LineEditor` state. |
+| **Key Handling** | Distinguished between `Backspace` and `Delete`. Fixed `Ctrl+W` behavior. Added fallbacks for `\r` and `\n` to support varied test/terminal environments. |
+| **Testing** | Added `src/ui/__tests__/InputPrompt.test.tsx` achieving high coverage of input, menu, and history logic. |
+
+---
+
+## v0.1.6 — Ink Migration & ESM conversion
+
+**Date:** 2026-02-20
+
+### Summary
+
+Replaced all terminal rendering in `cli.ts` with **Ink** (React for CLI). Converted the entire project to **ESM** (`type: module`) to support modern dependencies and fixed nested file writing.
+
+### What changed
+
+| Area | Change |
+|---|---|
+| **Rendering** | `cli.ts` monolithic loop → Declarative React components in `src/ui/`. |
+| **Module System** | CommonJS → **ESM**. All local imports now use `.js` extensions. |
+| **Nesting Fix** | `write_file` and `patch_file` now automatically create missing parent directories (**BUG-013**). |
+| **Input** | `<InputPrompt>` with `LineEditor` + `useInput` replaces raw-mode `collectInput()`. |
+| **Onboarding** | Interactive `<Onboarding>` Ink component replaces inquirer-based CLI wizard. |
 
 ### New files
 

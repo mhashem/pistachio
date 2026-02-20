@@ -3,7 +3,7 @@
 Single source of truth for **what is currently implemented and shipped**.
 Updated at the end of every sprint.
 
-*Version: 0.1.6 · Last Updated: 2026-02-20 (Ink Migration)*
+*Version: 0.1.7 · Last Updated: 2026-02-20 (InputPrompt Refactor)*
 
 ---
 
@@ -18,11 +18,11 @@ Updated at the end of every sprint.
 | Persistent config          | `conf` store at `~/.config/pistachio/config.json`; keys: `apiKey`, `model`, `provider`, `theme`, `autoConfirmTools`, `allowInsecureTLS`, `proxy` |
 | File-only logging          | `winston` → `.agent/logs/debug.log`; 5 MB / 5 files rotation; **zero** console output                                                               |
 | Error display              | `isAuthError` + `displayError`; auth errors → actionable fix hint; others → 160-char truncation + log pointer                                       |
-| Unit tests                 | 131 tests across 9 suites (`AgentCoreV2`, `TokenManager`, `AI SDK providers`, `AI SDK adapter`, `FileSystem`, `Search`, `Web`, `LineEditor`, `SlashCommands`) |
+| Unit tests                 | 142 tests across 10 suites (`AgentCoreV2`, `TokenManager`, `AI SDK providers`, `AI SDK adapter`, `FileSystem`, `Search`, `Web`, `LineEditor`, `SlashCommands`, `InputPrompt`) |
 
 ---
 
-## Phase 2: UX/UI ✅ (Ink Migration v0.1.6)
+## Phase 2: UX/UI ✅ (Ink Migration v0.1.6, Refactor v0.1.7)
 
 | Feature                   | Detail                                                                                                  |
 |---------------------------|---------------------------------------------------------------------------------------------------------|
@@ -34,12 +34,13 @@ Updated at the end of every sprint.
 | Gradient banner           | `<Banner />` component; Slant ASCII + green/red gradient (`figlet`, `gradient-string`)                  |
 | Tool status               | Callback-based `ToolStatusFns` bridge → React state; tick/cross rendered in `<Static>` list             |
 | Spinner                   | `@inkjs/ui` `<Spinner>` component; `useSpinner` hook bridges `SpinnerFns` → React dispatch             |
-| Input                     | `<InputPrompt />` — `LineEditor` buffer + `useInput` hook; Shift+Enter multi-line; 100-entry ↑/↓ history; Ctrl+A/E/U/K/W, Alt+arrows |
+| Input                     | `<InputPrompt />` — **Refactored in v0.1.7**; proper mid-line cursor rendering; `useState` state sync; 100-entry history; shortcuts; Shift+Enter |
 | Slash-command menu        | Inline in `<InputPrompt />`; reuses `slash-commands.ts` filter logic; arrow nav, Enter/Tab select       |
 | Session header            | `<SessionHeader />` — workspace, provider, `.env` var count                                             |
 | Response footer           | `Worked for Xs` timing rendered in `<Static>` after each turn                                           |
 | HITL confirmation         | `<HitlConfirm />` component; `useInput` single-keypress y/N; promise resolved via `HitlFns` bridge     |
 | Dotenv                    | `{ quiet: true }` suppresses dotenv output; var count shown in session header                           |
+| UI Tests                  | `InputPrompt.test.tsx` achieving high coverage of key input and menu logic                               |
 
 ---
 
@@ -69,13 +70,13 @@ Updated at the end of every sprint.
 | Tool                | Safe | Notes                                                  |
 |---------------------|------|--------------------------------------------------------|
 | `read_file`         | ✅    | sandboxed, `.agent/logs/` + `.agent/sessions/` blocked |
-| `write_file`        | HITL | sandboxed; confirm shows path + content length         |
+| `write_file`        | HITL | sandboxed; **creates missing parent directories** (BUG-013) |
 | `list_directory`    | ✅    | sandboxed, blocked paths excluded                      |
 | `run_shell_command` | HITL | confirm shows exact command                            |
 | `web_fetch`         | ✅    | https/http; 5 redirects; 50k truncation; 15s timeout   |
 | `search_files`      | ✅    | regex grep; `file:line:content`; .gitignore-aware; max 100 results |
 | `find_files`        | ✅    | glob discovery (`**/*.ts`); .gitignore-aware; max 500 results |
-| `patch_file`        | HITL | exact find/replace; fails if not found or ambiguous |
+| `patch_file`        | HITL | exact find/replace; **creates missing parent directories** |
 | `get_file_info`     | ✅    | stat + line count; use before reading large files |
 | `create_directory`  | HITL | mkdir -p within workspace |
 | `move_file`         | HITL | rename/move; creates destination parents |
@@ -114,6 +115,7 @@ Updated at the end of every sprint.
 
 | Bug     | Symptom                                             | Fix                                                                                    |
 |---------|-----------------------------------------------------|----------------------------------------------------------------------------------------|
+| BUG-013 | `write_file` fails with ENOENT for nested paths    | Automatically create parent directories via `fs.mkdir(..., {recursive:true})`         |
 | BUG-008 | Infinite hang on `read_file(.agent/logs/debug.log)` | Blocked `.agent/logs/` + `MAX_TOOL_ITERATIONS=10`                                      |
 | BUG-007 | `ERR_USE_AFTER_CLOSE` readline crash after HITL     | Replaced inquirer HITL with direct `rl.once('line')`                                   |
 | BUG-006 | OpenAI 400: `tool` must follow `tool_calls`         | Persist `assistant(tool_calls)` msg before tool execution; atomic TokenManager pruning |
