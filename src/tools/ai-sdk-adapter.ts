@@ -35,7 +35,13 @@ function truncateToolOutput(raw: unknown, toolName: string): string {
  * Preserves isSafe/HITL semantics, hook lifecycle, spinner management, and output truncation.
  */
 /** Tools that modify files — snapshot capture happens before these execute. */
-const SNAPSHOT_TOOLS = new Set(['write_file', 'patch_file', 'delete_file', 'move_file', 'edit_file']);
+const SNAPSHOT_TOOLS = new Set([
+  'write_file',
+  'patch_file',
+  'delete_file',
+  'move_file',
+  'edit_file',
+]);
 
 export function adaptTool(
   t: Tool,
@@ -83,7 +89,9 @@ export function adaptTool(
         if (isShell) {
           const preBashResult = await hookRunner.runHooks('PreBash', hookContext);
           if (preBashResult.blocked) {
-            logger.info(`Shell command blocked by PreBash hook: ${args.command} — ${preBashResult.blockReason}`);
+            logger.info(
+              `Shell command blocked by PreBash hook: ${args.command} — ${preBashResult.blockReason}`,
+            );
             spinnerFns?.start('Thinking...');
             return `Error: Blocked by PreBash hook: ${preBashResult.blockReason}`;
           }

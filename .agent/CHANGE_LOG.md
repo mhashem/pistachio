@@ -43,6 +43,13 @@ Three backlog items implemented: `diff_files` and `edit_file` tools, plus collap
 
 `fullStream` `text-delta` parts use `text` field (not `textDelta`); `reasoning-delta` parts use `delta` field. `textStream` getter extracts `part.text`.
 
+### Bugs fixed
+
+| Bug | Description |
+|-----|-------------|
+| **BUG-014** | `streamChat()` yielded empty strings after switching to `fullStream` — wrong field names (`textDelta`/`delta` instead of `text`/`delta` per part type). See `BUGS.md`. |
+| **BUG-015** | `legacyToModelMessages` used `args` instead of `input` for tool-call parts, causing `400 Missing required parameter: 'input[N].arguments'` on the OpenAI Responses API on every second turn. See `BUGS.md`. |
+
 ### Test count
 
 210 tests / 15 suites (all green)

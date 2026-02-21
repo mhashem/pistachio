@@ -5,6 +5,110 @@ Ordered from most recent to oldest.
 
 ---
 
+## BUG-015 · `legacyToModelMessages` uses `args` instead of `input`, breaking multi-turn tool calls on Responses API
+
+**Date:** 2026-02-21
+**Severity:** Critical — any second turn after tool use fails with a 400 error
+**Reported via:** Live session; `APICallError: Missing required parameter: 'input[2].arguments'`
+**Fixed in:** v0.1.16
+
+**Symptoms**
+
+After a turn where the agent used tools, the very next user message triggered a 400 error from OpenAI:
+
+```
+Missing required parameter: 'input[2].arguments'.
+statusCode: 400
+url: https://api.openai.com/v1/responses
+```
+
+The error appeared on every follow-up message. First-turn tool calls always succeeded; only turn 2+ failed.
+
+**Root Cause**
+
+AI SDK v6's `ModelMessage` tool-call content part uses `input` for the arguments object (not `args`):
+
+```typescript
+// AI SDK v6 type (DynamicToolCall / StaticToolCall)
+{ type: 'tool-call'; toolCallId: string; toolName: string; input: unknown; }
+```
+
+`AgentCoreV2.legacyToModelMessages()` reconstructed tool-call parts with `args: tc.arguments` instead of `input: tc.arguments`. When the AI SDK serialised these parts for the OpenAI Responses API (used automatically by newer models like `gpt-5-nano-2025-08-07`), the SDK looked for `input`, found it `undefined`, and produced `"arguments": undefined` in the request body. OpenAI rejected the request.
+
+The bug was invisible on turn 1 because `generateText`/`streamText` with `stopWhen` handles the multi-step tool loop internally without going through Pistachio's `pruneForAISDK()` round-trip. The round-trip only fires at the *start* of each new user turn.
+
+**Fix**
+
+`src/core/agent.ts` — `legacyToModelMessages()`: changed `args: tc.arguments` → `input: ...` with a JSON-parse guard for legacy string-serialised arguments:
+
+```typescript
+input: typeof tc.arguments === 'string'
+  ? JSON.parse(tc.arguments)
+  : (tc.arguments ?? {}),
+```
+
+`coreToLegacyMessages()` already reads both `p.args ?? p.input` so the reading side was correct; only the writing side was wrong.
+
+---
+
+## BUG-014 · `streamChat()` yields empty strings after switching to `fullStream`
+
+**Date:** 2026-02-21
+**Severity:** High — streaming output completely silent after Sprint 11 change
+**Reported via:** Vitest failure: `expected 'Streamed text' received ''`
+**Fixed in:** v0.1.16
+
+**Symptoms**
+
+After switching `streamChat()` from `result.textStream` to `result.fullStream` (to intercept reasoning parts), the streaming test failed:
+
+```
+AssertionError: expected '' to be 'Streamed text'
+```
+
+In production, streaming responses would be completely silent — no text output at all.
+
+**Root Cause**
+
+AI SDK v6 `fullStream` exposes `text-delta` parts with the text content in the `text` field, not `textDelta` or `delta`:
+
+```javascript
+// textStream getter (AI SDK v6 source):
+if (part.type === "text-delta") {
+  controller.enqueue(part.text);  // ← field is `text`
+}
+```
+
+The initial `streamChat()` implementation checked `p.textDelta ?? p.delta ?? ''`, both of which are `undefined` on real `fullStream` parts, yielding empty strings.
+
+Reasoning parts use a different type (`reasoning-delta`) and store content in `delta`.
+
+**Fix**
+
+`src/core/agent.ts` — `streamChat()`:
+
+```typescript
+// Before (wrong field names):
+const textChunk = (p.textDelta ?? p.delta ?? '') as string;
+
+// After (correct AI SDK v6 fullStream field names):
+if (p.type === 'text-delta') {
+  const textChunk = (p.text ?? '') as string;
+} else if (p.type === 'reasoning-delta' && this.onReasoning) {
+  this.onReasoning((p.delta ?? '') as string);
+}
+```
+
+**Key AI SDK v6 `fullStream` field reference:**
+
+| Part type | Text field | Notes |
+|-----------|------------|-------|
+| `text-delta` | `part.text` | What `textStream` extracts |
+| `reasoning-delta` | `part.delta` | Streaming reasoning/thinking |
+| `tool-call` | `part.input` | Parsed arguments object |
+
+---
+
 ## BUG-013 · `write_file` fails with ENOENT for nested directories
 
 **Date:** 2026-02-20
@@ -271,7 +375,7 @@ These four bugs predate the current development session and are documented in fu
 
 ---
 
-*Last updated: 2026-02-19 · 12 bugs tracked · 12 resolved · 0 open*
+*Last updated: 2026-02-21 · 15 bugs tracked · 15 resolved · 0 open*
 
 > **v0.1.5 note:** BUG-006 (OpenAI tool ordering) and the Gemini function-response merging bug are now
 > **structurally eliminated** by the AI SDK migration. The SDK handles wire-format conversion internally,
