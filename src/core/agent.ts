@@ -67,10 +67,7 @@ export class AgentCoreV2 {
       messages: pruned,
       tools: this.tools,
       stopWhen: stepCountIs(MAX_TOOL_ITERATIONS),
-      onStepFinish: ({ toolCalls, text }) => {
-        if (text && this.onThought) {
-          this.onThought(text);
-        }
+      onStepFinish: ({ toolCalls }) => {
         if (toolCalls && toolCalls.length > 0) {
           logger.debug(`Tool calls: ${JSON.stringify(toolCalls.map((tc: any) => tc.toolName))}`);
         }
@@ -112,10 +109,7 @@ export class AgentCoreV2 {
       messages: pruned,
       tools: this.tools,
       stopWhen: stepCountIs(MAX_TOOL_ITERATIONS),
-      onStepFinish: ({ toolCalls, text }) => {
-        if (text && this.onThought) {
-          this.onThought(text);
-        }
+      onStepFinish: ({ toolCalls }) => {
         if (toolCalls && toolCalls.length > 0) {
           logger.debug(
             `Tool calls (stream): ${JSON.stringify(toolCalls.map((tc: any) => tc.toolName))}`,

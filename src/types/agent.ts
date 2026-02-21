@@ -8,6 +8,7 @@ export interface ProjectContext {
   repoMap?: string;
   persona?: string;
   instructions?: string;
+  gitContext?: string;
 }
 
 export interface Skill {
