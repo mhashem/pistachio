@@ -19,6 +19,100 @@ See `PLAN.md → 📋 Backlog` for full implementation specs, file maps, and tes
 
 ---
 
+## v0.1.18 — Sprint 14: MCP Integration + Sprint 13: Memory Compaction + BUG-016
+
+**Date:** 2026-02-21
+
+### Summary
+
+Three deliverables: (1) BUG-016 fix — Delete/Backspace key now correctly removes the character before the cursor on Linux; (2) Sprint 13 — context window compaction with auto-trigger at 90%, manual `/compact` command, and a visual usage indicator; (3) Sprint 14 — full MCP (Model Context Protocol) client with stdio transport, `.mcp.json` config, and automatic tool registration using the `mcp__{server}__{tool}` naming convention.
+
+### What changed
+
+**BUG-016 — Delete key (InputPrompt.tsx)**
+- Added `key.delete` to the backspace handler guard. On Linux, Ink maps `\x7f` (physical Backspace) to `key.delete = true` with `input = ''`, bypassing the old `input === '\u007f'` check and landing in the forward-delete path. Fix makes the key behave correctly regardless of how Ink maps the byte.
+- Removed the now-redundant `key.delete → deleteForward()` block. Forward-delete is exclusively via `Ctrl+D`.
+- Added regression test: `handles Ctrl+D as forward-delete`.
+
+**Sprint 13 — Advanced Memory & Compaction**
+
+*`src/core/agent.ts`*
+- `agent.getTokenUsagePct()` — returns 0–1 fraction of `MAX_TOKENS` consumed (system prompt + all messages).
+- `agent.compact()` — calls the LLM to summarise the full conversation, replaces history with a 2-message stub (user summary header + short assistant ack). Returns summary text.
+- Auto-compact trigger in `chat()` and `streamChat()`: if usage ≥ 90% (`COMPACTION_AUTO_PCT`) before a turn, compact runs automatically.
+- Exported `COMPACTION_WARN_PCT = 0.70` and `COMPACTION_AUTO_PCT = 0.90` constants.
+
+*`src/core/slash-commands.ts`*
+- Added `/compact` to `SLASH_COMMANDS` registry.
+
+*`src/ui/App.tsx`*
+- `/compact` handler: shows a `Compacting…` message, calls `agent.compact()`, displays result with new usage %.
+- Post-response context-window indicator: when usage ≥ 70%, prints a coloured fill bar + `% context used — run /compact to free space`. Yellow at 70–89%; red at 90%+.
+- Updated `/help` listing to include `/compact`.
+
+*Tests*
+- `agent.test.ts`: 3 new tests — `getTokenUsagePct`, `compact() stub`, `compact() reduces usage`.
+- `slash-commands.test.ts`: updated registry assertion to include `/compact`.
+
+**Sprint 14 — MCP (Model Context Protocol) Integration**
+
+*`src/mcp/types.ts`* (NEW)
+- Protocol types: `McpConfig`, `McpServerConfig`, `McpToolDefinition`, `McpToolCallResult`, JSON-RPC wire types.
+
+*`src/mcp/client.ts`* (NEW)
+- `McpClient` — spawns a child process, communicates via newline-delimited JSON-RPC 2.0 over stdin/stdout.
+- `connect()` — performs the `initialize` handshake and sends `notifications/initialized`.
+- `listTools()` → `McpToolDefinition[]`.
+- `callTool(name, args)` → `string` (concatenated text content blocks).
+- `close()` — kills child process, rejects pending requests.
+- Line-buffered stdin parser; per-request 30s timeout; error and close event handling.
+
+*`src/mcp/loader.ts`* (NEW)
+- `loadMcpConfig(cwd)` — reads `.mcp.json`; returns `null` if absent, throws on malformed JSON.
+- `mcpToolToTool(serverName, client, def)` — converts an MCP tool definition to a Pistachio `Tool` with name `mcp__{serverName}__{toolName}`, `isSafe = true`.
+- `buildMcpTools(config)` — starts all servers from config, fetches tool lists, returns `{ tools, clients }`. Individual server failures are non-fatal (logged and skipped).
+
+*`src/cli.ts`*
+- Loads `.mcp.json` via `loadMcpConfig(process.cwd())` at startup.
+- Calls `buildMcpTools()` and appends MCP tools to `coreTools` before wrapping and registering.
+- Registers `SIGINT` / `exit` handlers to call `client.close()` on all MCP clients.
+
+*`src/mcp/__tests__/mcp.test.ts`* (NEW)
+- 8 tests: `loadMcpConfig` (null on missing, parses valid, throws on bad JSON), `mcpToolToTool` (namespaced name, execute delegation, default description, empty schema), `buildMcpTools` (skips bad server).
+
+### Test count
+
+| Sprint | Tests |
+|--------|-------|
+| Sprint 12 (v0.1.17) | 210 |
+| BUG-016 fix        | +1 → 211 |
+| Sprint 13          | +3 → 214 |
+| Sprint 14          | +8 → 222 |
+
+**Total: 222 tests / 17 suites — all green.**
+
+### `.mcp.json` usage example
+
+```json
+{
+  "mcpServers": {
+    "filesystem": {
+      "command": "npx",
+      "args": ["-y", "@modelcontextprotocol/server-filesystem", "/workspace"]
+    },
+    "github": {
+      "command": "npx",
+      "args": ["-y", "@modelcontextprotocol/server-github"],
+      "env": { "GITHUB_TOKEN": "ghp_..." }
+    }
+  }
+}
+```
+
+Tools appear in the agent's tool set as `mcp__filesystem__read_file`, `mcp__github__create_issue`, etc.
+
+---
+
 ## v0.1.17 — Sprint 12: UI Revamp — Pro Code Agent Style
 
 **Date:** 2026-02-21

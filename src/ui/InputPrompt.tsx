@@ -103,17 +103,12 @@ export const InputPrompt: React.FC<InputPromptProps> = ({ onSubmit }) => {
       return;
     }
 
-    // Backspace
-    if (key.backspace || input === '\u007f' || input === '\b') {
+    // Backspace — also handles key.delete because on Linux, Ink maps \x7f
+    // (physical Backspace) to key.delete=true with input='', bypassing the
+    // input==='\u007f' check. Both cases should delete the character before
+    // the cursor. Forward-delete is still available via Ctrl+D.
+    if (key.backspace || key.delete || input === '\u007f' || input === '\b') {
       editor.backspace();
-      syncMenu(editor.text, editor.lineCount);
-      updateState();
-      return;
-    }
-
-    // Delete (forward)
-    if (key.delete) {
-      editor.deleteForward();
       syncMenu(editor.text, editor.lineCount);
       updateState();
       return;

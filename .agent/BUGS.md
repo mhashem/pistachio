@@ -5,6 +5,60 @@ Ordered from most recent to oldest.
 
 ---
 
+## BUG-016 · Delete key calls `deleteForward()` instead of `backspace()` on Linux
+
+**Date:** 2026-02-21
+**Severity:** High — physical Backspace key does nothing when cursor is at end of line
+**Reported via:** Live session on Raspberry Pi (Linux)
+**Fixed in:** v0.5.2
+
+**Symptoms**
+
+Pressing the Delete/Backspace key in the input area had no visible effect. Characters were only removed
+if the user first moved the cursor to the left with the arrow key and then pressed Delete — i.e.
+forward-delete behaviour at a non-end position.
+
+**Root Cause**
+
+In Ink v5/v6 on Linux, the physical Backspace key sends `\x7f` (DEL character). Ink's stdin parser
+maps this byte to `key.delete = true` with `input = ''` (empty string). The `InputPrompt.tsx` handler
+checked for Backspace via:
+
+```typescript
+if (key.backspace || input === '\u007f' || input === '\b') { editor.backspace(); }
+```
+
+On Linux, `key.backspace` was `false` and `input` was `''`, so neither `key.backspace` nor
+`input === '\u007f'` matched. The code fell through to the `key.delete` branch:
+
+```typescript
+if (key.delete) { editor.deleteForward(); }   // ← wrong: forward-deletes, not backward
+```
+
+`deleteForward()` at end-of-line is a no-op, producing the "does nothing" symptom. Moving the cursor
+left put it ON a character, making `deleteForward()` do *something* visible — confirming the root cause.
+
+In `ink-testing-library`, `stdin.write('\u007f')` passes `input = '\u007f'` directly, so the
+`input === '\u007f'` branch matched and tests passed — masking the real-terminal regression.
+
+**Resolution**
+
+Added `key.delete` to the backspace guard in `InputPrompt.tsx`:
+
+```typescript
+if (key.backspace || key.delete || input === '\u007f' || input === '\b') {
+  editor.backspace();
+  ...
+}
+```
+
+Removed the separate `key.delete → deleteForward()` block. Forward-delete remains available via
+`Ctrl+D`, which is explicitly wired to `editor.deleteForward()` and unambiguous across all terminals.
+
+Added a regression test (`handles Ctrl+D as forward-delete`) to verify the forward-delete path is intact.
+
+---
+
 ## BUG-015 · `legacyToModelMessages` uses `args` instead of `input`, breaking multi-turn tool calls on Responses API
 
 **Date:** 2026-02-21

@@ -180,6 +180,54 @@ describe('AgentCoreV2', () => {
     expect(messages.length).toBe(2);
   });
 
+  it('getTokenUsagePct returns a value between 0 and 1', async () => {
+    const model = createTextModel(['Hello there!']);
+    const agent = new AgentCoreV2(model, { name: 'Test' }, [], {});
+
+    // Before any messages, usage should be > 0 (system prompt alone uses tokens)
+    const emptyPct = agent.getTokenUsagePct();
+    expect(emptyPct).toBeGreaterThanOrEqual(0);
+    expect(emptyPct).toBeLessThan(1);
+
+    await agent.chat('Hi');
+    const afterChatPct = agent.getTokenUsagePct();
+    // Should increase after a conversation turn
+    expect(afterChatPct).toBeGreaterThan(emptyPct);
+    expect(afterChatPct).toBeLessThan(1);
+  });
+
+  it('compact() replaces history with a 2-message summary stub', async () => {
+    // First model call → chat response, second → compact summary
+    const model = createTextModel(['First answer', 'Summary of conversation']);
+    const agent = new AgentCoreV2(model, { name: 'Test' }, [], {});
+
+    await agent.chat('What is the capital of France?');
+    expect(agent.getMessages().length).toBeGreaterThan(1);
+
+    const summary = await agent.compact();
+    expect(summary).toBe('Summary of conversation');
+
+    // After compaction, history is exactly 2 messages (stub user + assistant)
+    const messages = agent.getMessages();
+    expect(messages.length).toBe(2);
+    expect(messages[0].role).toBe('user');
+    expect(messages[0].content).toContain('[Context');
+    expect(messages[1].role).toBe('assistant');
+  });
+
+  it('compact() reduces token usage after a long conversation', async () => {
+    const model = createTextModel(['Long answer '.repeat(200), 'Compact summary']);
+    const agent = new AgentCoreV2(model, { name: 'Test' }, [], {});
+
+    await agent.chat('Tell me a very long story');
+    const beforePct = agent.getTokenUsagePct();
+
+    await agent.compact();
+    const afterPct = agent.getTokenUsagePct();
+
+    expect(afterPct).toBeLessThan(beforePct);
+  });
+
   it('should return fallback when no content generated', async () => {
     const model = new MockLanguageModelV3({
       doGenerate: async () =>

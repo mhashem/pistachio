@@ -12,9 +12,10 @@ import {
 } from '../slash-commands.js';
 
 describe('SLASH_COMMANDS registry', () => {
-  it('contains at least the six core commands', () => {
+  it('contains at least the core commands including /compact', () => {
     const names = SLASH_COMMANDS.map((c) => c.name);
     expect(names).toContain('/clear');
+    expect(names).toContain('/compact');
     expect(names).toContain('/help');
     expect(names).toContain('/history');
     expect(names).toContain('/settings');

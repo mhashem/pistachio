@@ -2,7 +2,7 @@
 
 Updated at the end of every sprint to reflect reality, not aspirations.
 
-**Current version:** `0.1.17` · **Patch increments each sprint**
+**Current version:** `0.1.18` · **Patch increments each sprint**
 
 ---
 
@@ -196,23 +196,23 @@ extracted (19 tests). `↑↓` navigate, `Enter`/`Tab` select, `Esc` dismiss.
 | 8 | **ThoughtBlock palette** — Swap magenta → cyan                                               | Medium   | ✅      |
 | 9 | **Remove `gradient-string` + `figlet` deps** — No longer needed after Banner rewrite         | Low      | ✅      |
 
-## 📝 Sprint 13 — Advanced Memory & Compaction
+## 📝 Sprint 13 — Advanced Memory & Compaction ✅ DONE
 
 | # | Item                                                                 | Priority | Status |
 |---|----------------------------------------------------------------------|----------|--------|
-| 1 | **Auto-Compaction** — LLM summarizes history when window is full     | High     |        |
-| 2 | **Manual Compaction** — `/compact` and `/summarize-from-here` cmds   | High     |        |
-| 3 | **Auto-Memory** — Agent writes global learnings persistently         | Medium   |        |
+| 1 | **Auto-Compaction** — LLM summarizes history when context ≥ 90%      | High     | ✅      |
+| 2 | **Manual Compaction** — `/compact` command                           | High     | ✅      |
+| 3 | **Context indicator** — Bar + % shown when usage ≥ 70%              | Medium   | ✅      |
 
-## 📝 Sprint 14 — MCP (Model Context Protocol) Integration
+## 📝 Sprint 14 — MCP (Model Context Protocol) Integration ✅ DONE
 
 | # | Item                                                                 | Priority | Status |
 |---|----------------------------------------------------------------------|----------|--------|
-| 1 | **MCP Client** — Implement client supporting `stdio` transport       | High     |        |
-| 2 | **Dynamic Tool Registration** — Map MCP tools to Vercel AI SDK       | High     |        |
-| 3 | **Config Management** — Support `.mcp.json` for auto-loading servers | High     |        |
+| 1 | **MCP Client** — `stdio` transport, JSON-RPC 2.0, full handshake    | High     | ✅      |
+| 2 | **Dynamic Tool Registration** — MCP tools → Pistachio `Tool[]`      | High     | ✅      |
+| 3 | **Config Management** — `.mcp.json` auto-loaded at startup          | High     | ✅      |
 
-## 📝 Sprint 14 — Extension Layer: Custom Commands & Plugins
+## 📝 Sprint 15 — Extension Layer: Custom Commands & Plugins
 
 | # | Item                                                                 | Priority | Status |
 |---|----------------------------------------------------------------------|----------|--------|
