@@ -3,7 +3,7 @@ import { ThoughtBlock } from './ThoughtBlock.js';
 import { Box, Static, Text, useApp, useInput } from 'ink';
 import { Spinner } from '@inkjs/ui';
 import { Banner } from './Banner.js';
-import { SessionHeader } from './SessionHeader.js';
+import { theme } from './theme.js';
 import {
   expandMentions,
   formatErrorMessage,
@@ -30,10 +30,10 @@ import { marked } from 'marked';
 // ---------------------------------------------------------------------------
 marked.setOptions({
   renderer: new TerminalRenderer({
-    code: chalk.yellow,
+    code: chalk.cyan,
     blockquote: chalk.gray.italic,
-    firstHeading: chalk.green.bold,
-    strong: chalk.red.bold,
+    firstHeading: chalk.cyan.bold,
+    strong: chalk.white.bold,
   }) as any,
 });
 
@@ -212,7 +212,7 @@ interface AppProps {
 // ---------------------------------------------------------------------------
 interface StaticItem {
   id: string;
-  type: 'banner' | 'header' | 'user' | 'assistant' | 'tool' | 'timing' | 'loaded' | 'thought';
+  type: 'banner' | 'user' | 'assistant' | 'tool' | 'timing' | 'loaded' | 'thought';
   content?: string;
   providerName?: string;
   envVarCount?: number;
@@ -221,37 +221,61 @@ interface StaticItem {
   files?: string[];
 }
 
+/**
+ * Returns the primary path/command/pattern argument for a tool status.
+ * Used in the 2-column tool status display: `✔  tool_name   <arg>`.
+ */
+const getArgSummary = (ts: ToolStatusEntry): string => {
+  const { name, args } = ts;
+  if (!args) return '';
+  switch (name) {
+    case 'read_file':
+    case 'write_file':
+    case 'patch_file':
+    case 'edit_file':
+    case 'delete_file':
+    case 'get_file_info':
+      return args.path ?? '';
+    case 'diff_files':
+      return args.path_a ?? '';
+    case 'list_directory':
+    case 'create_directory':
+      return args.path ?? '.';
+    case 'move_file':
+      return `${args.source ?? ''} → ${args.destination ?? ''}`;
+    case 'run_shell_command':
+      return args.command ?? '';
+    case 'web_fetch':
+      return args.url ?? '';
+    case 'search_files':
+      return `"${args.pattern ?? ''}"`;
+    case 'find_files':
+      return args.pattern ?? '';
+    default:
+      return '';
+  }
+};
+
+/** Kept for Spinner label (verb phrase). */
 const getToolLabel = (ts: ToolStatusEntry): string => {
   const { name, args } = ts;
   if (!args) return name;
-
   switch (name) {
-    case 'read_file':
-      return `Reading ${args.path}`;
-    case 'write_file':
-      return `Writing ${args.path}`;
-    case 'patch_file':
-      return `Patching ${args.path}`;
-    case 'list_directory':
-      return `Listing ${args.path || '.'}`;
-    case 'run_shell_command':
-      return `Running: ${args.command}`;
-    case 'web_fetch':
-      return `Fetching ${args.url}`;
-    case 'search_files':
-      return `Searching for "${args.pattern}"`;
-    case 'find_files':
-      return `Finding files matching "${args.pattern}"`;
-    case 'get_file_info':
-      return `Getting info for ${args.path}`;
-    case 'create_directory':
-      return `Creating directory ${args.path}`;
-    case 'move_file':
-      return `Moving ${args.source} → ${args.destination}`;
-    case 'delete_file':
-      return `Deleting ${args.path}`;
-    default:
-      return name;
+    case 'read_file':      return `Reading ${args.path}`;
+    case 'write_file':     return `Writing ${args.path}`;
+    case 'patch_file':     return `Patching ${args.path}`;
+    case 'edit_file':      return `Editing ${args.path}`;
+    case 'list_directory': return `Listing ${args.path || '.'}`;
+    case 'run_shell_command': return `Running: ${args.command}`;
+    case 'web_fetch':      return `Fetching ${args.url}`;
+    case 'search_files':   return `Searching for "${args.pattern}"`;
+    case 'find_files':     return `Finding "${args.pattern}"`;
+    case 'get_file_info':  return `Info: ${args.path}`;
+    case 'create_directory': return `Creating ${args.path}`;
+    case 'move_file':      return `Moving ${args.source}`;
+    case 'delete_file':    return `Deleting ${args.path}`;
+    case 'diff_files':     return `Diffing ${args.path_a}`;
+    default:               return name;
   }
 };
 
@@ -273,8 +297,7 @@ export const App: React.FC<AppProps> = ({
   const ctrlCCount = useRef(0);
   const isStreaming = process.env.LLM_RESPONSE !== 'blocking';
   const [staticItems, setStaticItems] = React.useState<StaticItem[]>([
-    { id: 'banner', type: 'banner' },
-    { id: 'header', type: 'header', providerName, envVarCount },
+    { id: 'banner', type: 'banner', providerName, envVarCount },
   ]);
   const turnCounter = useRef(0);
   // Accumulates reasoning chunks without re-renders; flushed after stream ends
@@ -517,11 +540,12 @@ export const App: React.FC<AppProps> = ({
           id: `user-${turnId}`,
           type: 'user',
           content:
-            chalk.dim('─'.repeat(process.stdout.columns || 80)) +
             '\n' +
-            chalk.green.bold('') +
-            '\n\n' +
-            trimmed,
+            chalk.dim('  ' + '─'.repeat(Math.max((process.stdout.columns || 80) - 4, 20))) +
+            '\n' +
+            chalk.green.bold(`  ${theme.icons.user} `) +
+            trimmed +
+            '\n',
         },
       ]);
 
@@ -635,10 +659,9 @@ export const App: React.FC<AppProps> = ({
       {/* Static items: banner, header, completed messages */}
       <Static items={staticItems}>
         {(item) => {
-          if (item.type === 'banner') return <Banner key={item.id} />;
-          if (item.type === 'header')
+          if (item.type === 'banner')
             return (
-              <SessionHeader
+              <Banner
                 key={item.id}
                 providerName={item.providerName!}
                 envVarCount={item.envVarCount!}
@@ -658,8 +681,8 @@ export const App: React.FC<AppProps> = ({
           if (item.type === 'user') return <Text key={item.id}>{item.content}</Text>;
           if (item.type === 'assistant')
             return (
-              <Box key={item.id} flexDirection="column">
-                <Text>{chalk.red.bold('✦ Pistachio')}</Text>
+              <Box key={item.id} flexDirection="column" marginTop={1}>
+                <Text>{chalk.cyan(`${theme.icons.agent} pistachio`)}</Text>
                 <Text>{''}</Text>
                 <Text>{item.content}</Text>
               </Box>
@@ -667,38 +690,31 @@ export const App: React.FC<AppProps> = ({
           if (item.type === 'timing')
             return (
               <Text key={item.id} dimColor>
-                {'\n  Worked for ' + item.elapsed + 's'}
+                {'  ' + theme.icons.clock + ' ' + item.elapsed + 's'}
               </Text>
             );
-          if (item.type === 'thought')
+          if (item.type === 'thought') {
+            const firstLine =
+              item.elapsed ??
+              (item.content || '').split('\n').find((l) => l.trim())?.slice(0, 60) ??
+              '…';
             return (
               <Box key={item.id}>
-                <Text dimColor>
-                  {` ◆ Thinking ▸ ${item.elapsed ?? (item.content || '').split('\n').find((l) => l.trim())?.slice(0, 60) ?? '…'}`}
-                </Text>
+                <Text dimColor>{`  ${theme.icons.thinking} thinking ▸ ${firstLine}`}</Text>
               </Box>
             );
+          }
           if (item.type === 'tool' && item.toolStatus) {
             const ts = item.toolStatus;
-            const icon =
-              ts.status === 'success'
-                ? chalk.green(figures.tick)
-                : ts.status === 'running'
-                  ? chalk.yellow(figures.info)
-                  : chalk.red(figures.cross);
-
-            const label =
-              ts.status === 'error'
-                ? chalk.red(`${getToolLabel(ts)}: ${ts.errorMessage}`)
-                : ts.status === 'running'
-                  ? chalk.white(getToolLabel(ts))
-                  : chalk.dim(getToolLabel(ts));
-
+            const icon = ts.status === 'success'
+              ? chalk.green(theme.icons.success)
+              : chalk.red(theme.icons.error);
+            const nameStr = ts.status === 'error' ? chalk.red(ts.name) : chalk.bold(ts.name);
+            const detail = ts.status === 'error'
+              ? chalk.red(`  ${ts.errorMessage ?? ''}`)
+              : chalk.dim(`  ${getArgSummary(ts)}`);
             return (
-              <Text key={item.id}>
-                {' '}
-                {icon} {label}
-              </Text>
+              <Text key={item.id}>{`  ${icon}  ${nameStr}${detail}`}</Text>
             );
           }
           return null;
@@ -725,9 +741,8 @@ export const App: React.FC<AppProps> = ({
           {state.toolStatuses
             .filter((t) => t.status === 'running')
             .map((t, i) => (
-              <Box key={i}>
-                <Text dimColor> </Text>
-                <Spinner label={getToolLabel(t)} />
+              <Box key={i} marginLeft={2}>
+                <Spinner label={`${t.name}   ${chalk.dim(getArgSummary(t))}`} />
               </Box>
             ))}
           {state.toolStatuses.filter((t) => t.status === 'running').length === 0 &&
@@ -741,40 +756,33 @@ export const App: React.FC<AppProps> = ({
 
       {state.phase.type === 'running' && state.streamChunks.length > 0 && (
         <Box flexDirection="column">
-          <Text>{chalk.red.bold('✦ Pistachio')}</Text>
+          <Text>{chalk.cyan(`${theme.icons.agent} pistachio`)}</Text>
           <Text>{''}</Text>
           <Text>{state.streamChunks.join('')}</Text>
         </Box>
       )}
 
       {state.phase.type === 'error' && (
-        <Box flexDirection="column">
+        <Box
+          flexDirection="column"
+          borderStyle="round"
+          borderColor={theme.colors.error}
+          paddingX={2}
+          paddingY={1}
+          marginY={1}
+        >
           {(state.phase as any).isAuth ? (
             <>
-              <Text color="red" bold>
-                {' '}
-                {figures.cross} Authentication failed
-              </Text>
-              <Text dimColor> Your API key was rejected by the provider.</Text>
-              <Text dimColor>
-                {' '}
-                Fix: <Text>pistachio config set apiKey {'<your-key>'}</Text>
-              </Text>
-              <Text dimColor>
-                {' '}
-                Full error in: <Text>.agent/logs/debug.log</Text>
-              </Text>
+              <Text color={theme.colors.error} bold>{`${theme.icons.error}  Authentication failed`}</Text>
+              <Text dimColor>{'Your API key was rejected by the provider.'}</Text>
+              <Text dimColor>{'Fix: pistachio config set apiKey <your-key>'}</Text>
             </>
           ) : (
-            <>
-              <Text color="red">
-                {' '}
-                {figures.cross} {(state.phase as any).message}
-              </Text>
-              <Text dimColor> Details: .agent/logs/debug.log</Text>
-            </>
+            <Text color={theme.colors.error}>{`${theme.icons.error}  ${(state.phase as any).message}`}</Text>
           )}
-          <Text dimColor>{'\n  Press any key to continue...'}</Text>
+          <Text dimColor>{'Details: .agent/logs/debug.log'}</Text>
+          <Text>{''}</Text>
+          <Text dimColor>{'Press any key to continue'}</Text>
         </Box>
       )}
 
@@ -794,8 +802,7 @@ export const App: React.FC<AppProps> = ({
       )}
 
       {state.phase.type === 'idle' && (
-        <Box flexDirection="column">
-          <Text dimColor>{'─'.repeat(process.stdout.columns || 80)}</Text>
+        <Box borderStyle="round" borderColor={theme.colors.border} paddingX={1} width="100%">
           <InputPrompt onSubmit={handleSubmit} />
         </Box>
       )}

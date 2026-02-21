@@ -3,7 +3,7 @@
 Single source of truth for **what is currently implemented and shipped**.
 Updated at the end of every sprint.
 
-*Version: 0.1.16 · Last Updated: 2026-02-21 (Sprint 11 — UI Tools & Collapsible Thinking)*
+*Version: 0.1.17 · Last Updated: 2026-02-21 (Sprint 12 — UI Revamp: Pro Code Agent Style)*
 
 ---
 
@@ -22,24 +22,26 @@ Updated at the end of every sprint.
 
 ---
 
-## Phase 2: UX/UI ✅ (Ink Migration v0.1.6, Refactor v0.1.7)
+## Phase 2: UX/UI ✅ (Ink Migration v0.1.6, Refactor v0.1.7, UI Revamp v0.1.17)
 
 | Feature                        | Detail                                                                                                                                                       |
 |--------------------------------|--------------------------------------------------------------------------------------------------------------------------------------------------------------|
 | **Ink rendering**              | React for CLI via `ink@^6` + `react@^19`; declarative components replace all manual ANSI/cursor control                                                      |
-| **Component architecture**     | `src/ui/` — `App.tsx` (root state machine), `Banner.tsx`, `SessionHeader.tsx`, `InputPrompt.tsx`, `HitlConfirm.tsx`, `Onboarding.tsx`, `hooks/useSpinner.ts` |
+| **Component architecture**     | `src/ui/` — `App.tsx` (root state machine), `Banner.tsx`, `InputPrompt.tsx`, `HitlConfirm.tsx`, `ThoughtBlock.tsx`, `Onboarding.tsx`, `theme.ts`             |
+| **Theme system**               | `src/ui/theme.ts` — centralized color tokens and icon set; all components import from here                                                                   |
 | **`useReducer` state machine** | `AppPhase`: `onboarding` → `idle` → `running` → `hitl` → `error`; single source of truth                                                                     |
-| Streaming                      | Token-by-token via `streamChat`; chunks collected in React state; `✦ Pistachio` header on first chunk                                                        |
-| Markdown rendering             | `marked` + `marked-terminal`; code blocks, bold, lists, blockquotes                                                                                          |
-| Gradient banner                | `<Banner />` component; Slant ASCII + green/red gradient (`figlet`, `gradient-string`)                                                                       |
-| Tool status                    | Callback-based `ToolStatusFns` bridge → React state; tick/cross rendered in `<Static>` list                                                                  |
+| Streaming                      | Token-by-token via `streamChat`; chunks collected in React state; `◆ pistachio` cyan header on first chunk                                                   |
+| Markdown rendering             | `marked` + `marked-terminal`; code→cyan, strong→white bold, heading→cyan bold                                                                                |
+| Compact banner                 | `<Banner />` — single-line header: `✦ pistachio  v0.1.17` left, `provider · ~/path` right; no ASCII art, no `gradient-string`/`figlet`                       |
+| Tool status                    | Callback-based `ToolStatusFns` bridge → React state; `✔  tool_name   dim(path)` 2-column format in `<Static>`; live spinner shows `name   dim(arg)`         |
 | Spinner                        | `@inkjs/ui` `<Spinner>` component; `useSpinner` hook bridges `SpinnerFns` → React dispatch                                                                   |
-| Input                          | `<InputPrompt />` — **Refactored in v0.1.7**; proper mid-line cursor rendering; `useState` state sync; 100-entry history; shortcuts; Shift+Enter             |
+| Input                          | `<InputPrompt />` wrapped in rounded gray bordered `<Box>`; 100-entry history; shortcuts; Shift+Enter                                                        |
 | Slash-command menu             | Inline in `<InputPrompt />`; reuses `slash-commands.ts` filter logic; arrow nav, Enter/Tab select                                                            |
-| Session header                 | `<SessionHeader />` — workspace, provider, `.env` var count                                                                                                  |
-| Response footer                | `Worked for Xs` timing rendered in `<Static>` after each turn                                                                                                |
-| HITL confirmation              | `<HitlConfirm />` component; `useInput` single-keypress y/N; promise resolved via `HitlFns` bridge                                                           |
-| Dotenv                         | `{ quiet: true }` suppresses dotenv output; var count shown in session header                                                                                |
+| Response footer                | `◷ Xs` timing rendered in `<Static>` after each turn                                                                                                         |
+| HITL confirmation              | `<HitlConfirm />` — rounded yellow bordered dialog; tool name + action on separate lines; `useInput` y/N                                                     |
+| Error display                  | Rounded red bordered box; auth errors → fix hint; general errors → message + log pointer                                                                     |
+| Extended thinking              | `<ThoughtBlock />` — collapsed `◆ thinking ▸ summary [T]` or expanded cyan bordered box; T key toggles                                                       |
+| Dotenv                         | `{ quiet: true }` suppresses dotenv output; var count shown in header right side                                                                             |
 | UI Tests                       | `InputPrompt.test.tsx` achieving high coverage of key input and menu logic                                                                                   |
 
 ---

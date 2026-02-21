@@ -2,7 +2,7 @@
 
 Updated at the end of every sprint to reflect reality, not aspirations.
 
-**Current version:** `0.1.16` · **Patch increments each sprint**
+**Current version:** `0.1.17` · **Patch increments each sprint**
 
 ---
 
@@ -182,7 +182,21 @@ extracted (19 tests). `↑↓` navigate, `Enter`/`Tab` select, `Esc` dismiss.
 | 2 | **`edit_file` tool** — multi-hunk atomic edits; fail-fast; snapshot-integrated         | High     | ✅      |
 | 3 | **Collapsible Thinking** — `onReasoning` callback, live `ThoughtBlock`, T key toggle   | High     | ✅      |
 
-## 📝 Sprint 12 — Advanced Memory & Compaction
+## 📝 Sprint 12 — UI Revamp: Pro Code Agent Style ✅ DONE
+
+| # | Item                                                                                          | Priority | Status |
+|---|-----------------------------------------------------------------------------------------------|----------|--------|
+| 1 | **`theme.ts`** — Centralized color tokens and icon set                                       | High     | ✅      |
+| 2 | **Compact header** — Replace 8-line ASCII art banner with single-line branded header          | High     | ✅      |
+| 3 | **Bordered input** — Rounded border around input area; remove standalone separator            | High     | ✅      |
+| 4 | **Tool status redesign** — `✔  tool_name   path` 2-column format; spinner on same line       | High     | ✅      |
+| 5 | **Agent prefix** — `✦ Pistachio` red → `◆ pistachio` cyan; fix markdown colors               | High     | ✅      |
+| 6 | **Bordered HITL dialog** — Yellow rounded box with tool name + action on separate lines       | Medium   | ✅      |
+| 7 | **Bordered error display** — Red rounded box replacing plain text error lines                 | Medium   | ✅      |
+| 8 | **ThoughtBlock palette** — Swap magenta → cyan                                               | Medium   | ✅      |
+| 9 | **Remove `gradient-string` + `figlet` deps** — No longer needed after Banner rewrite         | Low      | ✅      |
+
+## 📝 Sprint 13 — Advanced Memory & Compaction
 
 | # | Item                                                                 | Priority | Status |
 |---|----------------------------------------------------------------------|----------|--------|
@@ -190,7 +204,7 @@ extracted (19 tests). `↑↓` navigate, `Enter`/`Tab` select, `Esc` dismiss.
 | 2 | **Manual Compaction** — `/compact` and `/summarize-from-here` cmds   | High     |        |
 | 3 | **Auto-Memory** — Agent writes global learnings persistently         | Medium   |        |
 
-## 📝 Sprint 13 — MCP (Model Context Protocol) Integration
+## 📝 Sprint 14 — MCP (Model Context Protocol) Integration
 
 | # | Item                                                                 | Priority | Status |
 |---|----------------------------------------------------------------------|----------|--------|

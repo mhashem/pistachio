@@ -19,6 +19,27 @@ See `PLAN.md → 📋 Backlog` for full implementation specs, file maps, and tes
 
 ---
 
+## v0.1.17 — Sprint 12: UI Revamp — Pro Code Agent Style
+
+**Date:** 2026-02-21
+
+### Summary
+
+Full visual overhaul of the Pistachio CLI to match professional code agent UIs (Claude Code, Cursor CLI). No new features — pure visual elevation using existing Ink primitives. Key changes: compact single-line branded header replaces 8-line ASCII art, rounded bordered input box, 2-column tool status format, cyan `◆ pistachio` agent prefix, bordered HITL dialog, bordered error box, cyan ThoughtBlock palette, and removal of `gradient-string` + `figlet` dependencies.
+
+### What changed
+
+| Area | Change |
+|------|--------|
+| **New: `src/ui/theme.ts`** | Centralized color tokens (`brand`, `primary`, `success`, `error`, `warning`, `border`) and icon set (`◆`, `❯`, `✔`, `✘`, `◷`, `·`, `✦`) |
+| **Rewritten: `src/ui/Banner.tsx`** | Compact single-line header: `✦ pistachio  v0.1.17` left, `provider · ~/path` right; removes `gradient-string` + `figlet` |
+| **Modified: `src/ui/ThoughtBlock.tsx`** | Palette swap: magenta → cyan throughout; label lowercased |
+| **Modified: `src/ui/HitlConfirm.tsx`** | Replaced single warning line with rounded yellow bordered dialog box |
+| **Modified: `src/ui/App.tsx`** | Multiple rendering changes: `StaticItem` type cleaned up; `getArgSummary()` helper added; tool status → `✔  tool_name   dim(path)` format; live spinner shows `name   dim(arg)`; agent prefix → `◆ pistachio` cyan; error display → rounded red bordered box; input → rounded gray bordered box; user message separator uses `theme.icons.user`; marked colors updated (code→cyan, strong→white bold, heading→cyan bold) |
+| **Removed deps** | `gradient-string`, `figlet`, `@types/figlet` uninstalled |
+
+---
+
 ## v0.1.16 — Sprint 11: UI Tools & Collapsible Thinking
 
 **Date:** 2026-02-21
