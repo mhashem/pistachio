@@ -13,12 +13,12 @@ import {
   GetFileInfoTool,
   ListDirectoryTool,
   MoveFileTool,
-  PatchFileTool,
   ReadFileTool,
   WriteFileTool,
 } from './tools/file-system.js';
 import { FindFilesTool, SearchFilesTool } from './tools/search.js';
 import { RunShellCommandTool } from './tools/shell.js';
+import { TodoStore, TodoWriteTool, TodoReadTool } from './tools/todo.js';
 import { WebFetchTool } from './tools/web.js';
 import { type Tool } from './types/tools.js';
 import { config } from './core/config.js';
@@ -34,7 +34,7 @@ import type { McpClient } from './mcp/client.js';
 // Suppress dotenv's own console output; we surface env info in the session header.
 const dotenvResult = dotenv.config({ quiet: true } as any);
 
-const VERSION = '0.6.4';
+const VERSION = '0.6.5';
 
 // ---------------------------------------------------------------------------
 // No-op spinner — Ink handles spinner display via React state.
@@ -173,6 +173,7 @@ const startChat = async (options: { provider?: string }) => {
     // -------------------------------------------------------------------
     // Core tools
     // -------------------------------------------------------------------
+    const todoStore = new TodoStore();
     const coreTools: Tool[] = [
       new ReadFileTool(),
       new WriteFileTool(),
@@ -181,13 +182,14 @@ const startChat = async (options: { provider?: string }) => {
       new WebFetchTool(),
       new SearchFilesTool(),
       new FindFilesTool(),
-      new PatchFileTool(),
       new GetFileInfoTool(),
       new CreateDirectoryTool(),
       new MoveFileTool(),
       new DeleteFileTool(),
       new DiffFilesTool(),
       new EditFileTool(),
+      new TodoWriteTool(todoStore),
+      new TodoReadTool(todoStore),
     ];
 
     // -------------------------------------------------------------------
@@ -246,6 +248,7 @@ const startChat = async (options: { provider?: string }) => {
       contextManager.getProjectContext(),
       contextManager.getSkills(),
       aiTools,
+      { maxSteps: config.get('maxSteps') },
     );
 
     // -------------------------------------------------------------------

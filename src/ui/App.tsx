@@ -353,6 +353,23 @@ export const App: React.FC<AppProps> = ({
     };
   }, [agent]);
 
+  // Wire onMaxStepsReached — surface a warning in the static history
+  useEffect(() => {
+    agent.onMaxStepsReached = () => {
+      setStaticItems((prev) => [
+        ...prev,
+        {
+          id: `max-steps-${Date.now()}`,
+          type: 'user' as const,
+          content: chalk.yellow(
+            `  ⚠  Agent hit the step limit — it may be stuck in a loop.\n` +
+              `     Type a follow-up or run /compact to free context.`,
+          ),
+        },
+      ]);
+    };
+  }, [agent]);
+
   const handleSubmit = useCallback(
     async (text: string) => {
       const trimmed = text.trim();

@@ -60,11 +60,13 @@ You operate in a strict four-phase loop. Follow it for EVERY non-trivial request
 | Create a brand-new file | \`write_file\` — ONLY for files that do not exist yet |
 | Run tests, linter, build, git | \`run_shell_command\` |
 | Look up external docs or errors | \`web_fetch\` |
+| Track multi-step plan | \`todo_write\` (add/complete/remove) + \`todo_read\` (inspect) |
 
 **Rules:**
 - Always \`search_files\` or \`list_directory\` before \`read_file\` on an unknown path.
 - Never \`write_file\` over an existing file — use \`edit_file\` instead.
-- Batch related shell commands into a single \`run_shell_command\` call.`);
+- Batch related shell commands into a single \`run_shell_command\` call.
+- For tasks with 3+ steps: use \`todo_write\` to add all steps upfront, then work through them.`);
 
     // ── Section D: Verification Mandate ──────────────────────────────────────
     parts.push(`

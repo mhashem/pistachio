@@ -7,7 +7,6 @@ import {
   GetFileInfoTool,
   ListDirectoryTool,
   MoveFileTool,
-  PatchFileTool,
   ReadFileTool,
   WriteFileTool,
 } from '../file-system.js';
@@ -96,59 +95,6 @@ describe('file-system path validation', () => {
   });
 
   // ── New tools ────────────────────────────────────────────────────────────────
-
-  describe('PatchFileTool', () => {
-    const tool = new PatchFileTool();
-
-    it('replaces old_content with new_content', async () => {
-      (fs.mkdir as any).mockResolvedValue(undefined);
-      (fs.readFile as any).mockResolvedValue('hello world\nfoo bar\n');
-      (fs.writeFile as any).mockResolvedValue(undefined);
-      const result = await tool.execute({
-        path: 'src/a.ts',
-        old_content: 'hello world',
-        new_content: 'goodbye world',
-      });
-      expect(result).toContain('Successfully patched');
-      expect(fs.mkdir).toHaveBeenCalledWith(expect.stringContaining('src'), { recursive: true });
-      const written = (fs.writeFile as any).mock.calls[0][1];
-      expect(written).toContain('goodbye world');
-      expect(written).toContain('foo bar');
-    });
-
-    it('returns an error when old_content is not found', async () => {
-      (fs.readFile as any).mockResolvedValue('some other content');
-      const result = await tool.execute({
-        path: 'src/a.ts',
-        old_content: 'not present',
-        new_content: 'x',
-      });
-      expect(result).toContain('not found');
-      expect(fs.writeFile).not.toHaveBeenCalled();
-    });
-
-    it('returns an error when old_content is ambiguous (multiple matches)', async () => {
-      (fs.readFile as any).mockResolvedValue('dup\ndup\n');
-      const result = await tool.execute({ path: 'src/a.ts', old_content: 'dup', new_content: 'x' });
-      expect(result).toContain('appears');
-      expect(fs.writeFile).not.toHaveBeenCalled();
-    });
-
-    it('blocks patching outside workspace', async () => {
-      await expect(
-        tool.execute({ path: '../../etc/hosts', old_content: 'x', new_content: 'y' }),
-      ).rejects.toThrow('outside the workspace');
-    });
-
-    it('is not safe (requires HITL)', () => {
-      expect(tool.isSafe).toBe(false);
-    });
-
-    it('has a confirmMessage', () => {
-      expect(typeof tool.confirmMessage).toBe('function');
-      expect((tool.confirmMessage as any)({ path: 'a.ts', old_content: 'x\ny' })).toContain('a.ts');
-    });
-  });
 
   describe('CreateDirectoryTool', () => {
     const tool = new CreateDirectoryTool();

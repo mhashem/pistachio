@@ -13,10 +13,10 @@ export const COMPACTION_WARN_PCT = 0.70;
 export const COMPACTION_AUTO_PCT = 0.90;
 
 /**
- * Maximum number of tool-call round-trips per user turn.
- * Maps to AI SDK's `maxSteps` parameter.
+ * Default maximum number of tool-call round-trips per user turn.
+ * Can be overridden via AgentCoreV2 constructor options or pistachio config.
  */
-const MAX_TOOL_ITERATIONS = 10;
+const DEFAULT_MAX_STEPS = 10;
 
 /**
  * AgentCoreV2 — AI SDK-powered agent core.
@@ -30,20 +30,33 @@ const MAX_TOOL_ITERATIONS = 10;
  * - Provider wire-format conversion is handled by AI SDK internally
  * - HITL, truncation, and spinner are handled by tool adapter wrappers
  */
+export interface AgentOptions {
+  /** Maximum tool-call round-trips per turn. Defaults to 10. */
+  maxSteps?: number;
+}
+
 export class AgentCoreV2 {
   public onThought?: (text: string) => void;
   /** Fires with each reasoning/thinking chunk from models that support extended thinking. */
   public onReasoning?: (chunk: string) => void;
+  /**
+   * Fires when the agent exhausts its maxSteps budget without reaching a final answer.
+   * Use this to show a warning in the UI ("Agent hit the step limit — it may be looping").
+   */
+  public onMaxStepsReached?: () => void;
   private messages: ModelMessage[] = [];
   private systemPrompt: string;
   private tokenManager: TokenManager = new TokenManager();
+  private maxSteps: number;
 
   constructor(
     private model: LanguageModel,
     context: ProjectContext,
     skills: Skill[],
     private tools: ToolSet,
+    options: AgentOptions = {},
   ) {
+    this.maxSteps = options.maxSteps ?? DEFAULT_MAX_STEPS;
     const promptBuilder = new PromptBuilder();
     this.systemPrompt = promptBuilder.buildSystemPrompt(context, skills);
     logger.debug('AgentCoreV2 initialized with AI SDK');
@@ -61,16 +74,24 @@ export class AgentCoreV2 {
 
     const pruned = this.pruneForAISDK();
 
+    const seenSignatures = new Set<string>();
+    let loopDetected = false;
+
     const result = await generateText({
       model: this.model,
       system: this.systemPrompt,
       messages: pruned,
       tools: this.tools,
-      stopWhen: stepCountIs(MAX_TOOL_ITERATIONS),
+      stopWhen: stepCountIs(this.maxSteps),
       onStepFinish: ({ toolCalls }) => {
-        if (toolCalls && toolCalls.length > 0) {
-          logger.debug(`Tool calls: ${JSON.stringify(toolCalls.map((tc: any) => tc.toolName))}`);
+        if (!toolCalls || toolCalls.length === 0) return;
+        logger.debug(`Tool calls: ${JSON.stringify(toolCalls.map((tc: any) => tc.toolName))}`);
+        const sig = JSON.stringify(toolCalls.map((tc: any) => [tc.toolName, tc.args]));
+        if (seenSignatures.has(sig)) {
+          loopDetected = true;
+          logger.warn(`Loop detected — repeated tool call signature: ${sig.slice(0, 120)}`);
         }
+        seenSignatures.add(sig);
       },
     });
 
@@ -81,6 +102,10 @@ export class AgentCoreV2 {
     const reasoning = (result as any).reasoning as string | undefined;
     if (reasoning && this.onReasoning) {
       this.onReasoning(reasoning);
+    }
+
+    if (result.finishReason === 'length' || loopDetected) {
+      this.onMaxStepsReached?.();
     }
 
     if (result.text) {
@@ -103,18 +128,26 @@ export class AgentCoreV2 {
 
     const pruned = this.pruneForAISDK();
 
+    const seenSignatures = new Set<string>();
+    let loopDetected = false;
+
     const result = streamText({
       model: this.model,
       system: this.systemPrompt,
       messages: pruned,
       tools: this.tools,
-      stopWhen: stepCountIs(MAX_TOOL_ITERATIONS),
+      stopWhen: stepCountIs(this.maxSteps),
       onStepFinish: ({ toolCalls }) => {
-        if (toolCalls && toolCalls.length > 0) {
-          logger.debug(
-            `Tool calls (stream): ${JSON.stringify(toolCalls.map((tc: any) => tc.toolName))}`,
-          );
+        if (!toolCalls || toolCalls.length === 0) return;
+        logger.debug(
+          `Tool calls (stream): ${JSON.stringify(toolCalls.map((tc: any) => tc.toolName))}`,
+        );
+        const sig = JSON.stringify(toolCalls.map((tc: any) => [tc.toolName, tc.args]));
+        if (seenSignatures.has(sig)) {
+          loopDetected = true;
+          logger.warn(`Loop detected — repeated tool call signature: ${sig.slice(0, 120)}`);
         }
+        seenSignatures.add(sig);
       },
     });
 
@@ -138,6 +171,11 @@ export class AgentCoreV2 {
     // After stream completes, persist response messages
     const response = await result.response;
     this.messages.push(...response.messages);
+
+    const finishReason = await result.finishReason;
+    if (finishReason === 'length' || loopDetected) {
+      this.onMaxStepsReached?.();
+    }
 
     if (fullContent) {
       logger.info(`Assistant (stream): ${fullContent}`);

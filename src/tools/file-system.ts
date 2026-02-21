@@ -56,7 +56,7 @@ export class ReadFileTool implements Tool {
 export class WriteFileTool implements Tool {
   name = 'write_file';
   description =
-    'Write (or overwrite) a file in the workspace. For small targeted changes prefer patch_file to avoid rewriting the entire file.';
+    'Write (or overwrite) a file in the workspace. Only use for new files — prefer edit_file for modifying existing files.';
   isSafe = false;
   parameters = {
     type: 'object',
@@ -99,72 +99,6 @@ export class ListDirectoryTool implements Tool {
 // ---------------------------------------------------------------------------
 // New tools
 // ---------------------------------------------------------------------------
-
-/**
- * Surgical find-and-replace — preferred over write_file for targeted edits.
- *
- * Fails if old_content is not found (prevents silent no-ops) or appears more
- * than once (prevents ambiguous replacement). Always read the file first to
- * confirm the exact text before calling this tool.
- */
-export class PatchFileTool implements Tool {
-  name = 'patch_file';
-  description =
-    'Apply a surgical find-and-replace to a file. old_content must match the existing text EXACTLY (including whitespace and newlines). The operation fails if old_content is not found or appears more than once. Preferred over write_file for targeted edits since it preserves surrounding code.';
-  isSafe = false;
-  parameters = {
-    type: 'object',
-    properties: {
-      path: { type: 'string', description: 'Path to the file to patch.' },
-      old_content: {
-        type: 'string',
-        description: 'The exact text to find and replace. Must match character-for-character.',
-      },
-      new_content: {
-        type: 'string',
-        description: 'The replacement text.',
-      },
-    },
-    required: ['path', 'old_content', 'new_content'],
-  };
-
-  confirmMessage = (args: any) => {
-    const lines = String(args.old_content ?? '').split('\n').length;
-    return `Agent wants to patch "${args.path}" — replacing ~${lines} line${lines !== 1 ? 's' : ''}`;
-  };
-
-  async execute({
-    path: filePath,
-    old_content,
-    new_content,
-  }: {
-    path: string;
-    old_content: string;
-    new_content: string;
-  }): Promise<string> {
-    const validatedPath = validatePath(filePath);
-    const content = await fs.readFile(validatedPath, 'utf-8');
-
-    if (!content.includes(old_content)) {
-      return (
-        `Error: old_content not found in "${filePath}". ` +
-        `The file may have changed since you last read it — read it again before patching.`
-      );
-    }
-
-    const occurrences = content.split(old_content).length - 1;
-    if (occurrences > 1) {
-      return (
-        `Error: old_content appears ${occurrences} times in "${filePath}". ` +
-        `Provide more surrounding context to make the match unique.`
-      );
-    }
-
-    await fs.mkdir(path.dirname(validatedPath), { recursive: true });
-    await fs.writeFile(validatedPath, content.replace(old_content, new_content), 'utf-8');
-    return `Successfully patched "${filePath}"`;
-  }
-}
 
 export class CreateDirectoryTool implements Tool {
   name = 'create_directory';
