@@ -2,7 +2,7 @@
 
 Updated at the end of every sprint to reflect reality, not aspirations.
 
-**Current version:** `0.1.22` · **Patch increments each sprint**
+**Current version:** `0.1.23` · **Patch increments each sprint**
 
 ---
 
@@ -972,3 +972,20 @@ export class EditFileTool implements Tool {
 6. All edits applied atomically (file not written until all pass)
 
 **Priority:** High — directly reduces HITL friction for multi-location edits; the most impactful new tool
+
+---
+
+## 📝 Sprint 18 — Loop Correctness & Efficiency ✅ DONE
+
+| # | Item                                                                                         | Priority | Status |
+|---|----------------------------------------------------------------------------------------------|----------|--------|
+| 1 | **`todo_write` + `todo_read` tools** — TodoStore singleton, track multi-step plans in-session | High    | ✅      |
+| 2 | **Shell timeout** — `timeout_ms` parameter (default 30 s), structured output parser           | High     | ✅      |
+| 3 | **Structured output parser** — `src/tools/output-parser.ts`; ✔/✘ summaries for test/tsc/lint | High    | ✅      |
+| 4 | **Remove `patch_file`** — `edit_file` is strictly superior; reduce tool confusion             | High     | ✅      |
+| 5 | **Loop detection** — Track tool call signatures per turn; warn on repeat in `onStepFinish`   | High     | ✅      |
+| 6 | **maxSteps callback** — `onMaxStepsReached` fires when step budget exhausted; UI warning      | Medium   | ✅      |
+| 7 | **Configurable `maxSteps`** — `conf` schema + `AgentOptions.maxSteps`; default 10            | Medium   | ✅      |
+| 8 | **Prompt-builder todo guide** — Add `todo_write`/`todo_read` to Tool Selection Guide          | Medium   | ✅      |
+
+**Stats:** 292 tests passing (38 new: 17 output-parser + 21 todo)

@@ -9,6 +9,7 @@ interface ConfigSchema {
   allowInsecureTLS: boolean;
   proxy?: string;
   ollamaHost: string;
+  maxSteps: number;
 }
 
 const schema: any = {
@@ -42,6 +43,10 @@ const schema: any = {
   ollamaHost: {
     type: 'string',
     default: 'http://localhost:11434/api',
+  },
+  maxSteps: {
+    type: 'number',
+    default: 10,
   },
 };
 

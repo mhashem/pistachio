@@ -1,29 +1,53 @@
 import { exec } from 'child_process';
 import { promisify } from 'util';
 import { Tool } from '../types/tools.js';
+import { parseShellOutput } from './output-parser.js';
 
 const execPromise = promisify(exec);
 
+const DEFAULT_TIMEOUT_MS = 30_000;
+
 export class RunShellCommandTool implements Tool {
   name = 'run_shell_command';
-  description = 'Execute a shell command in the workspace.';
+  description =
+    'Execute a shell command in the workspace. ' +
+    'Times out after timeout_ms milliseconds (default 30 s). ' +
+    'Use a higher value for slow commands like npm install.';
   isSafe = false;
   parameters = {
     type: 'object',
     properties: {
       command: { type: 'string', description: 'The shell command to execute.' },
+      timeout_ms: {
+        type: 'number',
+        description: 'Timeout in milliseconds (default 30000). Increase for slow commands.',
+      },
     },
     required: ['command'],
   };
 
   confirmMessage = (args: any) => `Agent wants to run shell command: "${args.command}"`;
 
-  async execute({ command }: { command: string }): Promise<string> {
+  async execute({
+    command,
+    timeout_ms = DEFAULT_TIMEOUT_MS,
+  }: {
+    command: string;
+    timeout_ms?: number;
+  }): Promise<string> {
     try {
-      const { stdout, stderr } = await execPromise(command);
-      return `stdout:${stdout}stderr:${stderr}`;
+      const { stdout, stderr } = await execPromise(command, { timeout: timeout_ms });
+      return parseShellOutput(command, stdout, stderr, 0);
     } catch (error: any) {
-      return `Error: ${error.message}stdout: ${error.stdout}stderr: ${error.stderr}`;
+      if (error.killed) {
+        return `✘ Command timed out after ${timeout_ms}ms: ${command}`;
+      }
+      return parseShellOutput(
+        command,
+        error.stdout ?? '',
+        error.stderr ?? '',
+        error.code ?? 1,
+      );
     }
   }
 }

@@ -2,6 +2,37 @@
 
 ---
 
+## v0.1.23 — Sprint 18: Loop Correctness & Efficiency
+
+**Date:** 2026-02-21
+
+### Summary
+
+The agent now tracks multi-step plans via `todo_write`/`todo_read` tools, detects tool-call loops, enforces a per-session step limit with user-visible warnings, parses shell output into structured ✔/✘ summaries, and times out hung commands after 30 s. `patch_file` is removed (superseded by `edit_file`). `maxSteps` is configurable via `pistachio config set maxSteps <n>`.
+
+### What changed
+
+| Area | Change |
+|------|--------|
+| **`src/tools/todo.ts`** | NEW — `TodoStore` singleton + `TodoWriteTool` (add/complete/remove/clear) + `TodoReadTool`. Shared state via constructor injection. |
+| **`src/tools/shell.ts`** | `timeout_ms` parameter (default 30 000 ms); `parseShellOutput` post-processes all results with ✔/✘ summaries |
+| **`src/tools/output-parser.ts`** | NEW — Structured formatter: vitest/jest (pass/fail counts + failure lines + tail), tsc (error count + TS codes), git (clean passthrough), eslint (issue lines), raw (stdout/stderr/exit) |
+| **`src/tools/file-system.ts`** | Removed `PatchFileTool`; updated `WriteFileTool` description to remove patch_file reference |
+| **`src/core/agent.ts`** | Loop detection in `onStepFinish` (tracks tool call signatures per turn, warns on repeat); `onMaxStepsReached` callback fires when step budget exhausted or loop confirmed; `AgentOptions.maxSteps` (default 10) passed through constructor |
+| **`src/core/config.ts`** | Added `maxSteps: number` (default 10) to ConfigSchema |
+| **`src/core/prompt-builder.ts`** | Tool Selection Guide: added `todo_write`/`todo_read` row; added multi-step todo rule |
+| **`src/cli.ts`** | Removed `PatchFileTool` import/registration; added `TodoStore`, `TodoWriteTool`, `TodoReadTool`; passes `config.get('maxSteps')` to agent |
+| **`src/ui/App.tsx`** | Wired `onMaxStepsReached` → shows yellow warning in static history |
+| **`src/tools/__tests__/output-parser.test.ts`** | NEW — 17 tests |
+| **`src/tools/__tests__/todo.test.ts`** | NEW — 21 tests |
+| **`src/tools/__tests__/file-system.test.ts`** | Removed PatchFileTool tests |
+
+### Test count
+
+292 tests / 22 suites — all green (+38 tests, -6 removed PatchFileTool tests).
+
+---
+
 ## v0.1.22 — Backlog Item 2: Extended Thinking / Reasoning Display (+ System Prompt Hardening)
 
 **Date:** 2026-02-21
