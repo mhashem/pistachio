@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useReducer, useRef } from 'react';
+import { ThoughtBlock } from './ThoughtBlock.js';
 import { Box, Static, Text, useApp, useInput } from 'ink';
 import { Spinner } from '@inkjs/ui';
 import { Banner } from './Banner.js';
@@ -18,6 +19,7 @@ import { HitlConfirm } from './HitlConfirm.js';
 import { Onboarding } from './Onboarding.js';
 import { AgentCoreV2 } from '../core/agent.js';
 import type { SpinnerFns } from '../tools/ai-sdk-adapter.js';
+import type { SnapshotManager } from '../snapshots/snapshot-manager.js';
 import chalk from 'chalk';
 import figures from 'figures';
 import TerminalRenderer from 'marked-terminal';
@@ -46,6 +48,13 @@ const renderMarkdown = (text: string): string => {
 // ---------------------------------------------------------------------------
 // State
 // ---------------------------------------------------------------------------
+
+interface ThoughtItem {
+  id: string;
+  text: string;
+  isExpanded: boolean;
+}
+
 type AppPhase =
   | { type: 'onboarding' }
   | { type: 'idle' }
@@ -59,7 +68,7 @@ interface AppState {
   streamChunks: string[];
   toolStatuses: ToolStatusEntry[];
   spinnerText: string | null;
-  thought: string | null;
+  thoughts: ThoughtItem[];
 }
 
 type Action =
@@ -72,7 +81,8 @@ type Action =
   | { type: 'ADD_USER_MESSAGE'; content: string }
   | { type: 'SET_SPINNER'; text: string | null }
   | { type: 'TOOL_STATUS'; entry: ToolStatusEntry }
-  | { type: 'SET_THOUGHT'; text: string | null }
+  | { type: 'ADD_THOUGHT'; text: string }
+  | { type: 'TOGGLE_THOUGHT'; id: string }
   | { type: 'SET_HITL'; toolName: string; message?: string; resolve: (ok: boolean) => void }
   | { type: 'RESOLVE_HITL' }
   | { type: 'SET_ERROR'; message: string; isAuth: boolean }
@@ -91,7 +101,7 @@ function reducer(state: AppState, action: Action): AppState {
         streamChunks: [],
         toolStatuses: [],
         spinnerText: 'Thinking...',
-        thought: null,
+        thoughts: [],
       };
     case 'STREAM_CHUNK':
       return { ...state, streamChunks: [...state.streamChunks, action.chunk] };
@@ -106,7 +116,7 @@ function reducer(state: AppState, action: Action): AppState {
         history: newHistory,
         streamChunks: [],
         spinnerText: null,
-        thought: null,
+        thoughts: [],
       };
     }
     case 'CANCEL_RUN':
@@ -115,7 +125,7 @@ function reducer(state: AppState, action: Action): AppState {
         phase: { type: 'idle' },
         streamChunks: [],
         spinnerText: null,
-        thought: null,
+        thoughts: [],
       };
     case 'ADD_USER_MESSAGE':
       return {
@@ -129,8 +139,21 @@ function reducer(state: AppState, action: Action): AppState {
       return { ...state, spinnerText: action.text };
     case 'TOOL_STATUS':
       return { ...state, toolStatuses: [...state.toolStatuses, action.entry] };
-    case 'SET_THOUGHT':
-      return { ...state, thought: action.text };
+    case 'ADD_THOUGHT':
+      return {
+        ...state,
+        thoughts: [
+          ...state.thoughts,
+          { id: `thought-${Date.now()}`, text: action.text, isExpanded: false },
+        ],
+      };
+    case 'TOGGLE_THOUGHT':
+      return {
+        ...state,
+        thoughts: state.thoughts.map((t) =>
+          t.id === action.id ? { ...t, isExpanded: !t.isExpanded } : t,
+        ),
+      };
     case 'SET_HITL':
       return {
         ...state,
@@ -167,7 +190,7 @@ const initialState: AppState = {
   streamChunks: [],
   toolStatuses: [],
   spinnerText: null,
-  thought: null,
+  thoughts: [],
 };
 
 // ---------------------------------------------------------------------------
@@ -180,6 +203,7 @@ interface AppProps {
   spinnerFns: SpinnerFns;
   toolStatusFns: ToolStatusFns;
   hitlFns: HitlFns;
+  snapshotManager?: SnapshotManager;
   showOnboarding?: boolean;
 }
 
@@ -241,6 +265,7 @@ export const App: React.FC<AppProps> = ({
   spinnerFns,
   toolStatusFns,
   hitlFns,
+  snapshotManager,
   showOnboarding,
 }) => {
   const { exit } = useApp();
@@ -252,6 +277,13 @@ export const App: React.FC<AppProps> = ({
     { id: 'header', type: 'header', providerName, envVarCount },
   ]);
   const turnCounter = useRef(0);
+  // Accumulates reasoning chunks without re-renders; flushed after stream ends
+  const reasoningBufferRef = useRef<string>('');
+  // Keeps a current snapshot of state.thoughts for use inside async callbacks
+  const thoughtsRef = useRef<ThoughtItem[]>([]);
+  useEffect(() => {
+    thoughtsRef.current = state.thoughts;
+  }, [state.thoughts]);
 
   // Start with onboarding if needed
   useEffect(() => {
@@ -310,18 +342,17 @@ export const App: React.FC<AppProps> = ({
     };
   }, [toolStatusFns]);
 
-  // Wire onThought callback
+  // Wire onThought callback — mid-step text becomes a live ThoughtItem
   useEffect(() => {
     agent.onThought = (text: string) => {
-      dispatch({ type: 'SET_THOUGHT', text });
-      setStaticItems((prev) => [
-        ...prev,
-        {
-          id: `thought-${Date.now()}`,
-          type: 'thought',
-          content: text,
-        },
-      ]);
+      dispatch({ type: 'ADD_THOUGHT', text });
+    };
+  }, [agent]);
+
+  // Wire onReasoning — reasoning chunks accumulate in a ref, flushed after stream
+  useEffect(() => {
+    agent.onReasoning = (chunk: string) => {
+      reasoningBufferRef.current += chunk;
     };
   }, [agent]);
 
@@ -351,8 +382,10 @@ export const App: React.FC<AppProps> = ({
               `  ${chalk.green('/help')}      Show this message`,
               `  ${chalk.green('/history')}   Show conversation history`,
               `  ${chalk.green('/export')}    Save session to .agent/sessions/`,
+              `  ${chalk.green('/redo')}      Redo previously undone file changes`,
               `  ${chalk.green('/resume')}    Load a previously exported session`,
               `  ${chalk.green('/settings')}  Change provider, model, or preferences`,
+              `  ${chalk.green('/undo')}      Undo last turn's file changes`,
               `  ${chalk.green('exit')}       Quit Pistachio`,
               chalk.dim('\n  Tip: Shift+Enter for a new line · Enter to submit'),
               chalk.dim('  Tip: @path/to/file inlines a file · @https://... inlines a URL\n'),
@@ -401,6 +434,62 @@ export const App: React.FC<AppProps> = ({
         return;
       }
 
+      if (lower === '/undo') {
+        if (!snapshotManager) {
+          setStaticItems((prev) => [
+            ...prev,
+            { id: `undo-${Date.now()}`, type: 'user' as const, content: chalk.dim('\n  Undo not available.\n') },
+          ]);
+          return;
+        }
+        const result = await snapshotManager.undo();
+        if (result) {
+          const fileList = result.reverted.map((f) => chalk.cyan(f)).join(', ');
+          setStaticItems((prev) => [
+            ...prev,
+            {
+              id: `undo-${Date.now()}`,
+              type: 'user' as const,
+              content: `\n  ${chalk.green(figures.tick)} Reverted ${result.reverted.length} file(s) from turn ${result.turnIndex}: ${fileList}\n`,
+            },
+          ]);
+        } else {
+          setStaticItems((prev) => [
+            ...prev,
+            { id: `undo-${Date.now()}`, type: 'user' as const, content: chalk.dim('\n  Nothing to undo.\n') },
+          ]);
+        }
+        return;
+      }
+
+      if (lower === '/redo') {
+        if (!snapshotManager) {
+          setStaticItems((prev) => [
+            ...prev,
+            { id: `redo-${Date.now()}`, type: 'user' as const, content: chalk.dim('\n  Redo not available.\n') },
+          ]);
+          return;
+        }
+        const result = await snapshotManager.redo();
+        if (result) {
+          const fileList = result.restored.map((f) => chalk.cyan(f)).join(', ');
+          setStaticItems((prev) => [
+            ...prev,
+            {
+              id: `redo-${Date.now()}`,
+              type: 'user' as const,
+              content: `\n  ${chalk.green(figures.tick)} Restored ${result.restored.length} file(s) from turn ${result.turnIndex}: ${fileList}\n`,
+            },
+          ]);
+        } else {
+          setStaticItems((prev) => [
+            ...prev,
+            { id: `redo-${Date.now()}`, type: 'user' as const, content: chalk.dim('\n  Nothing to redo.\n') },
+          ]);
+        }
+        return;
+      }
+
       // TODO: /export, /resume, /settings, /clear — Phase 4
 
       // ---- Process user message ----
@@ -438,12 +527,15 @@ export const App: React.FC<AppProps> = ({
 
       dispatch({ type: 'START_RUN' });
 
+      // Start a new snapshot turn so file captures are grouped
+      snapshotManager?.startTurn();
+
       const startTime = Date.now();
       let fullResponse = '';
 
-      try {
-        if (isStreaming) {
-          const stream = agent.streamChat(expandedInput);
+              try {
+                if (isStreaming) {
+                    const stream = agent.streamChat(expandedInput);
           for await (const chunk of stream) {
             if (state.phase.type === 'running' && (state.phase as any).cancelled) break;
             fullResponse += chunk;
@@ -460,6 +552,30 @@ export const App: React.FC<AppProps> = ({
       }
 
       const elapsed = ((Date.now() - startTime) / 1000).toFixed(1);
+
+      // Flush any accumulated reasoning chunks as a thought item
+      if (reasoningBufferRef.current) {
+        dispatch({ type: 'ADD_THOUGHT', text: reasoningBufferRef.current });
+        reasoningBufferRef.current = '';
+      }
+
+      // Freeze live thoughts to staticItems (collapsed summaries) before FINISH_RUN clears them
+      const liveThoughts = thoughtsRef.current;
+      if (liveThoughts.length > 0) {
+        const firstLine = (text: string) => {
+          const first = text.split('\n').find((l) => l.trim()) ?? text;
+          return first.length > 60 ? first.slice(0, 60) + '…' : first;
+        };
+        setStaticItems((prev) => [
+          ...prev,
+          ...liveThoughts.map((t) => ({
+            id: `frozen-${t.id}`,
+            type: 'thought' as const,
+            content: t.text,
+            elapsed: firstLine(t.text),
+          })),
+        ]);
+      }
 
       // Add completed response to static items
       if (fullResponse) {
@@ -481,7 +597,18 @@ export const App: React.FC<AppProps> = ({
 
       dispatch({ type: 'FINISH_RUN', response: fullResponse });
     },
-    [agent, isStreaming, state.history, state.phase, exit],
+    [agent, isStreaming, state.history, state.phase, state.thoughts, exit, snapshotManager],
+  );
+
+  // T key — toggle last thought during running phase
+  useInput(
+    (input) => {
+      if ((input === 't' || input === 'T') && state.thoughts.length > 0) {
+        const last = state.thoughts[state.thoughts.length - 1];
+        dispatch({ type: 'TOGGLE_THOUGHT', id: last.id });
+      }
+    },
+    { isActive: state.phase.type === 'running' },
   );
 
   // Ctrl+C handling
@@ -545,10 +672,9 @@ export const App: React.FC<AppProps> = ({
             );
           if (item.type === 'thought')
             return (
-              <Box key={item.id} marginBottom={1}>
-                <Text italic dimColor>
-                  {' '}
-                  Thought: {item.content}
+              <Box key={item.id}>
+                <Text dimColor>
+                  {` ◆ Thinking ▸ ${item.elapsed ?? (item.content || '').split('\n').find((l) => l.trim())?.slice(0, 60) ?? '…'}`}
                 </Text>
               </Box>
             );
@@ -580,6 +706,20 @@ export const App: React.FC<AppProps> = ({
       </Static>
 
       {/* Live area: spinner, streaming response, input */}
+      {/* Live thoughts — collapsible, toggleable with T key */}
+      {state.phase.type === 'running' && state.thoughts.length > 0 && (
+        <Box flexDirection="column">
+          {state.thoughts.map((t) => (
+            <ThoughtBlock
+              key={t.id}
+              text={t.text}
+              isExpanded={t.isExpanded}
+              onToggle={() => dispatch({ type: 'TOGGLE_THOUGHT', id: t.id })}
+            />
+          ))}
+        </Box>
+      )}
+
       {state.phase.type === 'running' && state.streamChunks.length === 0 && (
         <Box flexDirection="column">
           {state.toolStatuses

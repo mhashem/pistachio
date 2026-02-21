@@ -1,6 +1,8 @@
 import type { ToolSet } from 'ai';
 import { jsonSchema, tool } from 'ai';
 import type { Tool } from '../types/tools.js';
+import type { HookRunner } from '../hooks/hook-runner.js';
+import type { SnapshotManager } from '../snapshots/snapshot-manager.js';
 import { logger } from '../core/logger.js';
 
 /**
@@ -30,10 +32,18 @@ function truncateToolOutput(raw: unknown, toolName: string): string {
 
 /**
  * Converts a Pistachio Tool into an AI SDK tool definition.
- * Preserves isSafe/HITL semantics via execute wrapper.
- * Preserves spinner management and output truncation.
+ * Preserves isSafe/HITL semantics, hook lifecycle, spinner management, and output truncation.
  */
-export function adaptTool(t: Tool, hitlFn?: HitlFn, spinnerFns?: SpinnerFns) {
+/** Tools that modify files — snapshot capture happens before these execute. */
+const SNAPSHOT_TOOLS = new Set(['write_file', 'patch_file', 'delete_file', 'move_file', 'edit_file']);
+
+export function adaptTool(
+  t: Tool,
+  hitlFn?: HitlFn,
+  spinnerFns?: SpinnerFns,
+  hookRunner?: HookRunner,
+  snapshotManager?: SnapshotManager,
+) {
   return tool({
     description: t.description,
     inputSchema: jsonSchema(t.parameters) as any,
@@ -52,14 +62,78 @@ export function adaptTool(t: Tool, hitlFn?: HitlFn, spinnerFns?: SpinnerFns) {
         }
       }
 
+      // 3. Pre-hooks (PreToolUse + PreBash for shell commands)
+      if (hookRunner) {
+        const isShell = t.name === 'run_shell_command';
+        const hookContext = {
+          toolName: t.name,
+          toolInput: args,
+          shellCommand: isShell ? args.command : undefined,
+        };
+
+        // PreToolUse fires for all tools
+        const preResult = await hookRunner.runHooks('PreToolUse', hookContext);
+        if (preResult.blocked) {
+          logger.info(`Tool blocked by PreToolUse hook: ${t.name} — ${preResult.blockReason}`);
+          spinnerFns?.start('Thinking...');
+          return `Error: Blocked by PreToolUse hook: ${preResult.blockReason}`;
+        }
+
+        // PreBash fires additionally for shell commands
+        if (isShell) {
+          const preBashResult = await hookRunner.runHooks('PreBash', hookContext);
+          if (preBashResult.blocked) {
+            logger.info(`Shell command blocked by PreBash hook: ${args.command} — ${preBashResult.blockReason}`);
+            spinnerFns?.start('Thinking...');
+            return `Error: Blocked by PreBash hook: ${preBashResult.blockReason}`;
+          }
+        }
+      }
+
+      // 4. Snapshot capture before destructive tools
+      if (snapshotManager && SNAPSHOT_TOOLS.has(t.name)) {
+        try {
+          if (t.name === 'move_file') {
+            await snapshotManager.capture(args.source);
+          } else {
+            await snapshotManager.capture(args.path);
+          }
+        } catch (err: unknown) {
+          const msg = err instanceof Error ? err.message : String(err);
+          logger.warn(`Snapshot capture failed for ${t.name}: ${msg}`);
+        }
+      }
+
       try {
         logger.info(`Executing tool: ${t.name} with args: ${JSON.stringify(args)}`);
         const result = await t.execute(args);
 
-        // 3. Resume global spinner
+        // 4. Post-hooks (fire-and-forget)
+        if (hookRunner) {
+          const isShell = t.name === 'run_shell_command';
+          const hookContext = {
+            toolName: t.name,
+            toolInput: args,
+            shellCommand: isShell ? args.command : undefined,
+          };
+
+          hookRunner.runHooks('PostToolUse', hookContext).catch((err: unknown) => {
+            const msg = err instanceof Error ? err.message : String(err);
+            logger.error(`PostToolUse hook error for ${t.name}: ${msg}`);
+          });
+
+          if (isShell) {
+            hookRunner.runHooks('PostBash', hookContext).catch((err: unknown) => {
+              const msg = err instanceof Error ? err.message : String(err);
+              logger.error(`PostBash hook error for ${t.name}: ${msg}`);
+            });
+          }
+        }
+
+        // 5. Resume global spinner
         spinnerFns?.start('Thinking...');
 
-        // 4. Truncate output
+        // 6. Truncate output
         return truncateToolOutput(result, t.name);
       } catch (error: any) {
         logger.error(`Error executing tool ${t.name}: ${error.message}`);
@@ -73,10 +147,16 @@ export function adaptTool(t: Tool, hitlFn?: HitlFn, spinnerFns?: SpinnerFns) {
 /**
  * Converts a map of Pistachio Tools into AI SDK tools record.
  */
-export function adaptTools(tools: Tool[], hitlFn?: HitlFn, spinnerFns?: SpinnerFns): ToolSet {
+export function adaptTools(
+  tools: Tool[],
+  hitlFn?: HitlFn,
+  spinnerFns?: SpinnerFns,
+  hookRunner?: HookRunner,
+  snapshotManager?: SnapshotManager,
+): ToolSet {
   const result: ToolSet = {};
   for (const t of tools) {
-    result[t.name] = adaptTool(t, hitlFn, spinnerFns) as any;
+    result[t.name] = adaptTool(t, hitlFn, spinnerFns, hookRunner, snapshotManager) as any;
   }
   return result;
 }
