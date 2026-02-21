@@ -249,7 +249,12 @@ export class AgentCoreV2 {
               type: 'tool-call',
               toolCallId: tc.id,
               toolName: tc.name,
-              args: tc.arguments,
+              // AI SDK v6 ModelMessage uses `input` (not `args`) for tool call arguments.
+              // Using `args` causes the Responses API to produce `arguments: undefined`,
+              // which OpenAI rejects with "Missing required parameter: 'input[N].arguments'".
+              input: typeof tc.arguments === 'string'
+                ? JSON.parse(tc.arguments)
+                : (tc.arguments ?? {}),
             });
           }
           result.push({ role: 'assistant', content: parts });
