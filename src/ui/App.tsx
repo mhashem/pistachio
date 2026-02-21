@@ -326,13 +326,6 @@ export const App: React.FC<AppProps> = ({
     };
   }, [toolStatusFns]);
 
-  // Wire onThought callback — mid-step text becomes a live ThoughtItem
-  useEffect(() => {
-    agent.onThought = (text: string) => {
-      dispatch({ type: 'ADD_THOUGHT', text });
-    };
-  }, [agent]);
-
   // Wire onReasoning — reasoning chunks accumulate in a ref, flushed after stream
   useEffect(() => {
     agent.onReasoning = (chunk: string) => {

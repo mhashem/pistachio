@@ -1,8 +1,12 @@
 import * as fs from 'fs/promises';
 import * as path from 'path';
+import { exec } from 'child_process';
+import { promisify } from 'util';
 import { ProjectContext, Skill } from '../types/agent.js';
 import ignore from 'ignore';
 import { CodebaseIndexer } from './indexer/index.js';
+
+const execAsync = promisify(exec);
 
 export class ContextManager {
   private projectContext: ProjectContext = {};
@@ -30,6 +34,9 @@ export class ContextManager {
 
     // Generate Repo Map
     this.projectContext.repoMap = await this.indexer.index(workspaceRoot, files);
+
+    // Inject git context (non-fatal — gracefully absent for non-git workspaces)
+    this.projectContext.gitContext = await this.loadGitContext(workspaceRoot);
   }
 
   getProjectContext(): ProjectContext {
@@ -83,6 +90,36 @@ export class ContextManager {
 
     const tree = await buildTree(dir);
     return { tree, files: allFiles };
+  }
+
+  private async loadGitContext(workspaceRoot: string): Promise<string | undefined> {
+    const run = async (cmd: string): Promise<string> => {
+      const { stdout } = await execAsync(cmd, { cwd: workspaceRoot });
+      return stdout.trim();
+    };
+
+    try {
+      const [branch, status, log] = await Promise.all([
+        run('git rev-parse --abbrev-ref HEAD'),
+        run('git status --short'),
+        run('git log --oneline -5'),
+      ]);
+
+      const lines: string[] = [`Branch: ${branch}`];
+      if (status) {
+        lines.push(`Status:\n${status}`);
+      } else {
+        lines.push('Status: clean');
+      }
+      if (log) {
+        lines.push(`Recent commits:\n${log}`);
+      }
+
+      return lines.join('\n');
+    } catch {
+      // Not a git repo or git not available — silently skip
+      return undefined;
+    }
   }
 
   private async processAgentDir(dirPath: string): Promise<void> {

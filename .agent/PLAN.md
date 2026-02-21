@@ -2,7 +2,7 @@
 
 Updated at the end of every sprint to reflect reality, not aspirations.
 
-**Current version:** `0.1.19` · **Patch increments each sprint**
+**Current version:** `0.1.20` · **Patch increments each sprint**
 
 ---
 
@@ -233,6 +233,262 @@ extracted (19 tests). `↑↓` navigate, `Enter`/`Tab` select, `Esc` dismiss.
 | 1 | **Custom Slash Commands** — Parse `.agent/commands/*.md` files       | High     |        |
 | 2 | **Autocomplete Integration** — Expose commands in `/` menu           | High     |        |
 | 3 | **Plugin Bundling** — Shareable directories of skills/hooks/commands | Medium   |        |
+
+---
+
+## 📊 Competitive Analysis — CLI Code Agents (February 2026)
+
+*Research conducted 2026-02-21. Sources: opencode.ai, code.claude.ai, github.com/google-gemini/gemini-cli,
+tembo.io/blog/coding-cli-tools-comparison, cefboud.com (OpenCode internals), augmentcode.com (11 prompting techniques).*
+
+### Agents Surveyed
+
+| Agent | Author | Runtime | Model Agnostic | Key Differentiator |
+|---|---|---|---|---|
+| **Claude Code** | Anthropic | Bun/TS+React+Ink | ✗ (Claude only) | Thinnest wrapper; deepest Claude integration; plan mode; auto-memory |
+| **OpenCode** | SST team | Go TUI + Bun HTTP | ✓ (75+ via models.dev) | LSP feedback loop; multi-session; client/server split |
+| **Gemini CLI** | Google | Node/TS | Partial (Gemini family) | Hooks system; GEMINI.md; plan-before-execute mode |
+| **Aider** | Paul Gauthier | Python | ✓ | Git-native; repo-map (tree-sitter); architect+editor model split |
+| **Goose** | Block | Rust | ✓ | Apache 2.0; MCP-native; full workflow orchestration |
+| **Codex** | OpenAI | TS | Partial (OpenAI) | Deterministic multi-step; repo understanding; integrated test runner |
+| **Amp** | Sourcegraph | TS | ✓ | Composable sub-agents (Oracle, Librarian, Painter); no markup on API |
+| **Continue** | Continue | TS | ✓ | Open-source IDE extension framework; 20k+ stars |
+| **Crush** | Charmbracelet | Go | ✓ | TUI polish; free |
+
+---
+
+### How a Real CLI Code Agent Works — Unified Pattern
+
+After analyzing all agents above, every production-grade CLI code agent shares the same core loop and
+behavioral contract, regardless of implementation language or UI framework.
+
+#### The Universal Agentic Loop
+
+```
+USER PROMPT
+    │
+    ▼
+[1] GATHER CONTEXT
+    │  read relevant files, search for patterns
+    │  check git state (branch, status, log)
+    │  understand existing conventions
+    │
+    ▼
+[2] PLAN
+    │  state the plan to the user BEFORE writing code
+    │  break complex tasks into discrete steps
+    │  confirm scope with user for destructive changes
+    │
+    ▼
+[3] IMPLEMENT
+    │  narrate each tool call in one sentence before making it
+    │  prefer surgical edits over full rewrites
+    │  read a file before writing to it
+    │  never assume library availability — check package.json
+    │
+    ▼
+[4] VERIFY
+    │  run type checker (tsc, mypy)
+    │  run test suite (npm test, pytest)
+    │  read failure output and fix
+    │  repeat until all checks pass
+    │
+    ▼
+RESPOND — summarize what was done, what was verified, any caveats
+```
+
+Claude Code documentation states this explicitly:
+> "When given a task, it works through three phases: **gather context**, **take action**, and
+> **verify results**. These phases blend together."
+
+OpenCode's internals (per deep-dive analysis):
+> "After file edits, the system immediately queries LSP servers for diagnostics and returns results
+> to the LLM. If a variable is undefined or a syntax error exists, the model sees it in the same
+> loop and can correct course."
+
+#### What the System Prompt Must Encode
+
+From Augment Code's "11 Prompting Techniques" and analysis of Claude Code's extracted system prompts
+(github.com/Piebald-AI/claude-code-system-prompts):
+
+1. **Role framing** — "You are a coding agent, not a chatbot. You use tools to act."
+2. **Explore mandate** — "NEVER guess file contents. Read the file first. Always."
+3. **Read-before-write** — "Never write to a file without reading it. Never assume its current state."
+4. **Tool selection guide** — When to use `search_files` vs `find_files` vs `read_file`, and when NOT to use `write_file`.
+5. **Narration contract** — "Before each tool call, write ONE sentence explaining what you will do and why."
+6. **Verification mandate** — "After ANY code change, run the type checker and test suite. Fix failures before stopping."
+7. **Dependency check** — "Never assume a library is installed. Check package.json / requirements.txt."
+8. **Convention mirroring** — "Before adding code, read existing files in the same area to understand the style."
+9. **Task-type workflows** — Different instructions for: design, bug fix, refactor, new feature, explain.
+10. **Git awareness** — Read git state at the start of every session. Use it to understand current context.
+11. **Clarification protocol** — "If a request is ambiguous, ask ONE clarifying question before starting."
+
+#### The `onStepFinish` Routing Bug
+
+In `agent.ts`, intermediate text from multi-step tool-use turns is routed to `onThought`:
+```typescript
+onStepFinish: ({ text }) => {
+  if (text && this.onThought) {
+    this.onThought(text); // ← wrong: hides narration in collapsed ThoughtBlock
+  }
+}
+```
+The `fullStream` async iterator ALSO yields these text chunks as `text-delta` parts — so they already
+appear in the live streaming area. Routing them to `onThought` creates a duplicate that is then
+collapsed and hidden. The narration the user needs to see ("I'll read auth.ts to understand sessions")
+ends up invisible.
+
+**Fix**: Remove the `onThought` callback from `onStepFinish`. The full stream already handles intermediate
+text visibility. `onThought` should only be used for true reasoning/thinking tokens (via `onReasoning`).
+
+#### The 4-Line Prompt Problem
+
+Pistachio's current behavioral instruction set:
+```
+1. Be concise and direct.        ← actively suppresses agentic narration
+2. Use the provided tools.       ← no guidance on WHICH tool or WHEN
+3. Verify assumptions by reading. ← vague, not enforced
+4. Break complex tasks down.     ← no structure for HOW
+```
+
+This is why the agent jumps to text answers instead of exploring first. The model defaults to its
+training behavior (answer from weights) because the prompt gives no instruction to do otherwise.
+
+Claude Code's actual system prompt (extracted, per Piebald-AI repo) includes:
+- "VERY IMPORTANT: When you have completed a task, you MUST run the lint and typecheck commands"
+- "Use the TodoWrite tool to plan the task if required"
+- "When making changes to files, first understand the file's code conventions"
+- "NEVER assume that a given library is available, even if it is well known"
+- Separate sub-agents with dedicated system prompts for exploration vs implementation
+
+#### What OpenCode Does That Pistachio Doesn't
+
+1. **LSP integration** — after every file edit, reads diagnostics from the language server and feeds them back into context automatically.
+2. **Sub-agents** — a `plan` agent cannot call `edit` or `bash`; a `build` agent has full access. Specialized prompts per agent type.
+3. **Git snapshots before bash** — before any destructive shell command, a git snapshot is taken. Rollback is automatic.
+4. **Session-level auto-summarization at 90% context** — matches our Sprint 13 implementation.
+5. **Provider-specific system prompts** — the Gemini prompt differs from the Claude prompt; each is tuned to that model's behavior.
+
+#### What Gemini CLI Does That Pistachio Doesn't
+
+1. **Plan mode** — `Shift+Tab` enters a mode where the agent only reads (no writes) and produces a plan for approval.
+2. **GEMINI.md** — project-specific persistent context, same role as CLAUDE.md. Pistachio has `.agent/PROJECT.md` but it's not automatically written back by the agent.
+3. **Extension lifecycle hooks** — 12 lifecycle events for customization (Pistachio has PreToolUse/PostToolUse/PreBash/PostBash/SessionStart — good parity).
+4. **Sub-agent framework** — isolated agents for search, build, review.
+
+#### What Aider Does Exceptionally Well
+
+1. **Repo Map** — tree-sitter structural index of the entire codebase fed into every request. Pistachio has this (Sprint 3) but the PromptBuilder doesn't weight it strongly enough.
+2. **Architect+Editor split** — a strong model (architect) plans the change; a weaker, cheaper model (editor) makes the mechanical edits. Reduces cost dramatically.
+3. **Git-native workflow** — every change is automatically committed with a sensible message. Users can `git diff` and `git reset` naturally.
+4. **Test-driven loop** — the agent is explicitly instructed to run the test suite and iterate until green.
+
+---
+
+## 📝 Sprint 17 — Agentic Brain Rewrite
+
+**Problem statement:** The agent has world-class tooling and UI but a 4-line system prompt that
+suppresses agentic behavior. Every real CLI code agent encodes detailed behavioral contracts in its
+system prompt. This sprint rewrites the brain.
+
+**Expected impact:** After this sprint, the agent should:
+- Explore the workspace before answering any design question
+- State a plan before writing any code
+- Narrate each step visibly to the user
+- Automatically run tests/linter after code changes
+- Use `git` context to understand the current state of the project
+- Ask for clarification when requests are ambiguous
+
+| # | Item                                                                                        | Priority | Status |
+|---|------------------------------------------------------------------------------------------- |----------|--------|
+| 1 | **`PromptBuilder` rewrite** — Full agentic system prompt: loop, tool guide, verification   | Critical | ✅      |
+| 2 | **Git context injection** — `git status`, `git branch`, `git log -5` into every session   | High     | ✅      |
+| 3 | **Fix `onStepFinish` routing** — Remove `onThought` from step text; stop hiding narration | High     | ✅      |
+| 4 | **`AGENT_PERSONA.md` cleanup** — Replace product description with behavioral contract     | Medium   | ✅      |
+| 5 | **Tests** — Verify system prompt contains mandatory sections; git context test             | High     | ✅      |
+
+### Sprint 17 — Implementation Spec
+
+#### Item 1: `PromptBuilder` full rewrite (`src/core/prompt-builder.ts`)
+
+The new system prompt has six sections, assembled in order:
+
+**Section A — Identity & Role**
+Establishes the agent is a coding agent (not a chatbot), defines its operating mode, and names the
+workspace. Replaces the generic "You are an AI Code Agent."
+
+**Section B — The Agentic Loop (mandatory behavior)**
+Explicitly encodes the Explore → Plan → Implement → Verify loop. Uses imperative language
+("You MUST", "NEVER", "ALWAYS") to override the model's default chat-assistant behavior.
+
+**Section C — Tool Selection Guide**
+Maps task types to the correct tool:
+- Finding code: `search_files` first, then `read_file` once path is known
+- Editing: `edit_file` for multi-hunk changes, `patch_file` for single replacements
+- Creating new files: `write_file` ONLY for new files
+- Shell: `run_shell_command` for tests, linters, builds, git commands
+- Web: `web_fetch` for external docs or error lookups
+
+**Section D — Verification Mandate**
+After any code change: (1) run the type checker, (2) run the test suite, (3) read failure output,
+(4) fix failures, (5) repeat. This section uses the same imperative language as Claude Code's extracted
+prompt: "VERY IMPORTANT: you MUST run the lint and typecheck commands."
+
+**Section E — Task-Type Workflows**
+Per-task behavioral instructions:
+- **Design/Architecture**: explore → propose → confirm → implement
+- **Bug fix**: reproduce → find → read → minimal fix → verify
+- **New feature**: check what exists → plan → implement → test
+- **Refactor**: map all affected files → plan → apply atomically → verify
+- **Explain**: read the actual code → explain from source, not from training weights
+
+**Section F — Git Context** (dynamic, injected by ContextManager)
+The current git state is formatted and injected:
+```
+### Git Context
+Branch: main
+Status: 2 modified files (src/auth.ts, src/user.ts)
+Recent commits:
+  abc1234 Fix: handle expired token refresh
+  def5678 Add: OAuth provider integration
+```
+
+#### Item 2: Git context injection (`src/core/context-manager.ts`)
+
+New method `loadGitContext(workspaceRoot)` runs three non-fatal shell commands:
+- `git rev-parse --abbrev-ref HEAD` → current branch
+- `git status --short` → changed files
+- `git log --oneline -5` → recent history
+
+Returns formatted string injected into `projectContext.gitContext`. Falls back gracefully if not a
+git repo.
+
+#### Item 3: Fix `onStepFinish` routing (`src/core/agent.ts`)
+
+**Remove** the `onThought` callback from `onStepFinish`. The `fullStream` iterator already yields
+intermediate text as `text-delta` parts, so removing the `onStepFinish` handler eliminates the
+duplicate that gets hidden as a collapsed thought.
+
+`onThought` is repurposed to fire only for genuine reasoning tokens (already handled via `onReasoning`).
+The `onThought` callback itself can be removed from the public API if no longer needed.
+
+#### Item 4: `AGENT_PERSONA.md` cleanup
+
+Replace with a short behavioral contract that supplements the system prompt rather than duplicating
+or contradicting it. Remove stale references to "Phase 5" and hexagonal architecture.
+
+#### Files touched
+
+| File | Change |
+|------|--------|
+| `src/core/prompt-builder.ts` | Complete rewrite — 6-section agentic system prompt |
+| `src/core/context-manager.ts` | Add `loadGitContext()`; pass git context to projectContext |
+| `src/types/agent.ts` | Add `gitContext?: string` to `ProjectContext` |
+| `src/core/agent.ts` | Remove `onThought` from `onStepFinish`; remove `onThought` callback |
+| `src/ui/App.tsx` | Remove `onThought` wire-up (no longer emitted) |
+| `.agent/AGENT_PERSONA.md` | Rewrite as concise behavioral contract |
+| `src/core/__tests__/prompt-builder.test.ts` | NEW — verify all mandatory prompt sections present |
+| `src/core/__tests__/context-manager.test.ts` | NEW — verify git context injection |
 
 ---
 

@@ -2,6 +2,42 @@
 
 ---
 
+## v0.1.20 — Sprint 17: Agentic Brain Rewrite
+
+**Date:** 2026-02-21
+
+### Summary
+
+Complete rewrite of the agent's behavioral system. The 4-line system prompt that suppressed agentic behavior has been replaced with a 9-section behavioral contract encoding the universal Explore → Plan → Implement → Verify loop used by Claude Code, OpenCode, and Gemini CLI. Git context is now injected into every session. Intermediate step text no longer gets hidden in collapsed thought blocks.
+
+### What changed
+
+| Area | Change |
+|------|--------|
+| **`src/core/prompt-builder.ts`** | Full rewrite — 9 sections: Identity, Agentic Loop, Tool Selection Guide, Verification Mandate, Task-Type Workflows, Project Context, Git Context, Custom Instructions, Skills |
+| **`src/core/context-manager.ts`** | Added `loadGitContext()` — runs `git rev-parse`, `git status --short`, `git log --oneline -5`; injects into `projectContext.gitContext`; non-fatal (skips gracefully for non-git dirs) |
+| **`src/types/agent.ts`** | Added `gitContext?: string` to `ProjectContext` interface |
+| **`src/core/agent.ts`** | Removed `onThought` from both `onStepFinish` handlers — intermediate text was already visible via `fullStream`; the `onThought` route created hidden duplicates in collapsed ThoughtBlocks |
+| **`src/ui/App.tsx`** | Removed `agent.onThought = ...` wire-up (no longer emitted) |
+| **`.agent/AGENT_PERSONA.md`** | Rewritten as 6-rule behavioral contract; removed stale phase references and hexagonal architecture description |
+| **`src/core/__tests__/prompt-builder.test.ts`** | NEW — 20 tests verifying all mandatory prompt sections are present |
+| **`src/core/__tests__/context-manager.test.ts`** | NEW — 5 integration tests verifying git context injection shape and non-fatal behavior |
+
+### New agentic loop in system prompt
+
+```
+Phase 1 — Explore: NEVER guess file contents. Read the file. Always.
+Phase 2 — Plan: state 3-5 bullets before touching any file
+Phase 3 — Implement: ONE sentence before each tool call
+Phase 4 — Verify: VERY IMPORTANT — run typecheck + tests after any code change
+```
+
+### Test count
+
+249 tests / 19 suites — all green (+27 tests from Sprint 17).
+
+---
+
 ## Backlog — UI Revamp & New Tools (documented 2026-02-20)
 
 Six items specified in detail under `## 📋 Backlog` in `PLAN.md`. Summary:
