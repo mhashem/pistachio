@@ -6,7 +6,11 @@ import { logger } from './logger.js';
 import { TokenManager } from './token-manager.js';
 import { Message } from '../types/provider.js';
 
-const MAX_TOKENS = 100000;
+const MAX_TOKENS = 100_000;
+/** Warn the user when token usage passes this fraction. */
+export const COMPACTION_WARN_PCT = 0.70;
+/** Auto-compact before a turn when token usage passes this fraction. */
+export const COMPACTION_AUTO_PCT = 0.90;
 
 /**
  * Maximum number of tool-call round-trips per user turn.
@@ -49,6 +53,12 @@ export class AgentCoreV2 {
     logger.info(`User: ${userInput}`);
     this.messages.push({ role: 'user', content: userInput });
 
+    // Auto-compact when context is critically full before pruning
+    if (this.getTokenUsagePct() >= COMPACTION_AUTO_PCT) {
+      logger.info('Token usage ≥90% — triggering auto-compaction');
+      await this.compact();
+    }
+
     const pruned = this.pruneForAISDK();
 
     const result = await generateText({
@@ -87,6 +97,12 @@ export class AgentCoreV2 {
   async *streamChat(userInput: string): AsyncIterable<string> {
     logger.info(`User (stream): ${userInput}`);
     this.messages.push({ role: 'user', content: userInput });
+
+    // Auto-compact when context is critically full before pruning
+    if (this.getTokenUsagePct() >= COMPACTION_AUTO_PCT) {
+      logger.info('Token usage ≥90% — triggering auto-compaction');
+      await this.compact();
+    }
 
     const pruned = this.pruneForAISDK();
 
@@ -136,6 +152,58 @@ export class AgentCoreV2 {
 
   getMessages(): Message[] {
     return this.coreToLegacyMessages(this.messages);
+  }
+
+  /**
+   * Returns the current token usage as a fraction of MAX_TOKENS (0–1).
+   * Includes the system prompt so the estimate matches what gets sent to the API.
+   */
+  getTokenUsagePct(): number {
+    const legacy: Message[] = [
+      { role: 'system', content: this.systemPrompt },
+      ...this.coreToLegacyMessages(this.messages),
+    ];
+    return this.tokenManager.countMessagesTokens(legacy) / MAX_TOKENS;
+  }
+
+  /**
+   * Compacts the conversation by asking the LLM to summarise the full history,
+   * then replaces all messages with a single user+assistant exchange that
+   * carries the summary. Useful when the context window is nearly full.
+   *
+   * Returns the summary text so the caller can display it.
+   */
+  async compact(): Promise<string> {
+    const legacy = this.coreToLegacyMessages(this.messages);
+    if (legacy.length === 0) return '';
+
+    const conversationText = legacy
+      .map((m) => `[${m.role.toUpperCase()}]: ${m.content}`)
+      .join('\n\n');
+
+    logger.info('Compacting conversation history…');
+    const result = await generateText({
+      model: this.model,
+      system:
+        'You are a conversation summariser. Produce a concise but complete summary of the following conversation, ' +
+        'preserving: all key decisions made, code changes and file paths mentioned, important context required to ' +
+        'continue the work, and any outstanding tasks. Format as structured bullet points.',
+      messages: [{ role: 'user', content: conversationText }],
+    });
+
+    const summary = result.text;
+
+    // Replace full history with a lightweight stub carrying the summary
+    this.messages = [
+      { role: 'user', content: `[Context — previous conversation compacted]\n\n${summary}` },
+      {
+        role: 'assistant',
+        content: 'Understood. I have the context from our previous conversation and am ready to continue.',
+      },
+    ];
+
+    logger.info(`Compaction complete. Summary: ${summary.slice(0, 120)}…`);
+    return summary;
   }
 
   /**

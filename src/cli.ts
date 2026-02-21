@@ -28,11 +28,13 @@ import figures from 'figures';
 import type { HitlFns, ToolStatusFns } from './ui/helpers.js';
 import { HookRunner } from './hooks/hook-runner.js';
 import { SnapshotManager } from './snapshots/snapshot-manager.js';
+import { loadMcpConfig, buildMcpTools } from './mcp/loader.js';
+import type { McpClient } from './mcp/client.js';
 
 // Suppress dotenv's own console output; we surface env info in the session header.
 const dotenvResult = dotenv.config({ quiet: true } as any);
 
-const VERSION = '0.4.9';
+const VERSION = '0.6.0';
 
 // ---------------------------------------------------------------------------
 // No-op spinner — Ink handles spinner display via React state.
@@ -167,7 +169,10 @@ const startChat = async (options: { provider?: string }) => {
       };
     };
 
-    const allTools: Tool[] = [
+    // -------------------------------------------------------------------
+    // Core tools
+    // -------------------------------------------------------------------
+    const coreTools: Tool[] = [
       new ReadFileTool(),
       new WriteFileTool(),
       new ListDirectoryTool(),
@@ -182,7 +187,28 @@ const startChat = async (options: { provider?: string }) => {
       new DeleteFileTool(),
       new DiffFilesTool(),
       new EditFileTool(),
-    ].map(wrapWithToolStatus);
+    ];
+
+    // -------------------------------------------------------------------
+    // MCP tools — loaded from .mcp.json if present
+    // -------------------------------------------------------------------
+    let mcpClients: McpClient[] = [];
+    const mcpConfig = await loadMcpConfig(process.cwd());
+    if (mcpConfig) {
+      try {
+        const { tools: mcpTools, clients } = await buildMcpTools(mcpConfig);
+        coreTools.push(...mcpTools);
+        mcpClients = clients;
+        if (mcpTools.length > 0) {
+          logger.info(`MCP: ${mcpTools.length} tool(s) loaded from .mcp.json`);
+        }
+      } catch (err: unknown) {
+        const msg = err instanceof Error ? err.message : String(err);
+        logger.error(`MCP loader error: ${msg}`);
+      }
+    }
+
+    const allTools: Tool[] = coreTools.map(wrapWithToolStatus);
 
     const spinnerFns: SpinnerFns = {
       stop: () => globalSpinner.stop(),
@@ -231,6 +257,15 @@ const startChat = async (options: { provider?: string }) => {
     const { render } = await import('ink');
     const { App } = await import('./ui/App.js');
     const { needsOnboarding } = await import('./ui/Onboarding.js');
+
+    // Close MCP server processes on exit
+    const closeMcpClients = () => {
+      for (const client of mcpClients) {
+        client.close();
+      }
+    };
+    process.on('exit', closeMcpClients);
+    process.on('SIGINT', () => { closeMcpClients(); process.exit(0); });
 
     render(
       React.createElement(App, {

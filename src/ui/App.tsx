@@ -17,7 +17,7 @@ import {
 import { InputPrompt } from './InputPrompt.js';
 import { HitlConfirm } from './HitlConfirm.js';
 import { Onboarding } from './Onboarding.js';
-import { AgentCoreV2 } from '../core/agent.js';
+import { AgentCoreV2, COMPACTION_WARN_PCT } from '../core/agent.js';
 import type { SpinnerFns } from '../tools/ai-sdk-adapter.js';
 import type { SnapshotManager } from '../snapshots/snapshot-manager.js';
 import chalk from 'chalk';
@@ -402,6 +402,7 @@ export const App: React.FC<AppProps> = ({
               '',
               chalk.bold('Commands:'),
               `  ${chalk.green('/clear')}     Clear the terminal`,
+              `  ${chalk.green('/compact')}   Summarise history to free context window`,
               `  ${chalk.green('/help')}      Show this message`,
               `  ${chalk.green('/history')}   Show conversation history`,
               `  ${chalk.green('/export')}    Save session to .agent/sessions/`,
@@ -513,6 +514,38 @@ export const App: React.FC<AppProps> = ({
         return;
       }
 
+      if (lower === '/compact') {
+        const pct = Math.round(agent.getTokenUsagePct() * 100);
+        setStaticItems((prev) => [
+          ...prev,
+          {
+            id: `compact-start-${Date.now()}`,
+            type: 'user' as const,
+            content: chalk.dim(`\n  Compacting conversation (${pct}% of context used)…\n`),
+          },
+        ]);
+        dispatch({ type: 'START_RUN' });
+        try {
+          const summary = await agent.compact();
+          const newPct = Math.round(agent.getTokenUsagePct() * 100);
+          dispatch({ type: 'FINISH_RUN', response: '' });
+          setStaticItems((prev) => [
+            ...prev,
+            {
+              id: `compact-done-${Date.now()}`,
+              type: 'user' as const,
+              content:
+                chalk.green(`\n  ${figures.tick} Compaction complete. Context now ${newPct}% full.\n`) +
+                chalk.dim(`  Summary: ${summary.slice(0, 160)}${summary.length > 160 ? '…' : ''}\n`),
+            },
+          ]);
+        } catch (error: unknown) {
+          logError(error, 'Compact');
+          dispatch({ type: 'SET_ERROR', message: formatErrorMessage(error), isAuth: isAuthError(error) });
+        }
+        return;
+      }
+
       // TODO: /export, /resume, /settings, /clear — Phase 4
 
       // ---- Process user message ----
@@ -604,6 +637,23 @@ export const App: React.FC<AppProps> = ({
       // Add completed response to static items
       if (fullResponse) {
         const renderedContent = isStreaming ? fullResponse : renderMarkdown(fullResponse);
+        const usagePct = agent.getTokenUsagePct();
+        const usageItems: StaticItem[] = [];
+
+        // Show context window usage warning when approaching the limit
+        if (usagePct >= COMPACTION_WARN_PCT) {
+          const pctStr = Math.round(usagePct * 100);
+          const barLen = 20;
+          const filled = Math.round(usagePct * barLen);
+          const bar = '█'.repeat(filled) + '░'.repeat(barLen - filled);
+          const color = usagePct >= 0.90 ? chalk.red : chalk.yellow;
+          usageItems.push({
+            id: `ctx-${turnId}`,
+            type: 'user' as const,
+            content: color(`  [${bar}] ${pctStr}% context used — run /compact to free space`),
+          });
+        }
+
         setStaticItems((prev) => [
           ...prev,
           {
@@ -616,6 +666,7 @@ export const App: React.FC<AppProps> = ({
             type: 'timing',
             elapsed,
           },
+          ...usageItems,
         ]);
       }
 

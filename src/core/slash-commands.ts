@@ -13,6 +13,7 @@ export interface SlashCommand {
 /** All available in-session slash commands, in display order. */
 export const SLASH_COMMANDS: ReadonlyArray<SlashCommand> = [
   { name: '/clear', description: 'Clear the terminal' },
+  { name: '/compact', description: 'Summarise history to free context window' },
   { name: '/export', description: 'Save session to .agent/sessions/' },
   { name: '/help', description: 'Show available commands' },
   { name: '/history', description: 'Show conversation history' },
