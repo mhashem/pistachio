@@ -1,5 +1,6 @@
 import React from 'react';
 import { Box, Text } from 'ink';
+import { theme } from './theme.js';
 
 interface ThoughtBlockProps {
   text: string;
@@ -17,7 +18,7 @@ function summary(text: string, maxLen = 60): string {
  * Renders an agent thought/reasoning block.
  *
  * Collapsed (default): single dim line with a summary and [T] hint.
- * Expanded: bordered box with full reasoning text in magenta.
+ * Expanded: bordered box with full reasoning text in cyan.
  *
  * Toggle is controlled by the parent via onToggle + isExpanded.
  * Used in the live area (state.thoughts) during a running turn.
@@ -29,17 +30,15 @@ export const ThoughtBlock: React.FC<ThoughtBlockProps> = ({ text, isExpanded, on
       <Box
         flexDirection="column"
         borderStyle="round"
-        borderColor="magenta"
+        borderColor={theme.colors.primary}
         paddingX={1}
         marginY={1}
       >
         <Box>
-          <Text bold color="magenta">
-            ◆ Thinking
-          </Text>
+          <Text color={theme.colors.primary}>{`${theme.icons.thinking} thinking`}</Text>
           <Text dimColor>{'  [T to collapse]'}</Text>
         </Box>
-        <Text color="magenta" dimColor>
+        <Text color={theme.colors.primary} dimColor>
           {text}
         </Text>
       </Box>
@@ -48,8 +47,8 @@ export const ThoughtBlock: React.FC<ThoughtBlockProps> = ({ text, isExpanded, on
 
   return (
     <Box>
-      <Text dimColor>{` ◆ Thinking ▸ ${summary(text)}  `}</Text>
-      <Text color="magenta">{'[T]'}</Text>
+      <Text dimColor>{` ${theme.icons.thinking} thinking ▸ ${summary(text)}  `}</Text>
+      <Text color={theme.colors.primary}>{'[T]'}</Text>
     </Box>
   );
 };

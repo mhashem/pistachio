@@ -1,6 +1,6 @@
 import React from 'react';
 import { Box, Text, useInput } from 'ink';
-import figures from 'figures';
+import { theme } from './theme.js';
 
 interface HitlConfirmProps {
   toolName: string;
@@ -9,7 +9,7 @@ interface HitlConfirmProps {
 }
 
 /**
- * Single-keypress y/N confirmation for unsafe tool execution.
+ * Bordered approval dialog for unsafe tool execution.
  * Pressing 'y' confirms; 'n', Enter, or Escape denies.
  */
 export const HitlConfirm: React.FC<HitlConfirmProps> = ({ toolName, message, onResult }) => {
@@ -21,13 +21,25 @@ export const HitlConfirm: React.FC<HitlConfirmProps> = ({ toolName, message, onR
     }
   });
 
-  const displayMessage = message ?? `Allow agent to run "${toolName}"?`;
-
   return (
-    <Box flexDirection="column">
-      <Text color="yellow">
-        {' '}
-        {figures.warning} {displayMessage} <Text dimColor>[y/N]</Text>
+    <Box
+      flexDirection="column"
+      borderStyle="round"
+      borderColor={theme.colors.warning}
+      paddingX={2}
+      paddingY={1}
+      marginY={1}
+    >
+      <Text color={theme.colors.warning} bold>
+        {'approval required'}
+      </Text>
+      <Text>{''}</Text>
+      <Text bold>{toolName}</Text>
+      {message && <Text dimColor>{message}</Text>}
+      <Text>{''}</Text>
+      <Text>
+        {'Allow? '}
+        <Text dimColor>{'[y/N]'}</Text>
       </Text>
     </Box>
   );

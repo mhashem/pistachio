@@ -1,20 +1,35 @@
 import React from 'react';
-import { Text } from 'ink';
-import gradient from 'gradient-string';
-import figlet from 'figlet';
+import { Box, Text } from 'ink';
 import { VERSION } from './helpers.js';
+import { theme } from './theme.js';
 
-const PISTACHIO_COLORS = ['#44aa44', '#cc3333', '#88cc88'];
+interface BannerProps {
+  providerName: string;
+  envVarCount: number;
+}
 
-export const Banner: React.FC = () => {
-  const banner = figlet.textSync('PISTACHIO', { font: 'Slant', horizontalLayout: 'fitted' });
-  const colored = gradient(PISTACHIO_COLORS).multiline(banner);
+/**
+ * Compact single-line branded header.
+ * Replaces the old 8-line figlet/gradient ASCII art banner.
+ * Shows brand + version on the left, provider + workspace on the right.
+ */
+export const Banner: React.FC<BannerProps> = ({ providerName, envVarCount }) => {
+  const cwd = process.cwd();
+  const home = process.env.HOME ?? '';
+  const displayCwd = cwd.startsWith(home) ? cwd.replace(home, '~') : cwd;
+  const cols = process.stdout.columns || 80;
+
+  const envSuffix = envVarCount > 0 ? `  ·  .env ${envVarCount}v` : '';
+  const rightLabel = `${providerName}  ·  ${displayCwd}${envSuffix}`;
 
   return (
-    <Text>
-      {'\n' + colored + '\n'}
-      <Text dimColor> ℹ Pistachio v{VERSION} · Yet another AI Code Agent</Text>
-      {'\n'}
-    </Text>
+    <Box flexDirection="column">
+      <Box justifyContent="space-between">
+        <Text bold color={theme.colors.brand}>{`  ${theme.icons.brand} pistachio  v${VERSION}`}</Text>
+        <Text dimColor>{`${rightLabel}  `}</Text>
+      </Box>
+      <Text dimColor>{'  ' + '─'.repeat(Math.max(cols - 4, 20))}</Text>
+      <Text>{''}</Text>
+    </Box>
   );
 };

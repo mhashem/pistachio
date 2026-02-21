@@ -1,6 +1,6 @@
 {
   "name": "pistachio",
-  "version": "0.1.16",
+  "version": "0.1.17",
   "type": "module",
   "description": "",
   "main": "dist/cli.js",
@@ -19,7 +19,6 @@
   "license": "ISC",
   "devDependencies": {
     "@types/diff": "^7.0.2",
-    "@types/figlet": "^1.7.0",
     "@types/gradient-string": "^1.1.6",
     "@types/inquirer": "^9.0.9",
     "@types/marked-terminal": "^6.1.1",
@@ -51,9 +50,7 @@
     "conf": "^15.1.0",
     "diff": "^8.0.3",
     "dotenv": "^17.3.1",
-    "figlet": "^1.10.0",
     "figures": "^6.1.0",
-    "gradient-string": "^3.0.0",
     "https-proxy-agent": "^7.0.6",
     "ignore": "^7.0.5",
     "ink": "^6.8.0",
