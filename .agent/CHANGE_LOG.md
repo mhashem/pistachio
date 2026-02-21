@@ -2,6 +2,134 @@
 
 ---
 
+## Backlog — UI Revamp & New Tools (documented 2026-02-20)
+
+Six items specified in detail under `## 📋 Backlog` in `PLAN.md`. Summary:
+
+| # | Item | Priority | Sprint est. |
+|---|------|----------|-------------|
+| 1 | **Section Coloring & Theme System** — `src/ui/theme.ts`, replace all inline chalk calls | Medium | 11 |
+| 2 | **Extended Thinking Display** — wire AI SDK `reasoningStream`, `onReasoning` callback, `<ThoughtBlock>` component | High | 11 |
+| 3 | **Collapsible Thinking** — thoughts in live state (not `<Static>`), `T` key toggle, freeze-to-static on new turn | Medium | 11 (after #2) |
+| 4 | **Always-Stream (blocking mode)** — remove `agent.chat()` branch, always `streamChat()`, post-render markdown on finish | High | 11 |
+| 5 | **`diff_files` tool** — unified diff between two files or file vs content string; `diff` npm package; `isSafe=true` | Medium | 12 |
+| 6 | **`edit_file` tool** — multi-hunk atomic edits; `edits: [{old_string, new_string}][]`; fail-fast; snapshot-integrated | High | 12 |
+
+See `PLAN.md → 📋 Backlog` for full implementation specs, file maps, and test plans.
+
+---
+
+## v0.1.16 — Sprint 11: UI Tools & Collapsible Thinking
+
+**Date:** 2026-02-21
+
+### Summary
+
+Three backlog items implemented: `diff_files` and `edit_file` tools, plus collapsible extended thinking display. Agent can now produce unified diffs and apply multi-hunk atomic edits. Extended reasoning from models like Claude is captured via `onReasoning` callback, shown live as `<ThoughtBlock>` components in the running area, and frozen to collapsed summaries when a turn completes. `T` key toggles expansion of the most recent thought.
+
+### What changed
+
+| Area | Change |
+|------|--------|
+| **Modified: `src/tools/file-system.ts`** | Added `DiffFilesTool` (uses `diff` npm package; `isSafe=true`) and `EditFileTool` (multi-hunk atomic; fail-fast; `isSafe=false`) |
+| **Modified: `src/cli.ts`** | Registered `DiffFilesTool` and `EditFileTool` in `allTools[]` |
+| **Modified: `src/tools/ai-sdk-adapter.ts`** | Added `'edit_file'` to `SNAPSHOT_TOOLS` |
+| **Modified: `src/tools/__tests__/file-system.test.ts`** | 12 new tests (6 for `DiffFilesTool`, 6 for `EditFileTool`) |
+| **Modified: `src/core/agent.ts`** | Added `onReasoning` callback; switched `streamChat()` to `fullStream` (text from `part.text`, reasoning from `reasoning-delta` parts' `delta`) |
+| **New: `src/ui/ThoughtBlock.tsx`** | Collapsed + expanded display for reasoning blocks; `◆ Thinking ▸ {summary}  [T]` / rounded magenta border box |
+| **Modified: `src/ui/App.tsx`** | `ThoughtItem` type; `thoughts: ThoughtItem[]` state; `ADD_THOUGHT`/`TOGGLE_THOUGHT` actions; `reasoningBufferRef` + `thoughtsRef`; T key `useInput`; freeze-to-static on `FINISH_RUN`; live `<ThoughtBlock>` rendering |
+
+### AI SDK v6 discovery
+
+`fullStream` `text-delta` parts use `text` field (not `textDelta`); `reasoning-delta` parts use `delta` field. `textStream` getter extracts `part.text`.
+
+### Test count
+
+210 tests / 15 suites (all green)
+
+---
+
+## v0.1.15 — Sprint 10: Undo/Redo Snapshots
+
+**Date:** 2026-02-20
+
+### Summary
+
+Added file-level undo/redo for agent operations. Before every destructive tool call (`write_file`, `patch_file`, `delete_file`, `move_file`), the current file state is captured. Users can `/undo` to revert the last turn's file changes and `/redo` to re-apply them. Two-stack model with per-turn grouping and deduplication.
+
+### What changed
+
+| Area | Change |
+|------|--------|
+| **New: `src/snapshots/types.ts`** | `Snapshot` and `SnapshotEntry` interfaces |
+| **New: `src/snapshots/snapshot-manager.ts`** | `SnapshotManager` class — capture, startTurn, undo, redo, canUndo, canRedo; max 50 snapshots |
+| **New: `src/snapshots/__tests__/snapshot-manager.test.ts`** | 16 TDD unit tests covering capture, dedup, undo/redo restore/delete, multi-turn, eviction |
+| **Modified: `src/tools/ai-sdk-adapter.ts`** | `adaptTool()`/`adaptTools()` accept optional `snapshotManager`; captures before `SNAPSHOT_TOOLS` execute |
+| **Modified: `src/tools/__tests__/ai-sdk-adapter.test.ts`** | 4 integration tests for snapshot wiring |
+| **Modified: `src/core/slash-commands.ts`** | Added `/undo` and `/redo` to command registry |
+| **Modified: `src/ui/App.tsx`** | Handles `/undo` and `/redo` dispatch; calls `startTurn()` before each agent chat; updated `/help` |
+| **Modified: `src/cli.ts`** | Instantiates `SnapshotManager`, passes to `adaptTools()` and `App` component |
+
+### Test count
+
+198 tests / 12 suites (all green)
+
+---
+
+## v0.1.14 — Sprint 9: Hooks System
+
+**Date:** 2026-02-20
+
+### Summary
+
+Added a lifecycle hooks system that lets users run shell commands at critical tool execution events. Hooks can validate, audit, or auto-format at PreToolUse, PostToolUse, PreBash, PostBash, SessionStart, and Stop events. Pre-hooks can block tool execution via exit code 2. Modeled after Claude Code's hooks contract.
+
+### What changed
+
+| Area | Change |
+|------|--------|
+| **New: `src/hooks/types.ts`** | All hook-related TypeScript interfaces (HookEventType, HookCommand, HookEntry, HooksConfig, HookStdinPayload, HookResult, HookEventResult) |
+| **New: `src/hooks/hook-runner.ts`** | `HookRunner` class — loads global + project `hooks.json`, regex matching, `spawn()` execution with stdin JSON payload and configurable timeout (default 30s) |
+| **Modified: `src/tools/ai-sdk-adapter.ts`** | `adaptTool()`/`adaptTools()` accept optional `hookRunner` param; fires PreToolUse/PreBash before execute (blocking), PostToolUse/PostBash after execute (fire-and-forget) |
+| **Modified: `src/cli.ts`** | Instantiates `HookRunner` with session ID, passes to `adaptTools()`, fires `SessionStart` hooks on startup |
+| **New: `src/hooks/__tests__/hook-runner.test.ts`** | 23 unit tests covering config loading, matcher logic, blocking, timeout, stdin payloads |
+| **Modified: `src/tools/__tests__/ai-sdk-adapter.test.ts`** | 4 integration tests for hook wiring in adapter |
+
+### Hook config format
+
+```json
+// .agent/hooks.json or ~/.config/pistachio/hooks.json
+{
+  "hooks": {
+    "PostToolUse": [
+      {
+        "matcher": "write_file|patch_file",
+        "hooks": [{ "type": "command", "command": "prettier --write $FILE_PATH" }]
+      }
+    ],
+    "PreBash": [
+      {
+        "matcher": "rm\\s+-rf",
+        "hooks": [{ "type": "command", "command": "bash audit.sh", "timeout": 10000 }]
+      }
+    ]
+  }
+}
+```
+
+### Blocking semantics
+
+- Exit code 0: allow
+- Exit code 2: block (Pre-events only; stderr shown to LLM)
+- Exit code 1 / timeout: log warning, allow (don't punish user for hook bugs)
+- Post-events: always fire-and-forget (exit codes logged but never block)
+
+### Test results
+
+178 tests across 11 suites — all green.
+
+---
+
 ## v0.1.13 — Fix: Robust Input Key Handling
 
 **Date:** 2026-02-20

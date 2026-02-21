@@ -238,6 +238,123 @@ export class DeleteFileTool implements Tool {
   }
 }
 
+export class DiffFilesTool implements Tool {
+  name = 'diff_files';
+  description =
+    'Produce a unified diff between two files, or between a file and provided content. ' +
+    'Use before applying edits to preview changes, or to compare two file versions. ' +
+    'Returns standard unified diff format, or "(no differences)" if files are identical.';
+  isSafe = true;
+  parameters = {
+    type: 'object',
+    properties: {
+      path_a: {
+        type: 'string',
+        description: 'First file path (required).',
+      },
+      path_b: {
+        type: 'string',
+        description: 'Second file path to compare against. Mutually exclusive with content_b.',
+      },
+      content_b: {
+        type: 'string',
+        description:
+          'Content string to diff against path_a. Mutually exclusive with path_b.',
+      },
+      context_lines: {
+        type: 'number',
+        description: 'Lines of context around each change (default 3).',
+      },
+    },
+    required: ['path_a'],
+  };
+
+  async execute({
+    path_a,
+    path_b,
+    content_b,
+    context_lines = 3,
+  }: {
+    path_a: string;
+    path_b?: string;
+    content_b?: string;
+    context_lines?: number;
+  }): Promise<string> {
+    const textA = await fs.readFile(validatePath(path_a), 'utf-8');
+    const textB = path_b ? await fs.readFile(validatePath(path_b), 'utf-8') : (content_b ?? '');
+    const label = path_b ?? '<content>';
+    if (textA === textB) return '(no differences)';
+    const { createPatch } = await import('diff');
+    return createPatch(path_a, textA, textB, path_a, label, { context: context_lines });
+  }
+}
+
+export class EditFileTool implements Tool {
+  name = 'edit_file';
+  description =
+    'Apply multiple targeted string replacements to a file in one atomic operation. ' +
+    'Edits are applied in order — each edit sees the result of previous ones. ' +
+    'Fails with a clear error if any old_string is not found; the file is NOT modified on failure. ' +
+    'Prefer this over multiple patch_file calls when making several changes to the same file.';
+  isSafe = false;
+  parameters = {
+    type: 'object',
+    properties: {
+      path: { type: 'string', description: 'Path to the file to edit.' },
+      edits: {
+        type: 'array',
+        description: 'Ordered list of find-and-replace operations.',
+        items: {
+          type: 'object',
+          properties: {
+            old_string: {
+              type: 'string',
+              description:
+                'Exact text to find. Include enough surrounding context to make it unique in the file.',
+            },
+            new_string: {
+              type: 'string',
+              description: 'Replacement text.',
+            },
+          },
+          required: ['old_string', 'new_string'],
+        },
+      },
+    },
+    required: ['path', 'edits'],
+  };
+
+  confirmMessage = (args: any) =>
+    `Agent wants to apply ${args.edits?.length ?? 0} edit(s) to "${args.path}"`;
+
+  async execute({
+    path: filePath,
+    edits,
+  }: {
+    path: string;
+    edits: Array<{ old_string: string; new_string: string }>;
+  }): Promise<string> {
+    const validatedPath = validatePath(filePath);
+    let content = await fs.readFile(validatedPath, 'utf-8');
+
+    // Apply edits sequentially; fail-fast on first mismatch (before writing)
+    for (let i = 0; i < edits.length; i++) {
+      const { old_string, new_string } = edits[i];
+      if (!content.includes(old_string)) {
+        throw new Error(
+          `Edit ${i + 1}/${edits.length}: old_string not found in "${filePath}".\n` +
+            `Expected:\n${old_string.slice(0, 200)}`,
+        );
+      }
+      content = content.replace(old_string, new_string);
+    }
+
+    await fs.mkdir(path.dirname(validatedPath), { recursive: true });
+    await fs.writeFile(validatedPath, content, 'utf-8');
+    return `Applied ${edits.length} edit(s) to "${filePath}"`;
+  }
+}
+
 export class GetFileInfoTool implements Tool {
   name = 'get_file_info';
   description =

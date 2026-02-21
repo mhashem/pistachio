@@ -16,8 +16,10 @@ export const SLASH_COMMANDS: ReadonlyArray<SlashCommand> = [
   { name: '/export', description: 'Save session to .agent/sessions/' },
   { name: '/help', description: 'Show available commands' },
   { name: '/history', description: 'Show conversation history' },
+  { name: '/redo', description: 'Redo previously undone file changes' },
   { name: '/resume', description: 'Load a previous session' },
   { name: '/settings', description: 'Change provider, model, or preferences' },
+  { name: '/undo', description: "Undo last turn's file changes" },
 ];
 
 /** Visual width of the widest command name — used to align descriptions. */

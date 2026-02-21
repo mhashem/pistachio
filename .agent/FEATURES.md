@@ -3,7 +3,7 @@
 Single source of truth for **what is currently implemented and shipped**.
 Updated at the end of every sprint.
 
-*Version: 0.1.7 · Last Updated: 2026-02-20 (InputPrompt Refactor)*
+*Version: 0.1.16 · Last Updated: 2026-02-21 (Sprint 11 — UI Tools & Collapsible Thinking)*
 
 ---
 
@@ -18,7 +18,7 @@ Updated at the end of every sprint.
 | Persistent config           | `conf` store at `~/.config/pistachio/config.json`; keys: `apiKey`, `model`, `provider`, `theme`, `autoConfirmTools`, `allowInsecureTLS`, `proxy`                           |
 | File-only logging           | `winston` → `.agent/logs/debug.log`; 5 MB / 5 files rotation; **zero** console output                                                                                         |
 | Error display               | `isAuthError` + `displayError`; auth errors → actionable fix hint; others → 160-char truncation + log pointer                                                                 |
-| Unit tests                  | 142 tests across 10 suites (`AgentCoreV2`, `TokenManager`, `AI SDK providers`, `AI SDK adapter`, `FileSystem`, `Search`, `Web`, `LineEditor`, `SlashCommands`, `InputPrompt`) |
+| Unit tests                  | 198 tests across 12 suites (`AgentCoreV2`, `TokenManager`, `AI SDK providers`, `AI SDK adapter`, `FileSystem`, `Search`, `Web`, `LineEditor`, `SlashCommands`, `InputPrompt`, `HookRunner`, `SnapshotManager`) |
 
 ---
 
@@ -81,6 +81,8 @@ Updated at the end of every sprint.
 | `create_directory`  | HITL | mkdir -p within workspace                                          |
 | `move_file`         | HITL | rename/move; creates destination parents                           |
 | `delete_file`       | HITL | files only; refuses directories                                    |
+| `diff_files`        | ✅    | unified diff between two files or file vs inline content; `diff` package |
+| `edit_file`         | HITL | multi-hunk atomic edits; fail-fast; snapshot-integrated (`SNAPSHOT_TOOLS`) |
 
 ---
 
@@ -108,6 +110,48 @@ Updated at the end of every sprint.
 | `/resume`                   | Lists `.agent/sessions/*.json`; restores `agent.messages` + `conversationHistory`; uses `rl.pause/resume`    |
 | Tool output truncation      | `MAX_TOOL_OUTPUT = 20,000` chars; applied in AI SDK tool adapter `truncateToolOutput()` wrapper              |
 | `AgentCoreV2.loadHistory()` | Converts legacy `Message[]` → `ModelMessage[]` and restores conversation; used by `/resume`                  |
+
+---
+
+## Phase 8: Hooks System ✅ (Sprint 9)
+
+| Feature                  | Detail                                                                                                        |
+|--------------------------|---------------------------------------------------------------------------------------------------------------|
+| `HookRunner` class       | `src/hooks/hook-runner.ts` — loads config, matches events, executes via `spawn()` with stdin JSON + timeout   |
+| Lifecycle events         | `PreToolUse`, `PostToolUse`, `PreBash`, `PostBash`, `SessionStart`, `Stop`                                    |
+| Config loading           | `~/.config/pistachio/hooks.json` (global) + `.agent/hooks.json` (project); arrays concatenated             |
+| Matcher patterns         | Regex tested against tool name (PreToolUse/PostToolUse) or shell command string (PreBash/PostBash)            |
+| State passing            | JSON payload via stdin: `session_id`, `event`, `tool_name`, `tool_input`, `shell_command`                     |
+| Execution blocking       | Exit code 2 blocks Pre-events (stderr shown to LLM); exit 1 = hook bug (logged, not blocked); 30s timeout    |
+| Adapter integration      | `adaptTool()` fires Pre-hooks after HITL, Post-hooks after execute (fire-and-forget)                          |
+| Shell command hooks      | `run_shell_command` fires both `PreToolUse` + `PreBash` (and Post equivalents); either can block              |
+| Tests                    | 23 unit tests (config loading, matching, blocking, timeout, stdin) + 4 adapter integration tests              |
+
+## Phase 9: Undo/Redo Snapshots ✅ (Sprint 10)
+
+| Feature                  | Detail                                                                                                        |
+|--------------------------|---------------------------------------------------------------------------------------------------------------|
+| `SnapshotManager` class  | `src/snapshots/snapshot-manager.ts` — captures file state before destructive tools; two-stack undo/redo model |
+| Per-turn grouping        | `startTurn()` groups captures; deduplication per-path-per-turn (first capture = original state)               |
+| `/undo` command          | Reverts all file changes from the last agent turn; files created by agent are deleted                          |
+| `/redo` command          | Re-applies previously undone changes; redo stack clears on new agent modifications                             |
+| Snapshot capture         | `SNAPSHOT_TOOLS` = `write_file`, `patch_file`, `delete_file`, `move_file`, `edit_file`; in `adaptTool()`      |
+| Max snapshots            | 50 in-memory snapshots; oldest evicted when exceeded                                                           |
+| Types                    | `src/snapshots/types.ts` — `Snapshot`, `SnapshotEntry` interfaces                                             |
+| Tests                    | 16 unit tests (capture, dedup, undo/redo, multi-turn, eviction) + 4 adapter integration tests                  |
+
+## Phase 10: UI Tools & Collapsible Thinking ✅ (Sprint 11)
+
+| Feature                    | Detail                                                                                                               |
+|----------------------------|----------------------------------------------------------------------------------------------------------------------|
+| `diff_files` tool          | Unified diff between two workspace files, or a file vs inline `content_b` string; uses `diff` npm package           |
+| `edit_file` tool           | Atomic multi-hunk edit: `edits: [{old_string, new_string}][]`; fails fast if any match not found; no partial writes  |
+| `AgentCoreV2.onReasoning`  | New callback fires with each reasoning/thinking chunk from AI SDK `fullStream` `reasoning-delta` parts               |
+| `ThoughtBlock` component   | `src/ui/ThoughtBlock.tsx` — collapsed `◆ Thinking ▸ {summary}  [T]` / expanded rounded magenta border box           |
+| Live thought display       | Current-turn `ThoughtItem[]` in `state.thoughts`; rendered above spinner; `T` key toggles last thought's expansion   |
+| Frozen thought freeze      | On `FINISH_RUN`: `reasoningBufferRef` flushed → `ADD_THOUGHT`; thoughts frozen to `staticItems` as collapsed lines   |
+| `reasoningBufferRef`       | Accumulates streaming reasoning chunks without per-chunk re-renders; single `ADD_THOUGHT` dispatch at stream end     |
+| AI SDK fullStream fix      | `text-delta` parts expose content via `part.text` (not `textDelta`); `reasoning-delta` parts use `part.delta`        |
 
 ---
 

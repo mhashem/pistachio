@@ -1,0 +1,204 @@
+/**
+ * HookRunner — executes shell commands at lifecycle events.
+ *
+ * Config loaded from:
+ *   1. ~/.config/pistachio/hooks.json (global)
+ *   2. .agent/hooks.json (project-level)
+ * Arrays are concatenated (global first, then project).
+ */
+
+import { spawn } from 'child_process';
+import { readFileSync, existsSync } from 'fs';
+import * as path from 'path';
+import { logger } from '../core/logger.js';
+import type {
+  HookCommand,
+  HookEntry,
+  HookEventResult,
+  HookEventType,
+  HookResult,
+  HooksConfig,
+  HookStdinPayload,
+} from './types.js';
+
+const DEFAULT_TIMEOUT = 30_000;
+
+/** Pre-type events can block execution; Post-type events cannot. */
+const BLOCKING_EVENTS: Set<HookEventType> = new Set(['PreToolUse', 'PreBash']);
+
+/** For PreBash/PostBash, matchers test the shell command string. For others, the tool name. */
+const SHELL_EVENTS: Set<HookEventType> = new Set(['PreBash', 'PostBash']);
+
+export class HookRunner {
+  private entries: Partial<Record<HookEventType, HookEntry[]>>;
+  private sessionId: string;
+
+  constructor(sessionId: string) {
+    this.sessionId = sessionId;
+    this.entries = this.loadConfig();
+  }
+
+  /** Quick check if any hooks are configured for an event type. */
+  hasHooks(event: HookEventType): boolean {
+    const entries = this.entries[event];
+    return !!entries && entries.length > 0;
+  }
+
+  /** Run all matching hooks for an event. Returns aggregate result. */
+  async runHooks(
+    event: HookEventType,
+    context?: { toolName?: string; toolInput?: unknown; shellCommand?: string },
+  ): Promise<HookEventResult> {
+    const entries = this.entries[event] || [];
+    const results: HookResult[] = [];
+    const isBlocking = BLOCKING_EVENTS.has(event);
+    const isShellEvent = SHELL_EVENTS.has(event);
+
+    // Determine match target: shell command for Bash events, tool name otherwise
+    const matchTarget = isShellEvent
+      ? (context?.shellCommand ?? '')
+      : (context?.toolName ?? '');
+
+    const payload: HookStdinPayload = {
+      session_id: this.sessionId,
+      event,
+      ...(context?.toolName && { tool_name: context.toolName }),
+      ...(context?.toolInput !== undefined && { tool_input: context.toolInput }),
+      ...(context?.shellCommand && { shell_command: context.shellCommand }),
+    };
+
+    for (const entry of entries) {
+      if (!this.matches(entry.matcher, matchTarget)) continue;
+
+      for (const cmd of entry.hooks) {
+        try {
+          const result = await this.executeCommand(cmd, payload);
+          results.push(result);
+
+          if (isBlocking && result.exitCode === 2) {
+            logger.info(`Hook blocked ${event}: ${cmd.command} — ${result.stderr}`);
+            return {
+              blocked: true,
+              blockReason: result.stderr || 'exit code 2',
+              results,
+            };
+          }
+
+          if (result.exitCode !== 0) {
+            logger.warn(`Hook ${cmd.command} exited with code ${result.exitCode}: ${result.stderr}`);
+          }
+        } catch (err: unknown) {
+          const msg = err instanceof Error ? err.message : String(err);
+          logger.error(`Hook execution error: ${cmd.command} — ${msg}`);
+          results.push({ exitCode: 1, stdout: '', stderr: msg, timedOut: false });
+        }
+      }
+    }
+
+    return { blocked: false, results };
+  }
+
+  /** Check if a target string matches a matcher regex. */
+  private matches(matcher: string | undefined, target: string): boolean {
+    if (matcher === undefined) return true;
+    try {
+      return new RegExp(matcher).test(target);
+    } catch {
+      logger.warn(`Invalid hook matcher regex: ${matcher}`);
+      return false;
+    }
+  }
+
+  /** Execute a single hook command with stdin payload and timeout. */
+  private executeCommand(cmd: HookCommand, payload: HookStdinPayload): Promise<HookResult> {
+    const timeout = cmd.timeout ?? DEFAULT_TIMEOUT;
+
+    return new Promise<HookResult>((resolve) => {
+      const child = spawn('sh', ['-c', cmd.command], {
+        env: { ...process.env },
+        stdio: ['pipe', 'pipe', 'pipe'],
+      });
+
+      let stdout = '';
+      let stderr = '';
+      let resolved = false;
+
+      const timer = setTimeout(() => {
+        if (!resolved) {
+          resolved = true;
+          child.kill();
+          logger.warn(`Hook timed out after ${timeout}ms: ${cmd.command}`);
+          resolve({ exitCode: 1, stdout, stderr, timedOut: true });
+        }
+      }, timeout);
+
+      child.stdout.on('data', (data: Buffer) => {
+        stdout += data.toString();
+      });
+
+      child.stderr.on('data', (data: Buffer) => {
+        stderr += data.toString();
+      });
+
+      child.stdin.write(JSON.stringify(payload));
+      child.stdin.end();
+
+      child.on('close', (code: number | null) => {
+        if (!resolved) {
+          resolved = true;
+          clearTimeout(timer);
+          resolve({ exitCode: code ?? 1, stdout, stderr, timedOut: false });
+        }
+      });
+    });
+  }
+
+  /** Load and concatenate global + project hook configs. */
+  private loadConfig(): Partial<Record<HookEventType, HookEntry[]>> {
+    const globalPath = path.join(
+      process.env.HOME || '~',
+      '.config',
+      'pistachio',
+      'hooks.json',
+    );
+    const projectPath = path.join(process.cwd(), '.agent', 'hooks.json');
+
+    const globalConfig = this.loadFile(globalPath);
+    const projectConfig = this.loadFile(projectPath);
+
+    // Concatenate entries per event type (global first)
+    const result: Partial<Record<HookEventType, HookEntry[]>> = {};
+    const allEvents: HookEventType[] = [
+      'PreToolUse', 'PostToolUse', 'PreBash', 'PostBash', 'SessionStart', 'Stop',
+    ];
+
+    for (const event of allEvents) {
+      const globalEntries = globalConfig.hooks?.[event] || [];
+      const projectEntries = projectConfig.hooks?.[event] || [];
+      const combined = [...globalEntries, ...projectEntries];
+      if (combined.length > 0) {
+        result[event] = combined;
+      }
+    }
+
+    const hookCount = Object.values(result).reduce((sum, arr) => sum + (arr?.length || 0), 0);
+    if (hookCount > 0) {
+      logger.info(`Loaded ${hookCount} hook entries from config`);
+    }
+
+    return result;
+  }
+
+  /** Load a single hooks.json file. Returns empty config on missing/invalid. */
+  private loadFile(filePath: string): HooksConfig {
+    try {
+      if (!existsSync(filePath)) return {};
+      const raw = readFileSync(filePath, 'utf-8');
+      return JSON.parse(raw) as HooksConfig;
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : String(err);
+      logger.warn(`Failed to load hooks config at ${filePath}: ${msg}`);
+      return {};
+    }
+  }
+}

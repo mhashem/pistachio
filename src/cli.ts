@@ -8,6 +8,8 @@ import { adaptTools, type SpinnerFns } from './tools/ai-sdk-adapter.js';
 import {
   CreateDirectoryTool,
   DeleteFileTool,
+  DiffFilesTool,
+  EditFileTool,
   GetFileInfoTool,
   ListDirectoryTool,
   MoveFileTool,
@@ -24,11 +26,13 @@ import { logger } from './core/logger.js';
 import * as dotenv from 'dotenv';
 import figures from 'figures';
 import type { HitlFns, ToolStatusFns } from './ui/helpers.js';
+import { HookRunner } from './hooks/hook-runner.js';
+import { SnapshotManager } from './snapshots/snapshot-manager.js';
 
 // Suppress dotenv's own console output; we surface env info in the session header.
 const dotenvResult = dotenv.config({ quiet: true } as any);
 
-const VERSION = '0.4.7';
+const VERSION = '0.4.9';
 
 // ---------------------------------------------------------------------------
 // No-op spinner — Ink handles spinner display via React state.
@@ -176,6 +180,8 @@ const startChat = async (options: { provider?: string }) => {
       new CreateDirectoryTool(),
       new MoveFileTool(),
       new DeleteFileTool(),
+      new DiffFilesTool(),
+      new EditFileTool(),
     ].map(wrapWithToolStatus);
 
     const spinnerFns: SpinnerFns = {
@@ -183,10 +189,29 @@ const startChat = async (options: { provider?: string }) => {
       start: (text: string) => globalSpinner.start(text),
     };
 
+    // -------------------------------------------------------------------
+    // Snapshot manager — undo/redo for file changes
+    // -------------------------------------------------------------------
+    const snapshotManager = new SnapshotManager(process.cwd());
+
+    // -------------------------------------------------------------------
+    // Hook runner — lifecycle hooks for tool execution
+    // -------------------------------------------------------------------
+    const sessionId = `sess-${Date.now()}`;
+    const hookRunner = new HookRunner(sessionId);
+
+    // Fire SessionStart hooks (non-blocking)
+    hookRunner.runHooks('SessionStart').catch((err: unknown) => {
+      const msg = err instanceof Error ? err.message : String(err);
+      logger.error(`SessionStart hook error: ${msg}`);
+    });
+
     const aiTools = adaptTools(
       allTools,
       (toolName, _args, message) => hitlConfirm(toolName, message as string | undefined),
       spinnerFns,
+      hookRunner,
+      snapshotManager,
     );
 
     const agent = new AgentCoreV2(
@@ -215,6 +240,7 @@ const startChat = async (options: { provider?: string }) => {
         spinnerFns,
         toolStatusFns,
         hitlFns,
+        snapshotManager,
         showOnboarding: needsOnboarding(),
       }),
     );

@@ -145,3 +145,130 @@ describe('adaptTools', () => {
     expect(result['write_file']).toBeDefined();
   });
 });
+
+// ---------------------------------------------------------------
+// Hook integration tests
+// ---------------------------------------------------------------
+describe('adaptTool with hookRunner', () => {
+  function createMockHookRunner(overrides: Record<string, any> = {}) {
+    return {
+      runHooks: vi.fn().mockResolvedValue({ blocked: false, results: [] }),
+      hasHooks: vi.fn().mockReturnValue(true),
+      ...overrides,
+    } as any;
+  }
+
+  it('fires PreToolUse before execute', async () => {
+    const mockTool = createMockTool();
+    const hookRunner = createMockHookRunner();
+    const adapted = adaptTool(mockTool, undefined, undefined, hookRunner);
+
+    await (adapted as any).execute({ path: '/test' });
+
+    expect(hookRunner.runHooks).toHaveBeenCalledWith('PreToolUse', {
+      toolName: 'test_tool',
+      toolInput: { path: '/test' },
+      shellCommand: undefined,
+    });
+    expect(mockTool.execute).toHaveBeenCalled();
+  });
+
+  it('blocks tool when PreToolUse returns blocked', async () => {
+    const mockTool = createMockTool();
+    const hookRunner = createMockHookRunner({
+      runHooks: vi.fn().mockResolvedValue({
+        blocked: true,
+        blockReason: 'Forbidden by policy',
+        results: [],
+      }),
+    });
+    const adapted = adaptTool(mockTool, undefined, undefined, hookRunner);
+
+    const result = await (adapted as any).execute({ path: '/test' });
+
+    expect(result).toContain('Blocked by PreToolUse hook');
+    expect(result).toContain('Forbidden by policy');
+    expect(mockTool.execute).not.toHaveBeenCalled();
+  });
+
+  it('fires PostToolUse after successful execute', async () => {
+    const mockTool = createMockTool();
+    const hookRunner = createMockHookRunner();
+    const adapted = adaptTool(mockTool, undefined, undefined, hookRunner);
+
+    await (adapted as any).execute({ path: '/test' });
+
+    // PostToolUse is fire-and-forget, but should be called
+    expect(hookRunner.runHooks).toHaveBeenCalledWith('PostToolUse', {
+      toolName: 'test_tool',
+      toolInput: { path: '/test' },
+      shellCommand: undefined,
+    });
+  });
+
+  it('works unchanged without hookRunner (backward compat)', async () => {
+    const mockTool = createMockTool();
+    const adapted = adaptTool(mockTool);
+
+    const result = await (adapted as any).execute({ path: '/test' });
+    expect(result).toBe('tool result');
+    expect(mockTool.execute).toHaveBeenCalled();
+  });
+});
+
+// ---------------------------------------------------------------
+// Snapshot integration tests
+// ---------------------------------------------------------------
+describe('adaptTool with snapshotManager', () => {
+  function createMockSnapshotManager() {
+    return {
+      capture: vi.fn().mockResolvedValue(undefined),
+      startTurn: vi.fn(),
+      undo: vi.fn(),
+      redo: vi.fn(),
+      canUndo: vi.fn().mockReturnValue(false),
+      canRedo: vi.fn().mockReturnValue(false),
+    } as any;
+  }
+
+  it('captures snapshot before write_file', async () => {
+    const mockTool = createMockTool({ name: 'write_file' });
+    const snapMgr = createMockSnapshotManager();
+    const adapted = adaptTool(mockTool, undefined, undefined, undefined, snapMgr);
+
+    await (adapted as any).execute({ path: 'src/main.ts', content: 'hello' });
+
+    expect(snapMgr.capture).toHaveBeenCalledWith('src/main.ts');
+    expect(mockTool.execute).toHaveBeenCalled();
+  });
+
+  it('captures snapshot before patch_file', async () => {
+    const mockTool = createMockTool({ name: 'patch_file' });
+    const snapMgr = createMockSnapshotManager();
+    const adapted = adaptTool(mockTool, undefined, undefined, undefined, snapMgr);
+
+    await (adapted as any).execute({ path: 'src/main.ts', old_content: 'a', new_content: 'b' });
+
+    expect(snapMgr.capture).toHaveBeenCalledWith('src/main.ts');
+  });
+
+  it('captures snapshot before delete_file', async () => {
+    const mockTool = createMockTool({ name: 'delete_file' });
+    const snapMgr = createMockSnapshotManager();
+    const adapted = adaptTool(mockTool, undefined, undefined, undefined, snapMgr);
+
+    await (adapted as any).execute({ path: 'old-file.ts' });
+
+    expect(snapMgr.capture).toHaveBeenCalledWith('old-file.ts');
+  });
+
+  it('does not capture for safe tools (read_file)', async () => {
+    const mockTool = createMockTool({ name: 'read_file', isSafe: true });
+    const snapMgr = createMockSnapshotManager();
+    const adapted = adaptTool(mockTool, undefined, undefined, undefined, snapMgr);
+
+    await (adapted as any).execute({ path: 'src/main.ts' });
+
+    expect(snapMgr.capture).not.toHaveBeenCalled();
+  });
+});

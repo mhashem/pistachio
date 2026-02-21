@@ -28,6 +28,8 @@ const MAX_TOOL_ITERATIONS = 10;
  */
 export class AgentCoreV2 {
   public onThought?: (text: string) => void;
+  /** Fires with each reasoning/thinking chunk from models that support extended thinking. */
+  public onReasoning?: (chunk: string) => void;
   private messages: ModelMessage[] = [];
   private systemPrompt: string;
   private tokenManager: TokenManager = new TokenManager();
@@ -68,6 +70,12 @@ export class AgentCoreV2 {
     // Persist all response messages (assistant + tool results from all steps)
     this.messages.push(...result.response.messages);
 
+    // Surface full reasoning text for models that support extended thinking
+    const reasoning = (result as any).reasoning as string | undefined;
+    if (reasoning && this.onReasoning) {
+      this.onReasoning(reasoning);
+    }
+
     if (result.text) {
       logger.info(`Assistant: ${result.text}`);
       return result.text;
@@ -101,9 +109,20 @@ export class AgentCoreV2 {
     });
 
     let fullContent = '';
-    for await (const chunk of result.textStream) {
-      fullContent += chunk;
-      yield chunk;
+    // Consume fullStream to intercept both text and reasoning parts.
+    // text-delta parts are yielded as streaming chunks;
+    // reasoning parts are emitted via onReasoning (for models that support it).
+    for await (const part of result.fullStream) {
+      const p = part as any;
+      if (p.type === 'text-delta') {
+        // AI SDK v6 fullStream: text-delta parts carry content in `text` field
+        const textChunk = (p.text ?? '') as string;
+        fullContent += textChunk;
+        yield textChunk;
+      } else if (p.type === 'reasoning-delta' && this.onReasoning) {
+        // AI SDK v6 fullStream: reasoning-delta parts carry content in `delta` field
+        this.onReasoning((p.delta ?? '') as string);
+      }
     }
 
     // After stream completes, persist response messages

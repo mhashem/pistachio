@@ -2,6 +2,8 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   CreateDirectoryTool,
   DeleteFileTool,
+  DiffFilesTool,
+  EditFileTool,
   GetFileInfoTool,
   ListDirectoryTool,
   MoveFileTool,
@@ -225,6 +227,121 @@ describe('file-system path validation', () => {
 
     it('is not safe (requires HITL)', () => {
       expect(tool.isSafe).toBe(false);
+    });
+  });
+
+  describe('DiffFilesTool', () => {
+    const tool = new DiffFilesTool();
+
+    it('produces a unified diff between two different files', async () => {
+      (fs.readFile as any)
+        .mockResolvedValueOnce('line1\noriginal\n')
+        .mockResolvedValueOnce('line1\nmodified\n');
+      const result = await tool.execute({ path_a: 'src/a.ts', path_b: 'src/b.ts' });
+      expect(result).toContain('---');
+      expect(result).toContain('+++');
+      expect(result).toContain('@@');
+    });
+
+    it('returns "(no differences)" for identical file contents', async () => {
+      (fs.readFile as any).mockResolvedValue('same content\n');
+      const result = await tool.execute({ path_a: 'src/a.ts', path_b: 'src/b.ts' });
+      expect(result).toBe('(no differences)');
+    });
+
+    it('diffs a file against content_b string', async () => {
+      (fs.readFile as any).mockResolvedValue('original\n');
+      const result = await tool.execute({ path_a: 'src/a.ts', content_b: 'modified\n' });
+      expect(result).toContain('-original');
+      expect(result).toContain('+modified');
+    });
+
+    it('treats missing path_b and content_b as empty content', async () => {
+      (fs.readFile as any).mockResolvedValue('has content\n');
+      const result = await tool.execute({ path_a: 'src/a.ts' });
+      expect(result).toContain('-has content');
+    });
+
+    it('blocks path_a outside workspace', async () => {
+      await expect(tool.execute({ path_a: '../../etc/passwd' })).rejects.toThrow(
+        'outside the workspace',
+      );
+    });
+
+    it('is safe (read-only)', () => {
+      expect(tool.isSafe).toBe(true);
+    });
+  });
+
+  describe('EditFileTool', () => {
+    const tool = new EditFileTool();
+
+    it('applies a single edit correctly', async () => {
+      (fs.readFile as any).mockResolvedValue('hello world\n');
+      (fs.mkdir as any).mockResolvedValue(undefined);
+      (fs.writeFile as any).mockResolvedValue(undefined);
+      const result = await tool.execute({
+        path: 'src/a.ts',
+        edits: [{ old_string: 'hello', new_string: 'goodbye' }],
+      });
+      expect(result).toContain('Applied 1 edit');
+      const written = (fs.writeFile as any).mock.calls[0][1];
+      expect(written).toBe('goodbye world\n');
+    });
+
+    it('applies multiple edits in order (each sees result of previous)', async () => {
+      (fs.readFile as any).mockResolvedValue('foo bar baz\n');
+      (fs.mkdir as any).mockResolvedValue(undefined);
+      (fs.writeFile as any).mockResolvedValue(undefined);
+      await tool.execute({
+        path: 'src/a.ts',
+        edits: [
+          { old_string: 'foo', new_string: 'qux' },
+          { old_string: 'bar', new_string: 'quux' },
+        ],
+      });
+      const written = (fs.writeFile as any).mock.calls[0][1];
+      expect(written).toBe('qux quux baz\n');
+    });
+
+    it('fails fast when old_string not found — file is NOT written', async () => {
+      (fs.readFile as any).mockResolvedValue('some content\n');
+      await expect(
+        tool.execute({
+          path: 'src/a.ts',
+          edits: [{ old_string: 'not present', new_string: 'x' }],
+        }),
+      ).rejects.toThrow('old_string not found');
+      expect(fs.writeFile).not.toHaveBeenCalled();
+    });
+
+    it('error message identifies which edit (1-indexed) failed', async () => {
+      (fs.readFile as any).mockResolvedValue('alpha beta gamma\n');
+      (fs.mkdir as any).mockResolvedValue(undefined);
+      (fs.writeFile as any).mockResolvedValue(undefined);
+      await expect(
+        tool.execute({
+          path: 'src/a.ts',
+          edits: [
+            { old_string: 'alpha', new_string: 'x' }, // passes — mutates content
+            { old_string: 'not present', new_string: 'y' }, // fails
+          ],
+        }),
+      ).rejects.toThrow('Edit 2/2');
+      expect(fs.writeFile).not.toHaveBeenCalled();
+    });
+
+    it('blocks path outside workspace', async () => {
+      await expect(
+        tool.execute({ path: '../../evil.ts', edits: [] }),
+      ).rejects.toThrow('outside the workspace');
+    });
+
+    it('is not safe and has confirmMessage', () => {
+      expect(tool.isSafe).toBe(false);
+      expect(typeof tool.confirmMessage).toBe('function');
+      const msg = (tool.confirmMessage as any)({ path: 'a.ts', edits: [{}, {}] });
+      expect(msg).toContain('2 edit');
     });
   });
 
