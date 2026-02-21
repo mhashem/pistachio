@@ -2,6 +2,34 @@
 
 ---
 
+## v0.1.22 — Backlog Item 2: Extended Thinking / Reasoning Display (+ System Prompt Hardening)
+
+**Date:** 2026-02-21
+
+### Summary
+
+Reasoning tokens now stream live into the terminal as the model thinks. The `onReasoning` callback previously accumulated tokens in a buffer and flushed them as a single static thought only after the response ended — the user saw nothing during reasoning. Reasoning now dispatches per-chunk to `liveReasoning` state, rendered live in a collapsible `ThoughtBlock` with token count and streaming cursor. Token counts display in both collapsed and expanded states. `T` key toggles the live reasoning block in addition to frozen thoughts.
+
+### What changed
+
+| Area | Change |
+|------|--------|
+| **`src/ui/ThoughtBlock.tsx`** | Full rewrite — `isLive` prop (shows `▌` streaming cursor), `tokenCount` prop, `formatTokens()` k-notation, `estimateTokens()` approximation; collapsed shows token count + `[T]` hint; expanded shows full text in bordered box |
+| **`src/ui/App.tsx`** | Added `liveReasoning: string` + `liveReasoningExpanded: boolean` to AppState; added `APPEND_REASONING` and `TOGGLE_LIVE_REASONING` actions; cleared both on `START_RUN`/`FINISH_RUN`/`CANCEL_RUN`; replaced `reasoningBufferRef` with `liveReasoningRef` (sync mirror) + per-chunk dispatch; updated `T` key to toggle live reasoning first; added live `ThoughtBlock` in JSX above spinner; freeze-to-static on turn end |
+| **`src/ui/__tests__/ThoughtBlock.test.tsx`** | NEW — 12 tests covering collapsed/expanded states, live indicator, token count formatting, truncation, and hint visibility |
+
+### Before / After
+
+**Before:** Model reasons for 10s → user sees spinner → reasoning appears as collapsed "[T] first line" item after response
+
+**After:** Model reasons for 10s → user sees growing `◆ thinking ▸ …first line… ~1.4k tokens ▌` live → press T to expand full text → response streams in → thought freezes to static
+
+### Test count
+
+261 tests / 20 suites — all green (+12 tests).
+
+---
+
 ## v0.1.21 — System Prompt Hardening & Behavioral Contract
 
 **Date:** 2026-02-21

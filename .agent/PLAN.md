@@ -2,7 +2,7 @@
 
 Updated at the end of every sprint to reflect reality, not aspirations.
 
-**Current version:** `0.1.21` · **Patch increments each sprint**
+**Current version:** `0.1.22` · **Patch increments each sprint**
 
 ---
 
@@ -572,7 +572,7 @@ App.tsx imports `defaultTheme` and replaces all inline chalk calls. The theme is
 
 ---
 
-### Backlog Item 2 — Extended Thinking / Reasoning Display
+### Backlog Item 2 — Extended Thinking / Reasoning Display ✅ DONE
 
 **Motivation**
 

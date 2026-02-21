@@ -73,8 +73,10 @@ interface AppState {
   toolStatuses: ToolStatusEntry[];
   spinnerText: string | null;
   thoughts: ThoughtItem[];
-  showTaskTracker: boolean;  // toggled by ctrl+t during running phase
-  autoApprove: boolean;      // set by "Yes, allow all" in HITL dialog
+  liveReasoning: string;           // accumulates reasoning chunks live during a turn
+  liveReasoningExpanded: boolean;  // collapsed/expanded state of the live reasoning block
+  showTaskTracker: boolean;        // toggled by ctrl+t during running phase
+  autoApprove: boolean;            // set by "Yes, allow all" in HITL dialog
 }
 
 type Action =
@@ -89,6 +91,8 @@ type Action =
   | { type: 'TOOL_STATUS'; entry: ToolStatusEntry }
   | { type: 'ADD_THOUGHT'; text: string }
   | { type: 'TOGGLE_THOUGHT'; id: string }
+  | { type: 'APPEND_REASONING'; chunk: string }
+  | { type: 'TOGGLE_LIVE_REASONING' }
   | { type: 'SET_HITL'; toolName: string; message?: string; resolve: (ok: boolean) => void }
   | { type: 'RESOLVE_HITL' }
   | { type: 'SET_ERROR'; message: string; isAuth: boolean }
@@ -110,6 +114,8 @@ function reducer(state: AppState, action: Action): AppState {
         toolStatuses: [],
         spinnerText: 'Thinking...',
         thoughts: [],
+        liveReasoning: '',
+        liveReasoningExpanded: false,
       };
     case 'STREAM_CHUNK':
       return { ...state, streamChunks: [...state.streamChunks, action.chunk] };
@@ -125,6 +131,8 @@ function reducer(state: AppState, action: Action): AppState {
         streamChunks: [],
         spinnerText: null,
         thoughts: [],
+        liveReasoning: '',
+        liveReasoningExpanded: false,
       };
     }
     case 'CANCEL_RUN':
@@ -134,6 +142,8 @@ function reducer(state: AppState, action: Action): AppState {
         streamChunks: [],
         spinnerText: null,
         thoughts: [],
+        liveReasoning: '',
+        liveReasoningExpanded: false,
       };
     case 'ADD_USER_MESSAGE':
       return {
@@ -187,6 +197,10 @@ function reducer(state: AppState, action: Action): AppState {
       };
     case 'CLEAR_ERROR':
       return { ...state, phase: { type: 'idle' } };
+    case 'APPEND_REASONING':
+      return { ...state, liveReasoning: state.liveReasoning + action.chunk };
+    case 'TOGGLE_LIVE_REASONING':
+      return { ...state, liveReasoningExpanded: !state.liveReasoningExpanded };
     case 'TOGGLE_TASK_TRACKER':
       return { ...state, showTaskTracker: !state.showTaskTracker };
     case 'SET_AUTO_APPROVE':
@@ -203,6 +217,8 @@ const initialState: AppState = {
   toolStatuses: [],
   spinnerText: null,
   thoughts: [],
+  liveReasoning: '',
+  liveReasoningExpanded: false,
   showTaskTracker: false,
   autoApprove: false,
 };
@@ -260,12 +276,15 @@ export const App: React.FC<AppProps> = ({
     { id: 'banner', type: 'banner', providerName, envVarCount },
   ]);
   const turnCounter = useRef(0);
-  // Accumulates reasoning chunks without re-renders; flushed after stream ends
-  const reasoningBufferRef = useRef<string>('');
+  // Mirrors state.liveReasoning synchronously so async callbacks always read a fresh value
+  const liveReasoningRef = useRef<string>('');
   // Keeps a current snapshot of state.thoughts for use inside async callbacks
   const thoughtsRef = useRef<ThoughtItem[]>([]);
   // Tracks autoApprove state for use inside the hitlFns closure
   const autoApproveRef = useRef(false);
+  useEffect(() => {
+    liveReasoningRef.current = state.liveReasoning;
+  }, [state.liveReasoning]);
   useEffect(() => {
     thoughtsRef.current = state.thoughts;
   }, [state.thoughts]);
@@ -326,10 +345,11 @@ export const App: React.FC<AppProps> = ({
     };
   }, [toolStatusFns]);
 
-  // Wire onReasoning — reasoning chunks accumulate in a ref, flushed after stream
+  // Wire onReasoning — each chunk updates both the ref (sync) and live state (UI)
   useEffect(() => {
     agent.onReasoning = (chunk: string) => {
-      reasoningBufferRef.current += chunk;
+      liveReasoningRef.current += chunk;
+      dispatch({ type: 'APPEND_REASONING', chunk });
     };
   }, [agent]);
 
@@ -564,13 +584,21 @@ export const App: React.FC<AppProps> = ({
 
       const elapsed = ((Date.now() - startTime) / 1000).toFixed(1);
 
-      // Flush any accumulated reasoning chunks as a thought item
-      if (reasoningBufferRef.current) {
-        dispatch({ type: 'ADD_THOUGHT', text: reasoningBufferRef.current });
-        reasoningBufferRef.current = '';
+      // Freeze live reasoning to a static thought item before FINISH_RUN clears it
+      const frozenReasoning = liveReasoningRef.current;
+      liveReasoningRef.current = '';
+      if (frozenReasoning) {
+        setStaticItems((prev) => [
+          ...prev,
+          {
+            id: `thought-${turnId}`,
+            type: 'thought' as const,
+            content: frozenReasoning,
+          },
+        ]);
       }
 
-      // Freeze live thoughts to staticItems (collapsed summaries) before FINISH_RUN clears them
+      // Freeze any live thoughts (legacy path, kept for future use)
       const liveThoughts = thoughtsRef.current;
       if (liveThoughts.length > 0) {
         const firstLine = (text: string) => {
@@ -626,17 +654,21 @@ export const App: React.FC<AppProps> = ({
 
       dispatch({ type: 'FINISH_RUN', response: fullResponse });
     },
-    [agent, isStreaming, state.history, state.phase, state.thoughts, exit, snapshotManager],
+    [agent, isStreaming, state.history, state.phase, exit, snapshotManager],
   );
 
-  // T key — toggle last thought; ctrl+t — toggle task tracker (both active during running)
+  // T key — toggle live reasoning or last thought; ctrl+t — toggle task tracker
   useInput(
     (input, key) => {
       if (key.ctrl && input === 't') {
         dispatch({ type: 'TOGGLE_TASK_TRACKER' });
-      } else if ((input === 't' || input === 'T') && state.thoughts.length > 0) {
-        const last = state.thoughts[state.thoughts.length - 1];
-        dispatch({ type: 'TOGGLE_THOUGHT', id: last.id });
+      } else if (input === 't' || input === 'T') {
+        if (state.liveReasoning) {
+          dispatch({ type: 'TOGGLE_LIVE_REASONING' });
+        } else if (state.thoughts.length > 0) {
+          const last = state.thoughts[state.thoughts.length - 1];
+          dispatch({ type: 'TOGGLE_THOUGHT', id: last.id });
+        }
       }
     },
     { isActive: state.phase.type === 'running' },
@@ -724,7 +756,17 @@ export const App: React.FC<AppProps> = ({
         <TaskTracker toolStatuses={state.toolStatuses} />
       )}
 
-      {/* Live thoughts — collapsible, toggleable with T key */}
+      {/* Live reasoning block — streams in real-time as the model thinks */}
+      {state.phase.type === 'running' && state.liveReasoning && (
+        <ThoughtBlock
+          text={state.liveReasoning}
+          isExpanded={state.liveReasoningExpanded}
+          isLive
+          onToggle={() => dispatch({ type: 'TOGGLE_LIVE_REASONING' })}
+        />
+      )}
+
+      {/* Live thoughts — collapsible, toggleable with T key (future use) */}
       {state.phase.type === 'running' && state.thoughts.length > 0 && (
         <Box flexDirection="column">
           {state.thoughts.map((t) => (
