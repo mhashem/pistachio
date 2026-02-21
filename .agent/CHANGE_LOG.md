@@ -2,6 +2,27 @@
 
 ---
 
+## v0.1.21 — System Prompt Hardening & Behavioral Contract
+
+**Date:** 2026-02-21
+
+### Summary
+
+A major overhaul of the AI code agent's behavioral contract to make it highly performant, resilient, and LLM-agnostic. The new system prompt establishes a strict "Think -> Act -> Observe" execution loop, explicitly maps the exact CLI tool names (in `snake_case`), and introduces rigorous guardrails. These new protocols specifically target common LLM failure modes by enforcing exact-match rules for file patching and infinite-loop prevention for shell command errors.
+
+### What changed
+
+| Area | Change |
+|------|--------|
+| **Modified: System Prompt** | Replaced the initial persona with a hardened, comprehensive behavioral contract designed for CLI code agents. |
+| **Prompt: Execution Loop** | Enforced a strict 5-step operational loop (Analyze, Explore, Plan, Execute, Verify) to prevent blind code modifications. |
+| **Prompt: Tool Strategy** | Mapped available tools explicitly to their CLI `snake_case` equivalents (e.g., `read_file`, `patch_file`, `run_shell_command`) and defined when to use each. |
+| **Prompt: File Editing Protocol** | Added strict rules for `edit_file` / `patch_file` requiring exact text matches, unique context windows, and preserved indentation to prevent corrupted patches. |
+| **Prompt: Shell Protocol** | Added guardrails for `run_shell_command` to analyze `stderr` instead of blindly repeating failed commands, and added a 3-attempt limit to prevent infinite loops. |
+| **Prompt: Tone & Context** | Instructed the agent to use targeted file searches over massive file reads, enforce "Read Before Write," and maintain a zero-fluff, clinical tone. |
+
+---
+
 ## v0.1.20 — Sprint 17: Agentic Brain Rewrite
 
 **Date:** 2026-02-21
