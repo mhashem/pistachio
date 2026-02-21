@@ -10,7 +10,7 @@ import { logger } from '../core/logger.js';
 // ---------------------------------------------------------------------------
 // Version (shared with cli.ts)
 // ---------------------------------------------------------------------------
-export const VERSION = '0.5.1';
+export const VERSION = '0.6.1';
 
 // ---------------------------------------------------------------------------
 // @file and @url mention expansion
@@ -168,6 +168,7 @@ export interface ToolStatusEntry {
   args?: any;
   status: 'running' | 'success' | 'error';
   errorMessage?: string;
+  output?: string;  // captured tool result text for display in ToolCallBlock
 }
 
 /**
@@ -176,7 +177,7 @@ export interface ToolStatusEntry {
  */
 export interface ToolStatusFns {
   onStart: (name: string, args?: any) => void;
-  onEnd: (name: string, success: boolean, errorMessage?: string) => void;
+  onEnd: (name: string, success: boolean, errorMessage?: string, output?: string) => void;
 }
 
 /**

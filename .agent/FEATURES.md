@@ -3,7 +3,7 @@
 Single source of truth for **what is currently implemented and shipped**.
 Updated at the end of every sprint.
 
-*Version: 0.1.17 · Last Updated: 2026-02-21 (Sprint 12 — UI Revamp: Pro Code Agent Style)*
+*Version: 0.1.19 · Last Updated: 2026-02-21 (Sprint 15 — UI Richness: Tool Blocks, DiffViewer, StatusBar, TaskTracker, HITL)*
 
 ---
 
@@ -28,7 +28,12 @@ Updated at the end of every sprint.
 |--------------------------------|--------------------------------------------------------------------------------------------------------------------------------------------------------------|
 | **Ink rendering**              | React for CLI via `ink@^6` + `react@^19`; declarative components replace all manual ANSI/cursor control                                                      |
 | **Component architecture**     | `src/ui/` — `App.tsx` (root state machine), `Banner.tsx`, `InputPrompt.tsx`, `HitlConfirm.tsx`, `ThoughtBlock.tsx`, `Onboarding.tsx`, `theme.ts`             |
-| **Theme system**               | `src/ui/theme.ts` — centralized color tokens and icon set; all components import from here                                                                   |
+| **Theme system**               | `src/ui/theme.ts` — color tokens + icon set (`dot: ●`, `agent: ◆`, etc.); all components import from here                                                   |
+| **Tool call blocks**           | `<ToolCallBlock>` — `● tool(arg) └ output`; `read_file`/`web_fetch` show summary; `diff_files` shows `<DiffViewer>`; others truncated to 8 lines           |
+| **Inline diff viewer**         | `<DiffViewer>` — unified diff: line numbers, `bgRed` removed / `bgGreen` added lines, green left border                                                     |
+| **Status bar**                 | `<StatusBar>` — sticky bar: model · provider · X% ctx (yellow ≥70%, red ≥90%) · contextual keyboard hints                                                  |
+| **Live task tracker**          | `<TaskTracker>` — ■/✓/✘ checklist of current-turn tool calls; ctrl+t toggle during running phase                                                            |
+| **Status dot**                 | `<StatusDot>` — `●` color-coded indicator (green/red/yellow) used in tool blocks                                                                            |
 | **`useReducer` state machine** | `AppPhase`: `onboarding` → `idle` → `running` → `hitl` → `error`; single source of truth                                                                     |
 | Streaming                      | Token-by-token via `streamChat`; chunks collected in React state; `◆ pistachio` cyan header on first chunk                                                   |
 | Markdown rendering             | `marked` + `marked-terminal`; code→cyan, strong→white bold, heading→cyan bold                                                                                |
@@ -38,7 +43,7 @@ Updated at the end of every sprint.
 | Input                          | `<InputPrompt />` wrapped in rounded gray bordered `<Box>`; 100-entry history; shortcuts; Shift+Enter                                                        |
 | Slash-command menu             | Inline in `<InputPrompt />`; reuses `slash-commands.ts` filter logic; arrow nav, Enter/Tab select                                                            |
 | Response footer                | `◷ Xs` timing rendered in `<Static>` after each turn                                                                                                         |
-| HITL confirmation              | `<HitlConfirm />` — rounded yellow bordered dialog; tool name + action on separate lines; `useInput` y/N                                                     |
+| HITL confirmation              | `<HitlConfirm />` — rounded yellow bordered dialog; 3-option picker (1. Yes / 2. Yes allow all / 3. No); ↑↓ nav + number keys; "allow all" bypasses future HITLs |
 | Error display                  | Rounded red bordered box; auth errors → fix hint; general errors → message + log pointer                                                                     |
 | Extended thinking              | `<ThoughtBlock />` — collapsed `◆ thinking ▸ summary [T]` or expanded cyan bordered box; T key toggles                                                       |
 | Dotenv                         | `{ quiet: true }` suppresses dotenv output; var count shown in header right side                                                                             |

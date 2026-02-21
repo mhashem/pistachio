@@ -4,6 +4,10 @@ import { Box, Static, Text, useApp, useInput } from 'ink';
 import { Spinner } from '@inkjs/ui';
 import { Banner } from './Banner.js';
 import { theme } from './theme.js';
+import { ToolCallBlock } from './ToolCallBlock.js';
+import { TaskTracker } from './TaskTracker.js';
+import { StatusBar } from './StatusBar.js';
+import { getArgSummary } from './toolHelpers.js';
 import {
   expandMentions,
   formatErrorMessage,
@@ -69,6 +73,8 @@ interface AppState {
   toolStatuses: ToolStatusEntry[];
   spinnerText: string | null;
   thoughts: ThoughtItem[];
+  showTaskTracker: boolean;  // toggled by ctrl+t during running phase
+  autoApprove: boolean;      // set by "Yes, allow all" in HITL dialog
 }
 
 type Action =
@@ -86,7 +92,9 @@ type Action =
   | { type: 'SET_HITL'; toolName: string; message?: string; resolve: (ok: boolean) => void }
   | { type: 'RESOLVE_HITL' }
   | { type: 'SET_ERROR'; message: string; isAuth: boolean }
-  | { type: 'CLEAR_ERROR' };
+  | { type: 'CLEAR_ERROR' }
+  | { type: 'TOGGLE_TASK_TRACKER' }
+  | { type: 'SET_AUTO_APPROVE' };
 
 function reducer(state: AppState, action: Action): AppState {
   switch (action.type) {
@@ -179,6 +187,10 @@ function reducer(state: AppState, action: Action): AppState {
       };
     case 'CLEAR_ERROR':
       return { ...state, phase: { type: 'idle' } };
+    case 'TOGGLE_TASK_TRACKER':
+      return { ...state, showTaskTracker: !state.showTaskTracker };
+    case 'SET_AUTO_APPROVE':
+      return { ...state, autoApprove: true };
     default:
       return state;
   }
@@ -191,6 +203,8 @@ const initialState: AppState = {
   toolStatuses: [],
   spinnerText: null,
   thoughts: [],
+  showTaskTracker: false,
+  autoApprove: false,
 };
 
 // ---------------------------------------------------------------------------
@@ -199,6 +213,7 @@ const initialState: AppState = {
 interface AppProps {
   agent: AgentCoreV2;
   providerName: string;
+  modelName?: string;
   envVarCount: number;
   spinnerFns: SpinnerFns;
   toolStatusFns: ToolStatusFns;
@@ -221,63 +236,7 @@ interface StaticItem {
   files?: string[];
 }
 
-/**
- * Returns the primary path/command/pattern argument for a tool status.
- * Used in the 2-column tool status display: `✔  tool_name   <arg>`.
- */
-const getArgSummary = (ts: ToolStatusEntry): string => {
-  const { name, args } = ts;
-  if (!args) return '';
-  switch (name) {
-    case 'read_file':
-    case 'write_file':
-    case 'patch_file':
-    case 'edit_file':
-    case 'delete_file':
-    case 'get_file_info':
-      return args.path ?? '';
-    case 'diff_files':
-      return args.path_a ?? '';
-    case 'list_directory':
-    case 'create_directory':
-      return args.path ?? '.';
-    case 'move_file':
-      return `${args.source ?? ''} → ${args.destination ?? ''}`;
-    case 'run_shell_command':
-      return args.command ?? '';
-    case 'web_fetch':
-      return args.url ?? '';
-    case 'search_files':
-      return `"${args.pattern ?? ''}"`;
-    case 'find_files':
-      return args.pattern ?? '';
-    default:
-      return '';
-  }
-};
-
-/** Kept for Spinner label (verb phrase). */
-const getToolLabel = (ts: ToolStatusEntry): string => {
-  const { name, args } = ts;
-  if (!args) return name;
-  switch (name) {
-    case 'read_file':      return `Reading ${args.path}`;
-    case 'write_file':     return `Writing ${args.path}`;
-    case 'patch_file':     return `Patching ${args.path}`;
-    case 'edit_file':      return `Editing ${args.path}`;
-    case 'list_directory': return `Listing ${args.path || '.'}`;
-    case 'run_shell_command': return `Running: ${args.command}`;
-    case 'web_fetch':      return `Fetching ${args.url}`;
-    case 'search_files':   return `Searching for "${args.pattern}"`;
-    case 'find_files':     return `Finding "${args.pattern}"`;
-    case 'get_file_info':  return `Info: ${args.path}`;
-    case 'create_directory': return `Creating ${args.path}`;
-    case 'move_file':      return `Moving ${args.source}`;
-    case 'delete_file':    return `Deleting ${args.path}`;
-    case 'diff_files':     return `Diffing ${args.path_a}`;
-    default:               return name;
-  }
-};
+// getArgSummary and getToolLabel are imported from ./toolHelpers.js
 
 // ---------------------------------------------------------------------------
 // App
@@ -285,6 +244,7 @@ const getToolLabel = (ts: ToolStatusEntry): string => {
 export const App: React.FC<AppProps> = ({
   agent,
   providerName,
+  modelName,
   envVarCount,
   spinnerFns,
   toolStatusFns,
@@ -304,9 +264,14 @@ export const App: React.FC<AppProps> = ({
   const reasoningBufferRef = useRef<string>('');
   // Keeps a current snapshot of state.thoughts for use inside async callbacks
   const thoughtsRef = useRef<ThoughtItem[]>([]);
+  // Tracks autoApprove state for use inside the hitlFns closure
+  const autoApproveRef = useRef(false);
   useEffect(() => {
     thoughtsRef.current = state.thoughts;
   }, [state.thoughts]);
+  useEffect(() => {
+    autoApproveRef.current = state.autoApprove;
+  }, [state.autoApprove]);
 
   // Start with onboarding if needed
   useEffect(() => {
@@ -329,9 +294,10 @@ export const App: React.FC<AppProps> = ({
     };
   }, [spinnerFns]);
 
-  // Wire hitlFns to dispatch
+  // Wire hitlFns to dispatch — check autoApprove ref for session-level bypass
   useEffect(() => {
     hitlFns.request = (toolName: string, message?: string): Promise<boolean> => {
+      if (autoApproveRef.current) return Promise.resolve(true);
       return new Promise<boolean>((resolve) => {
         dispatch({ type: 'SET_HITL', toolName, message, resolve });
       });
@@ -343,17 +309,12 @@ export const App: React.FC<AppProps> = ({
     toolStatusFns.onStart = (name: string, args?: any) => {
       dispatch({ type: 'TOOL_STATUS', entry: { name, args, status: 'running' } });
     };
-    toolStatusFns.onEnd = (name: string, success: boolean, errorMessage?: string) => {
-      // Find the running entry to get its args
+    toolStatusFns.onEnd = (name: string, success: boolean, errorMessage?: string, output?: string) => {
       const entry: ToolStatusEntry = success
-        ? { name, status: 'success' }
+        ? { name, status: 'success', output }
         : { name, status: 'error', errorMessage };
 
       dispatch({ type: 'TOOL_STATUS', entry });
-
-      // We'll use the args from the current running state if possible
-      // but since we don't have easy access to latest state here without refs,
-      // we just push the completion item. The live area uses the state.
       setStaticItems((prev) => [
         ...prev,
         {
@@ -675,10 +636,12 @@ export const App: React.FC<AppProps> = ({
     [agent, isStreaming, state.history, state.phase, state.thoughts, exit, snapshotManager],
   );
 
-  // T key — toggle last thought during running phase
+  // T key — toggle last thought; ctrl+t — toggle task tracker (both active during running)
   useInput(
-    (input) => {
-      if ((input === 't' || input === 'T') && state.thoughts.length > 0) {
+    (input, key) => {
+      if (key.ctrl && input === 't') {
+        dispatch({ type: 'TOGGLE_TASK_TRACKER' });
+      } else if ((input === 't' || input === 'T') && state.thoughts.length > 0) {
         const last = state.thoughts[state.thoughts.length - 1];
         dispatch({ type: 'TOGGLE_THOUGHT', id: last.id });
       }
@@ -756,23 +719,18 @@ export const App: React.FC<AppProps> = ({
             );
           }
           if (item.type === 'tool' && item.toolStatus) {
-            const ts = item.toolStatus;
-            const icon = ts.status === 'success'
-              ? chalk.green(theme.icons.success)
-              : chalk.red(theme.icons.error);
-            const nameStr = ts.status === 'error' ? chalk.red(ts.name) : chalk.bold(ts.name);
-            const detail = ts.status === 'error'
-              ? chalk.red(`  ${ts.errorMessage ?? ''}`)
-              : chalk.dim(`  ${getArgSummary(ts)}`);
-            return (
-              <Text key={item.id}>{`  ${icon}  ${nameStr}${detail}`}</Text>
-            );
+            return <ToolCallBlock key={item.id} toolStatus={item.toolStatus} />;
           }
           return null;
         }}
       </Static>
 
-      {/* Live area: spinner, streaming response, input */}
+      {/* Live area: task tracker, spinner, streaming response, input */}
+      {/* Task tracker — toggled by ctrl+t */}
+      {state.phase.type === 'running' && state.showTaskTracker && state.toolStatuses.length > 0 && (
+        <TaskTracker toolStatuses={state.toolStatuses} />
+      )}
+
       {/* Live thoughts — collapsible, toggleable with T key */}
       {state.phase.type === 'running' && state.thoughts.length > 0 && (
         <Box flexDirection="column">
@@ -845,12 +803,20 @@ export const App: React.FC<AppProps> = ({
         <HitlConfirm
           toolName={state.phase.toolName}
           message={state.phase.message}
-          onResult={(confirmed) => {
+          onResult={(confirmed, allowAll) => {
+            if (allowAll) dispatch({ type: 'SET_AUTO_APPROVE' });
             (state.phase as any).resolve(confirmed);
             dispatch({ type: 'RESOLVE_HITL' });
           }}
         />
       )}
+
+      <StatusBar
+        modelName={modelName ?? providerName}
+        providerName={providerName}
+        usagePct={agent.getTokenUsagePct()}
+        phase={state.phase.type}
+      />
 
       {state.phase.type === 'idle' && (
         <Box borderStyle="round" borderColor={theme.colors.border} paddingX={1} width="100%">

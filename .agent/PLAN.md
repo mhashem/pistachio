@@ -2,7 +2,7 @@
 
 Updated at the end of every sprint to reflect reality, not aspirations.
 
-**Current version:** `0.1.18` · **Patch increments each sprint**
+**Current version:** `0.1.19` · **Patch increments each sprint**
 
 ---
 
@@ -212,7 +212,21 @@ extracted (19 tests). `↑↓` navigate, `Enter`/`Tab` select, `Esc` dismiss.
 | 2 | **Dynamic Tool Registration** — MCP tools → Pistachio `Tool[]`      | High     | ✅      |
 | 3 | **Config Management** — `.mcp.json` auto-loaded at startup          | High     | ✅      |
 
-## 📝 Sprint 15 — Extension Layer: Custom Commands & Plugins
+## 📝 Sprint 15 — UI Richness: Tool Blocks, DiffViewer, StatusBar, TaskTracker, HITL ✅ DONE
+
+| # | Item                                                                                          | Priority | Status |
+|---|-----------------------------------------------------------------------------------------------|----------|--------|
+| 1 | **`toolHelpers.ts`** — Extract `getArgSummary` + `getToolLabel` to shared module             | High     | ✅      |
+| 2 | **`<StatusDot>`** — Colored `●` indicator for tool blocks and agent messages                 | High     | ✅      |
+| 3 | **`<DiffViewer>`** — Unified diff renderer: line numbers, red/green bg, green left border    | High     | ✅      |
+| 4 | **`<ToolCallBlock>`** — `● tool(arg) └ output` block; shows DiffViewer for diffs            | High     | ✅      |
+| 5 | **`<TaskTracker>`** — Live ■/✓/✘ checklist of current-turn tools; ctrl+t toggle             | Medium   | ✅      |
+| 6 | **`<StatusBar>`** — Sticky bar: model · provider · X% ctx · keyboard hints                  | High     | ✅      |
+| 7 | **HITL enhancement** — 3-option picker (Yes/Yes all/No), arrow nav, session auto-approve     | Medium   | ✅      |
+| 8 | **Tool output capture** — `wrapWithToolStatus` passes result to `onEnd`; shown in blocks     | High     | ✅      |
+| 9 | **`modelName` prop** — Pass resolved model name from `cli.ts` → `App` → `StatusBar`         | Medium   | ✅      |
+
+## 📝 Sprint 16 — Extension Layer: Custom Commands & Plugins
 
 | # | Item                                                                 | Priority | Status |
 |---|----------------------------------------------------------------------|----------|--------|

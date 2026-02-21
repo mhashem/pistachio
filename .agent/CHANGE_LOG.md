@@ -19,6 +19,36 @@ See `PLAN.md → 📋 Backlog` for full implementation specs, file maps, and tes
 
 ---
 
+## v0.1.19 — Sprint 15: UI Richness — Tool Blocks, DiffViewer, StatusBar, TaskTracker, HITL
+
+**Date:** 2026-02-21
+
+### Summary
+
+Six new UI components and major wiring changes. Tool call results are now captured and displayed inline. File diffs render with colored line backgrounds. A sticky status bar shows model/provider/context usage at all times. The HITL dialog becomes a 3-option picker with session-level auto-approve. A live task tracker (ctrl+t) shows a ■/✓/✘ checklist of the current turn's tool calls.
+
+### What changed
+
+| Area | Change |
+|------|--------|
+| **New: `src/ui/toolHelpers.ts`** | `getArgSummary()` + `getToolLabel()` extracted from App.tsx into shared module |
+| **New: `src/ui/StatusDot.tsx`** | `●` colored status indicator (green/red/yellow) |
+| **New: `src/ui/DiffViewer.tsx`** | Unified diff renderer: line numbers, `bgRed` / `bgGreen` full-width lines, green left border |
+| **New: `src/ui/ToolCallBlock.tsx`** | `● tool(arg) └ output` block; `read_file`/`web_fetch` show summaries; `diff_files` shows DiffViewer; other tools show first 8 lines + overflow indicator |
+| **New: `src/ui/TaskTracker.tsx`** | Inline ■/✓/✘ checklist of current-turn tool calls; toggled by ctrl+t during running phase |
+| **New: `src/ui/StatusBar.tsx`** | Sticky bar always rendered above input: `model · provider · X% ctx · keyboard hints`; ctx turns yellow ≥70%, red ≥90% |
+| **Modified: `src/ui/HitlConfirm.tsx`** | 3-option picker (1. Yes / 2. Yes allow all session / 3. No); ↑↓ arrow nav + number key shortcuts; `onResult(confirmed, allowAll?)` |
+| **Modified: `src/ui/helpers.ts`** | `ToolStatusEntry` += `output?: string`; `ToolStatusFns.onEnd` += `output?: string` 4th param |
+| **Modified: `src/ui/theme.ts`** | Added `icons.dot: '●'` |
+| **Modified: `src/ui/App.tsx`** | New `modelName` prop; `showTaskTracker` + `autoApprove` state; `TOGGLE_TASK_TRACKER` + `SET_AUTO_APPROVE` actions; `autoApproveRef` for hitlFns closure; ctrl+t handler; StatusBar always rendered; TaskTracker in live area; static tool items now use `<ToolCallBlock>`; HITL `onResult` handles `allowAll` |
+| **Modified: `src/cli.ts`** | `wrapWithToolStatus` captures result → passes to `onEnd`; `modelName` passed to App |
+
+### Test count
+
+222 tests / 17 suites — all green (unchanged from Sprint 14).
+
+---
+
 ## v0.1.18 — Sprint 14: MCP Integration + Sprint 13: Memory Compaction + BUG-016
 
 **Date:** 2026-02-21
