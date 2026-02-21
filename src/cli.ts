@@ -158,7 +158,8 @@ const startChat = async (options: { provider?: string }) => {
           toolStatusFns.onStart(t.name, args);
           try {
             const result = await originalExecute(args);
-            toolStatusFns.onEnd(t.name, true);
+            const output = typeof result === 'string' ? result : JSON.stringify(result);
+            toolStatusFns.onEnd(t.name, true, undefined, output);
             return result;
           } catch (error: unknown) {
             const msg = error instanceof Error ? error.message : String(error);
@@ -271,6 +272,7 @@ const startChat = async (options: { provider?: string }) => {
       React.createElement(App, {
         agent,
         providerName: String(providerName),
+        modelName: String(modelName ?? providerName),
         envVarCount,
         spinnerFns,
         toolStatusFns,

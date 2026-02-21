@@ -2,21 +2,47 @@ import React from 'react';
 import { Box, Text, useInput } from 'ink';
 import { theme } from './theme.js';
 
+const OPTIONS = [
+  { label: 'Yes',                         value: 'yes' as const },
+  { label: 'Yes, allow all this session', value: 'all' as const },
+  { label: 'No',                          value: 'no'  as const },
+];
+
 interface HitlConfirmProps {
   toolName: string;
   message?: string;
-  onResult: (confirmed: boolean) => void;
+  /** confirmed=true means approved; allowAll=true means auto-approve all future HITLs. */
+  onResult: (confirmed: boolean, allowAll?: boolean) => void;
 }
 
 /**
- * Bordered approval dialog for unsafe tool execution.
- * Pressing 'y' confirms; 'n', Enter, or Escape denies.
+ * Bordered approval dialog with 3 numbered options:
+ *   1. Yes
+ *   2. Yes, allow all this session
+ *   3. No
+ *
+ * Navigation: ↑↓ arrow keys, number keys 1/2/3, Enter to confirm, Esc/n to deny.
  */
 export const HitlConfirm: React.FC<HitlConfirmProps> = ({ toolName, message, onResult }) => {
+  const [selected, setSelected] = React.useState(0);
+
   useInput((input, key) => {
-    if (input === 'y' || input === 'Y') {
+    if (key.upArrow) {
+      setSelected((s) => Math.max(0, s - 1));
+    } else if (key.downArrow) {
+      setSelected((s) => Math.min(OPTIONS.length - 1, s + 1));
+    } else if (input === '1') {
       onResult(true);
-    } else if (input === 'n' || input === 'N' || key.return || key.escape) {
+    } else if (input === '2') {
+      onResult(true, true);
+    } else if (input === '3') {
+      onResult(false);
+    } else if (key.return) {
+      const v = OPTIONS[selected].value;
+      if (v === 'yes') onResult(true);
+      else if (v === 'all') onResult(true, true);
+      else onResult(false);
+    } else if (key.escape || input === 'n' || input === 'N') {
       onResult(false);
     }
   });
@@ -37,10 +63,16 @@ export const HitlConfirm: React.FC<HitlConfirmProps> = ({ toolName, message, onR
       <Text bold>{toolName}</Text>
       {message && <Text dimColor>{message}</Text>}
       <Text>{''}</Text>
-      <Text>
-        {'Allow? '}
-        <Text dimColor>{'[y/N]'}</Text>
-      </Text>
+      {OPTIONS.map((opt, i) => (
+        <Box key={i}>
+          <Text color={i === selected ? theme.colors.warning : undefined}>
+            {i === selected ? '› ' : '  '}
+          </Text>
+          <Text bold={i === selected}>{`${i + 1}. ${opt.label}`}</Text>
+        </Box>
+      ))}
+      <Text>{''}</Text>
+      <Text dimColor>{'↑↓ navigate  ·  Enter confirm  ·  Esc cancel'}</Text>
     </Box>
   );
 };

@@ -21,5 +21,6 @@ export const theme = {
     clock: '◷',    // timing
     bullet: '·',   // inline separators
     brand: '✦',    // branding (header)
+    dot: '●',      // status dot on tool blocks and agent messages
   },
 } as const;
