@@ -140,9 +140,21 @@ describe('adaptTools', () => {
     const tools = [createMockTool({ name: 'read_file' }), createMockTool({ name: 'write_file' })];
 
     const result = adaptTools(tools);
-    expect(Object.keys(result)).toEqual(['read_file', 'write_file']);
     expect(result['read_file']).toBeDefined();
     expect(result['write_file']).toBeDefined();
+  });
+
+  it('always injects the invalid fallback tool', () => {
+    const result = adaptTools([createMockTool({ name: 'read_file' })]);
+    expect(result['invalid']).toBeDefined();
+  });
+
+  it('invalid tool returns helpful error listing available tools', async () => {
+    const result = adaptTools([createMockTool({ name: 'read_file' })]);
+    const output = await (result['invalid'] as any).execute({ tool: 'ghost_tool', error: 'No such tool' });
+    expect(output).toContain('ghost_tool');
+    expect(output).toContain('read_file');
+    expect(output).toContain('No such tool');
   });
 });
 

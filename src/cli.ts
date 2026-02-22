@@ -23,9 +23,18 @@ import { FindFilesTool, SearchFilesTool } from './tools/search.js';
 import { RunShellCommandTool } from './tools/shell.js';
 import { TodoStore, TodoWriteTool, TodoReadTool } from './tools/todo.js';
 import { WebFetchTool } from './tools/web.js';
+import {
+  GitCommitTool,
+  GitDiffTool,
+  GitLogTool,
+  GitShowTool,
+  GitStashTool,
+  GitStatusTool,
+} from './tools/git.js';
+import { GetSymbolDefinitionTool, FindReferencesTool } from './tools/code-intel.js';
 import { type Tool } from './types/tools.js';
 import { config } from './core/config.js';
-import { logger } from './core/logger.js';
+import { logger, setLoggerSession } from './core/logger.js';
 import * as dotenv from 'dotenv';
 import figures from 'figures';
 import type { ClarificationFns, HitlFns, ToolStatusFns } from './ui/helpers.js';
@@ -38,7 +47,7 @@ import type { McpClient } from './mcp/client.js';
 // Suppress dotenv's own console output; we surface env info in the session header.
 const dotenvResult = dotenv.config({ quiet: true } as any);
 
-const VERSION = '0.7.3';
+const VERSION = '0.8.2';
 
 // ---------------------------------------------------------------------------
 // No-op spinner — Ink handles spinner display via React state.
@@ -209,6 +218,20 @@ const startChat = async (options: { provider?: string }) => {
       new MemoryReadTool(),
       new MemoryWriteTool(),
       new AskUserClarificationTool(clarificationRequest),
+      // Sprint 26: Native git tools
+      new GitStatusTool(),
+      new GitDiffTool(),
+      new GitLogTool(),
+      new GitShowTool(),
+      new GitCommitTool(),
+      new GitStashTool(),
+      // Sprint 27: Semantic code intelligence
+      new GetSymbolDefinitionTool(
+        process.cwd(),
+        contextManager.getIndexer(),
+        contextManager.getWorkspaceFiles(),
+      ),
+      new FindReferencesTool(process.cwd()),
     ];
 
     // -------------------------------------------------------------------
@@ -246,6 +269,7 @@ const startChat = async (options: { provider?: string }) => {
     // Hook runner — lifecycle hooks for tool execution
     // -------------------------------------------------------------------
     const sessionId = `sess-${Date.now()}`;
+    setLoggerSession(sessionId);
     const hookRunner = new HookRunner(sessionId);
 
     // Fire SessionStart hooks (non-blocking)

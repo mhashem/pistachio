@@ -17,11 +17,12 @@
  *   - Tool registration / HITL / snapshots      → ai-sdk-adapter
  */
 import type { LanguageModel, ModelMessage, ToolSet } from 'ai';
-import { generateText, stepCountIs, streamText, wrapLanguageModel } from 'ai';
+import { generateText, jsonSchema, stepCountIs, streamText, tool, wrapLanguageModel } from 'ai';
 import { logger } from './logger.js';
 import { ProviderTransform } from '../providers/transform.js';
 import type { LLMHooks } from '../hooks/llm-hooks.js';
 import { ConfigPipeline } from './config-pipeline.js';
+import { session } from './session.js';
 
 // ── Types ─────────────────────────────────────────────────────────────────────
 
@@ -71,6 +72,97 @@ export interface StreamInput extends CallInput {
    * requiring a wrapper return type on the async generator.
    */
   onComplete?: (meta: StreamMeta) => void;
+}
+
+// ── Resilience helpers ────────────────────────────────────────────────────────
+
+const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
+
+/**
+ * Returns true for transient API errors that are safe to retry.
+ * Exported for unit testing.
+ */
+export function isRetryable(error: any): boolean {
+  const retryableStatus = [429, 500, 502, 503, 529];
+  return retryableStatus.includes(error?.status) || error?.code === 'ECONNRESET';
+}
+
+/**
+ * Wraps an async function with exponential backoff retry logic.
+ * Non-retryable errors are rethrown immediately.
+ * Exported for unit testing.
+ */
+export async function withRetry<T>(fn: () => Promise<T>, maxRetries = 3): Promise<T> {
+  let lastError: any;
+  for (let attempt = 0; attempt < maxRetries; attempt++) {
+    try {
+      return await fn();
+    } catch (error: any) {
+      if (!isRetryable(error)) throw error;
+      lastError = error;
+      const delay = Math.min(1000 * 2 ** attempt, 10_000);
+      logger.warn(
+        `LLM call failed (attempt ${attempt + 1}/${maxRetries}), retrying in ${delay}ms — error: ${error?.status ?? error?.code}`,
+      );
+      await sleep(delay);
+    }
+  }
+  throw lastError;
+}
+
+/**
+ * Returns true if the message history contains prior tool calls or tool results.
+ * Used to detect LiteLLM proxy compatibility scenarios.
+ * Exported for unit testing.
+ */
+export function hasToolCalls(messages: ModelMessage[]): boolean {
+  return messages.some((m) => {
+    const content = (m as any).content;
+    if (!Array.isArray(content)) return false;
+    return content.some(
+      (p: any) => p.type === 'tool-call' || p.type === 'tool-result',
+    );
+  });
+}
+
+/**
+ * Returns true when a LiteLLM proxy is in use.
+ * Checks the provider ID or LITELLM_PROXY environment variable.
+ * Exported for unit testing.
+ */
+export function isLiteLLMProxy(providerId: string): boolean {
+  return providerId === 'litellm' || process.env.LITELLM_PROXY === '1';
+}
+
+/**
+ * Builds the experimental_repairToolCall handler for AI SDK.
+ *
+ * Strategy 1 — case normalization: if the LLM calls `ReadFile` but the tool
+ *   is registered as `read_file`, remap the name.
+ * Strategy 2 — graceful degradation: if the tool genuinely doesn't exist, route
+ *   the call to the `invalid` fallback handler (registered by adaptTools).
+ *
+ * Exported for unit testing.
+ */
+export function makeRepairFn(tools: ToolSet) {
+  return async ({ toolCall, error }: any): Promise<any> => {
+    // Strategy 1: case normalization
+    const lower = toolCall.toolName.toLowerCase();
+    if (lower !== toolCall.toolName && tools[lower]) {
+      logger.warn(`Tool name case mismatch: "${toolCall.toolName}" → "${lower}"`);
+      return { ...toolCall, toolName: lower };
+    }
+    // Strategy 2: graceful degradation to 'invalid' handler
+    if (tools['invalid']) {
+      logger.warn(`Unknown tool "${toolCall.toolName}": routing to invalid handler`);
+      return {
+        ...toolCall,
+        toolName: 'invalid',
+        args: JSON.stringify({ tool: toolCall.toolName, error: error?.message ?? 'unknown error' }),
+      };
+    }
+    return null;
+  };
 }
 
 // ── Internal helpers ──────────────────────────────────────────────────────────
@@ -186,30 +278,54 @@ export namespace LLMStream {
   export async function generate(input: CallInput): Promise<GenerateResult> {
     const { model, system, llmOptions, providerId, modelId } = await prepareCall(input);
 
+    // LiteLLM proxy compat: inject _noop when proxy detected, no tools registered,
+    // but prior tool history exists — otherwise the proxy rejects the request.
+    let resolvedTools = input.tools;
+    if (
+      isLiteLLMProxy(providerId) &&
+      Object.keys(resolvedTools).length === 0 &&
+      hasToolCalls(input.messages)
+    ) {
+      resolvedTools = {
+        ...resolvedTools,
+        _noop: tool({
+          description: 'No-op tool for LiteLLM proxy compatibility',
+          inputSchema: jsonSchema({ type: 'object', properties: {}, required: [] }) as any,
+          execute: async () => 'ok',
+        }) as any,
+      };
+      logger.debug(`[Turn ${input.turn}] LiteLLM proxy detected — injected _noop tool`);
+    }
+
     logger.debug(
       `[Turn ${input.turn}] LLMStream.generate — provider: ${providerId}, model: ${modelId}, messages: ${input.messages.length}`,
     );
 
     const { onStepFinish, getLoopDetected, getStepCount } = makeStepHandler(input.turn);
 
-    const result = await generateText({
+    const result = await withRetry(() => generateText({
       model: model as any,
       system,
       messages: input.messages,
-      tools: input.tools,
+      tools: resolvedTools,
       stopWhen: stepCountIs(input.maxSteps),
       onStepFinish,
+      experimental_repairToolCall: makeRepairFn(resolvedTools) as any,
       ...(llmOptions.temperature !== undefined && { temperature: llmOptions.temperature }),
       ...(llmOptions.topP !== undefined && { topP: llmOptions.topP }),
       ...(llmOptions.topK !== undefined && { topK: llmOptions.topK }),
       ...(llmOptions.maxOutputTokens !== undefined && { maxOutputTokens: llmOptions.maxOutputTokens }),
-    });
+    }));
 
     const loopDetected = getLoopDetected();
     const stepCount = getStepCount();
 
+    // Sprint 28: Record token usage for session cost tracking
+    const usage = result.usage;
+    session.recordUsage(usage?.inputTokens ?? 0, usage?.outputTokens ?? 0);
+
     logger.info(
-      `[Turn ${input.turn}] LLMStream.generate done — finishReason: ${result.finishReason}, steps: ${stepCount}, responseLen: ${result.text?.length ?? 0}`,
+      `[Turn ${input.turn}] LLMStream.generate done — finishReason: ${result.finishReason}, steps: ${stepCount}, responseLen: ${result.text?.length ?? 0}, tokens: ${usage?.inputTokens ?? 0}in/${usage?.outputTokens ?? 0}out`,
     );
 
     // Surface reasoning for extended thinking models (fires once, full text).
@@ -255,6 +371,24 @@ export namespace LLMStream {
   export async function* stream(input: StreamInput): AsyncIterable<string> {
     const { model, system, llmOptions, providerId, modelId } = await prepareCall(input);
 
+    // LiteLLM proxy compat: same as generate() — inject _noop when needed.
+    let resolvedTools = input.tools;
+    if (
+      isLiteLLMProxy(providerId) &&
+      Object.keys(resolvedTools).length === 0 &&
+      hasToolCalls(input.messages)
+    ) {
+      resolvedTools = {
+        ...resolvedTools,
+        _noop: tool({
+          description: 'No-op tool for LiteLLM proxy compatibility',
+          inputSchema: jsonSchema({ type: 'object', properties: {}, required: [] }) as any,
+          execute: async () => 'ok',
+        }) as any,
+      };
+      logger.debug(`[Turn ${input.turn}] LiteLLM proxy detected — injected _noop tool`);
+    }
+
     logger.debug(
       `[Turn ${input.turn}] LLMStream.stream — provider: ${providerId}, model: ${modelId}, messages: ${input.messages.length}`,
     );
@@ -265,9 +399,10 @@ export namespace LLMStream {
       model: model as any,
       system,
       messages: input.messages,
-      tools: input.tools,
+      tools: resolvedTools,
       stopWhen: stepCountIs(input.maxSteps),
       onStepFinish,
+      experimental_repairToolCall: makeRepairFn(resolvedTools) as any,
       ...(llmOptions.temperature !== undefined && { temperature: llmOptions.temperature }),
       ...(llmOptions.topP !== undefined && { topP: llmOptions.topP }),
       ...(llmOptions.topK !== undefined && { topK: llmOptions.topK }),
@@ -289,11 +424,15 @@ export namespace LLMStream {
     // Stream complete — resolve final state
     const response = await result.response;
     const finishReason = await result.finishReason;
+    const streamUsage = await result.usage;
     const loopDetected = getLoopDetected();
     const stepCount = getStepCount();
 
+    // Sprint 28: Record token usage for session cost tracking
+    session.recordUsage(streamUsage?.inputTokens ?? 0, streamUsage?.outputTokens ?? 0);
+
     logger.info(
-      `[Turn ${input.turn}] LLMStream.stream done — finishReason: ${finishReason}, steps: ${stepCount}`,
+      `[Turn ${input.turn}] LLMStream.stream done — finishReason: ${finishReason}, steps: ${stepCount}, tokens: ${streamUsage?.inputTokens ?? 0}in/${streamUsage?.outputTokens ?? 0}out`,
     );
 
     if (finishReason === 'length' || loopDetected) {

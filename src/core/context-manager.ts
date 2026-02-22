@@ -12,6 +12,7 @@ export class ContextManager {
   private projectContext: ProjectContext = {};
   private skills: Skill[] = [];
   private indexer = new CodebaseIndexer();
+  private workspaceFiles: string[] = [];
 
   async loadContext(workspaceRoot: string): Promise<void> {
     const agentDirs = ['.agent', '.agents'];
@@ -31,6 +32,7 @@ export class ContextManager {
     // Generate file tree after loading other context
     const { tree, files } = await this.getFileTreeAndList(workspaceRoot);
     this.projectContext.fileTree = tree;
+    this.workspaceFiles = files;
 
     // Generate Repo Map
     this.projectContext.repoMap = await this.indexer.index(workspaceRoot, files);
@@ -48,6 +50,14 @@ export class ContextManager {
 
   getSkills(): Skill[] {
     return this.skills;
+  }
+
+  getIndexer(): CodebaseIndexer {
+    return this.indexer;
+  }
+
+  getWorkspaceFiles(): string[] {
+    return this.workspaceFiles;
   }
 
   private async getFileTreeAndList(dir: string): Promise<{ tree: string; files: string[] }> {

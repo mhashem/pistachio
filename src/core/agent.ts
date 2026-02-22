@@ -7,6 +7,7 @@ import { TokenManager } from './token-manager.js';
 import { LLMStream } from './llm-stream.js';
 import { Message } from '../types/provider.js';
 import type { LLMHooks } from '../hooks/llm-hooks.js';
+import { session } from './session.js';
 
 const MAX_TOKENS = 100_000;
 /** Warn the user when token usage passes this fraction. */
@@ -163,6 +164,27 @@ export class AgentCoreV2 {
 
   getMessages(): Message[] {
     return this.coreToLegacyMessages(this.messages);
+  }
+
+  /**
+   * Returns the estimated API cost (USD) for the most recent turn.
+   * Reads from the session singleton populated by LLMStream. Returns 0
+   * when pricing is unknown for the current provider/model (Sprint 28).
+   */
+  getLastTurnCost(): number {
+    const providerId = (this.model as any).provider ?? 'unknown';
+    const modelId    = (this.model as any).modelId  ?? 'unknown';
+    return session.getLastCallCost(providerId, modelId);
+  }
+
+  /**
+   * Returns the cumulative estimated API cost (USD) for the entire session.
+   * Returns 0 when pricing is unknown for the current provider/model (Sprint 28).
+   */
+  getSessionCost(): number {
+    const providerId = (this.model as any).provider ?? 'unknown';
+    const modelId    = (this.model as any).modelId  ?? 'unknown';
+    return session.estimateCost(providerId, modelId);
   }
 
   /**
