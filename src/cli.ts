@@ -30,6 +30,7 @@ import * as dotenv from 'dotenv';
 import figures from 'figures';
 import type { ClarificationFns, HitlFns, ToolStatusFns } from './ui/helpers.js';
 import { HookRunner } from './hooks/hook-runner.js';
+import { LLMHooks } from './hooks/llm-hooks.js';
 import { SnapshotManager } from './snapshots/snapshot-manager.js';
 import { loadMcpConfig, buildMcpTools } from './mcp/loader.js';
 import type { McpClient } from './mcp/client.js';
@@ -37,7 +38,7 @@ import type { McpClient } from './mcp/client.js';
 // Suppress dotenv's own console output; we surface env info in the session header.
 const dotenvResult = dotenv.config({ quiet: true } as any);
 
-const VERSION = '0.7.0';
+const VERSION = '0.7.3';
 
 // ---------------------------------------------------------------------------
 // No-op spinner — Ink handles spinner display via React state.
@@ -263,12 +264,16 @@ const startChat = async (options: { provider?: string }) => {
 
     logger.info(`Session ready — sessionId: ${sessionId}, provider: ${providerName}, model: ${modelName ?? providerName}, tools: ${allTools.length} (${coreTools.length} core + ${allTools.length - coreTools.length} mcp)`);
 
+    // LLM-level hook chain — register hooks here to transform system prompts,
+    // LLM params, or HTTP headers on every call (Sprint 23).
+    const llmHooks = new LLMHooks();
+
     const agent = new AgentCoreV2(
       model,
       contextManager.getProjectContext(),
       contextManager.getSkills(),
       aiTools,
-      { maxSteps: config.get('maxSteps') },
+      { maxSteps: config.get('maxSteps'), llmHooks },
     );
 
     // -------------------------------------------------------------------

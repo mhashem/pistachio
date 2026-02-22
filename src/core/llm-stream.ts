@@ -6,6 +6,9 @@
  *   - Loop detection (repeated tool call signatures per turn)
  *   - Step counting and structured logging
  *   - Parallel initialization of call-time metadata
+ *   - Provider-specific transforms (Sprint 22: ProviderTransform middleware)
+ *   - LLM-level hook chain (Sprint 23: LLMHooks — system/params/headers)
+ *   - Layered config resolution (Sprint 24: ConfigPipeline — temperature, topP)
  *
  * What it does NOT do:
  *   - Message storage / history management     → AgentCoreV2
@@ -14,8 +17,11 @@
  *   - Tool registration / HITL / snapshots      → ai-sdk-adapter
  */
 import type { LanguageModel, ModelMessage, ToolSet } from 'ai';
-import { generateText, stepCountIs, streamText } from 'ai';
+import { generateText, stepCountIs, streamText, wrapLanguageModel } from 'ai';
 import { logger } from './logger.js';
+import { ProviderTransform } from '../providers/transform.js';
+import type { LLMHooks } from '../hooks/llm-hooks.js';
+import { ConfigPipeline } from './config-pipeline.js';
 
 // ── Types ─────────────────────────────────────────────────────────────────────
 
@@ -36,6 +42,11 @@ interface CallInput {
   onReasoning?: (chunk: string) => void;
   /** Fires when the agent exhausts maxSteps or a call-signature loop is detected. */
   onMaxStepsReached?: () => void;
+  /**
+   * Optional LLM-level hook chain (Sprint 23).
+   * Runs system/params/headers transforms before each LLM call.
+   */
+  hooks?: LLMHooks;
 }
 
 /** Metadata resolved after any LLM call completes. */
@@ -124,6 +135,45 @@ function makeStepHandler(turn: number) {
   };
 }
 
+/**
+ * Apply Sprint 22 + 23 + 24 pre-call transforms to a CallInput.
+ *
+ * Returns:
+ *   - wrappedModel: the model, possibly wrapped with provider middleware
+ *   - system: the system prompt after hook chain
+ *   - llmOptions: resolved temperature/topP/etc from ConfigPipeline
+ *
+ * All transforms are applied in this order:
+ *   1. resolveCallContext  — parallel provider/model ID lookup
+ *   2. ProviderTransform   — wrap model with caching middleware (Sprint 22)
+ *   3. LLMHooks.runSystem  — system prompt hook chain (Sprint 23)
+ *   4. ConfigPipeline      — resolve temperature/topP options (Sprint 24)
+ */
+async function prepareCall(input: CallInput) {
+  const { providerId, modelId } = await resolveCallContext(input.model);
+
+  // Sprint 22: Wrap model with provider-specific middleware (e.g. Anthropic caching)
+  const middleware = ProviderTransform.createMiddleware(providerId);
+  const model = middleware
+    ? wrapLanguageModel({ model: input.model as any, middleware })
+    : input.model;
+
+  // Sprint 23: Run system hook chain
+  let system = input.system;
+  if (input.hooks) {
+    const hookCtx = { providerId, modelId, turnIndex: input.turn };
+    system = await input.hooks.runSystem(input.system, hookCtx);
+  }
+
+  // Sprint 24: Resolve layered config options
+  const llmOptions = ConfigPipeline.resolve({
+    base:  ProviderTransform.options(providerId),
+    model: ConfigPipeline.getModelOverrides(modelId),
+  });
+
+  return { model, system, llmOptions, providerId, modelId };
+}
+
 // ── Public API ─────────────────────────────────────────────────────────────────
 
 export namespace LLMStream {
@@ -134,20 +184,25 @@ export namespace LLMStream {
    * is not needed.  The agent's normal streaming chat path uses stream() below.
    */
   export async function generate(input: CallInput): Promise<GenerateResult> {
-    const ctx = await resolveCallContext(input.model);
+    const { model, system, llmOptions, providerId, modelId } = await prepareCall(input);
+
     logger.debug(
-      `[Turn ${input.turn}] LLMStream.generate — provider: ${ctx.providerId}, model: ${ctx.modelId}, messages: ${input.messages.length}`,
+      `[Turn ${input.turn}] LLMStream.generate — provider: ${providerId}, model: ${modelId}, messages: ${input.messages.length}`,
     );
 
     const { onStepFinish, getLoopDetected, getStepCount } = makeStepHandler(input.turn);
 
     const result = await generateText({
-      model: input.model,
-      system: input.system,
+      model: model as any,
+      system,
       messages: input.messages,
       tools: input.tools,
       stopWhen: stepCountIs(input.maxSteps),
       onStepFinish,
+      ...(llmOptions.temperature !== undefined && { temperature: llmOptions.temperature }),
+      ...(llmOptions.topP !== undefined && { topP: llmOptions.topP }),
+      ...(llmOptions.topK !== undefined && { topK: llmOptions.topK }),
+      ...(llmOptions.maxOutputTokens !== undefined && { maxOutputTokens: llmOptions.maxOutputTokens }),
     });
 
     const loopDetected = getLoopDetected();
@@ -198,20 +253,25 @@ export namespace LLMStream {
    * Fires input.onMaxStepsReached if maxSteps or a loop is detected.
    */
   export async function* stream(input: StreamInput): AsyncIterable<string> {
-    const ctx = await resolveCallContext(input.model);
+    const { model, system, llmOptions, providerId, modelId } = await prepareCall(input);
+
     logger.debug(
-      `[Turn ${input.turn}] LLMStream.stream — provider: ${ctx.providerId}, model: ${ctx.modelId}, messages: ${input.messages.length}`,
+      `[Turn ${input.turn}] LLMStream.stream — provider: ${providerId}, model: ${modelId}, messages: ${input.messages.length}`,
     );
 
     const { onStepFinish, getLoopDetected, getStepCount } = makeStepHandler(input.turn);
 
     const result = streamText({
-      model: input.model,
-      system: input.system,
+      model: model as any,
+      system,
       messages: input.messages,
       tools: input.tools,
       stopWhen: stepCountIs(input.maxSteps),
       onStepFinish,
+      ...(llmOptions.temperature !== undefined && { temperature: llmOptions.temperature }),
+      ...(llmOptions.topP !== undefined && { topP: llmOptions.topP }),
+      ...(llmOptions.topK !== undefined && { topK: llmOptions.topK }),
+      ...(llmOptions.maxOutputTokens !== undefined && { maxOutputTokens: llmOptions.maxOutputTokens }),
     });
 
     for await (const part of result.fullStream) {

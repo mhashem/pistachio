@@ -2,6 +2,67 @@
 
 ---
 
+## v0.1.29 — Sprint 24: Layered Config Pipeline
+
+**Date:** 2026-02-22
+
+### Summary
+
+Four-layer `ConfigPipeline` that resolves LLM options (temperature, topP, topK, maxOutputTokens) in priority order: provider defaults → per-model config overrides → agent overrides → named variant preset. Wired into `LLMStream` so every call automatically picks up provider defaults and any stored overrides. Config store extended with `modelOverrides` schema key for future `pistachio config set-model-option` CLI support.
+
+### What changed
+
+| Area | Change |
+|------|--------|
+| **`src/core/config-pipeline.ts`** | NEW — `ConfigPipeline.resolve(layers)` (4-layer spread); `getModelOverrides(modelId)` (config store lookup with sanitized key); `getVariant(name)` (precise/balanced/creative presets) |
+| **`src/core/config.ts`** | Added `modelOverrides` key to config schema (type: object, default: {}) |
+| **`src/core/llm-stream.ts`** | `prepareCall()` now resolves `ConfigPipeline.resolve({ base, model })` and spreads `temperature`/`topP`/`topK`/`maxOutputTokens` into `generateText`/`streamText` calls (only non-undefined values are spread) |
+| **`src/core/__tests__/config-pipeline.test.ts`** | NEW — 15 tests covering layer priority, empty-layer handling, variant presets, model override lookup, config store error resilience |
+
+### Test count
+
+378 tests / 28 suites — all green (+51 tests, +3 suites across Sprints 22–24).
+
+---
+
+## v0.1.28 — Sprint 23: LLM-Level Hook System
+
+**Date:** 2026-02-22
+
+### Summary
+
+Chain-of-responsibility hook system at the LLM call level — three trigger points that fire before every `generate()` or `stream()` call: `system.transform` (modify system prompt), `params.transform` (modify temperature/topP/etc.), and `headers.transform` (inject custom HTTP headers for enterprise proxies). Hooks run in registration order; each hook receives the output of the previous hook. Wired through `AgentCoreV2 → LLMStream` via the `hooks` field on `CallInput`. Empty chains return input unchanged.
+
+### What changed
+
+| Area | Change |
+|------|--------|
+| **`src/hooks/llm-hooks.ts`** | NEW — `LLMHooks` class with `registerSystemHook()`, `registerParamsHook()`, `registerHeadersHook()`; `runSystem()`, `runParams()`, `runHeaders()` async chain runners; `LLMHookContext`, `LLMParams` types |
+| **`src/core/llm-stream.ts`** | `CallInput` extended with `hooks?: LLMHooks`; `prepareCall()` runs `hooks.runSystem()` before LLM call |
+| **`src/core/agent.ts`** | `AgentOptions` extended with `llmHooks?: LLMHooks`; stored as private field; passed to both `LLMStream.generate()` and `LLMStream.stream()` |
+| **`src/cli.ts`** | Creates `new LLMHooks()` instance and passes to `AgentCoreV2` constructor |
+| **`src/hooks/__tests__/llm-hooks.test.ts`** | NEW — 16 tests covering single/chained hooks, ordering, context propagation, async support, hasXHooks flags |
+
+---
+
+## v0.1.27 — Sprint 22: Provider Transform Layer
+
+**Date:** 2026-02-22
+
+### Summary
+
+Provider-specific LLM strategy layer. `ProviderTransform` namespace provides: (1) per-provider option defaults (`temperature: 1` for Anthropic, `0.8` for Gemini, `0.7` for Ollama); (2) max output token estimates per provider/model; (3) an Anthropic prompt caching middleware that injects `cache_control: { type: 'ephemeral' }` into system messages via AI SDK `wrapLanguageModel`. The middleware splits the system prompt at the `## Project Memory` boundary (when present), caching only the dynamic project context block — saving ~90% of system-prompt input tokens on repeated turns. Wired into `LLMStream.prepareCall()` which wraps the model transparently before each call.
+
+### What changed
+
+| Area | Change |
+|------|--------|
+| **`src/providers/transform.ts`** | NEW — `ProviderTransform.options(providerId)`, `maxOutputTokens(providerId, modelId)`, `createMiddleware(providerId)` (returns `null` for non-Anthropic providers); Anthropic cache middleware with 2-block split strategy |
+| **`src/core/llm-stream.ts`** | Extracted `prepareCall()` helper; imports `wrapLanguageModel` from `ai`; applies `ProviderTransform.createMiddleware()` to wrap model with caching middleware when `providerId === 'anthropic'` |
+| **`src/providers/__tests__/transform.test.ts`** | NEW — 20 tests covering options(), maxOutputTokens(), createMiddleware(), and middleware transformParams() boundary-split and no-boundary behaviour |
+
+---
+
 ## v0.1.26 — Sprint 21: LLM Stream Module + Parallel Init
 
 **Date:** 2026-02-22
