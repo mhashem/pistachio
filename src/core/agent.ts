@@ -48,6 +48,7 @@ export class AgentCoreV2 {
   private systemPrompt: string;
   private tokenManager: TokenManager = new TokenManager();
   private maxSteps: number;
+  private turnCount = 0;
 
   constructor(
     private model: LanguageModel,
@@ -59,23 +60,28 @@ export class AgentCoreV2 {
     this.maxSteps = options.maxSteps ?? DEFAULT_MAX_STEPS;
     const promptBuilder = new PromptBuilder();
     this.systemPrompt = promptBuilder.buildSystemPrompt(context, skills);
-    logger.debug('AgentCoreV2 initialized with AI SDK');
+    logger.info(`AgentCoreV2 initialized — maxSteps: ${this.maxSteps}, systemPromptLen: ${this.systemPrompt.length} chars`);
   }
 
   async chat(userInput: string): Promise<string> {
-    logger.info(`User: ${userInput}`);
+    this.turnCount++;
+    const turn = this.turnCount;
+    const tokensBefore = this.getTokenUsagePct();
+    logger.info(`[Turn ${turn}] User input (${userInput.length} chars, history: ${this.messages.length} msgs, ctx: ${(tokensBefore * 100).toFixed(1)}%): ${userInput.slice(0, 200)}${userInput.length > 200 ? '…' : ''}`);
     this.messages.push({ role: 'user', content: userInput });
 
     // Auto-compact when context is critically full before pruning
-    if (this.getTokenUsagePct() >= COMPACTION_AUTO_PCT) {
-      logger.info('Token usage ≥90% — triggering auto-compaction');
+    if (tokensBefore >= COMPACTION_AUTO_PCT) {
+      logger.info(`[Turn ${turn}] Token usage ≥90% — triggering auto-compaction`);
       await this.compact();
     }
 
     const pruned = this.pruneForAISDK();
+    logger.debug(`[Turn ${turn}] Sending ${pruned.length} msgs to LLM (pruned from ${this.messages.length})`);
 
     const seenSignatures = new Set<string>();
     let loopDetected = false;
+    let stepCount = 0;
 
     const result = await generateText({
       model: this.model,
@@ -84,12 +90,22 @@ export class AgentCoreV2 {
       tools: this.tools,
       stopWhen: stepCountIs(this.maxSteps),
       onStepFinish: ({ toolCalls }) => {
-        if (!toolCalls || toolCalls.length === 0) return;
-        logger.debug(`Tool calls: ${JSON.stringify(toolCalls.map((tc: any) => tc.toolName))}`);
-        const sig = JSON.stringify(toolCalls.map((tc: any) => [tc.toolName, tc.args]));
+        stepCount++;
+        if (!toolCalls || toolCalls.length === 0) {
+          logger.debug(`[Turn ${turn} / Step ${stepCount}] No tool calls — LLM generating final response`);
+          return;
+        }
+        const callSummary = toolCalls.map((tc: any) => {
+          const args = tc.input ?? tc.args ?? {};
+          const argStr = JSON.stringify(args).slice(0, 120);
+          return `${tc.toolName}(${argStr})`;
+        }).join(', ');
+        logger.info(`[Turn ${turn} / Step ${stepCount}] Tool calls: ${callSummary}`);
+        // AI SDK v6 uses `input` for tool call arguments, not `args`
+        const sig = JSON.stringify(toolCalls.map((tc: any) => [tc.toolName, tc.input ?? tc.args]));
         if (seenSignatures.has(sig)) {
           loopDetected = true;
-          logger.warn(`Loop detected — repeated tool call signature: ${sig.slice(0, 120)}`);
+          logger.warn(`[Turn ${turn} / Step ${stepCount}] Loop detected — repeated signature: ${sig.slice(0, 120)}`);
         }
         seenSignatures.add(sig);
       },
@@ -98,18 +114,23 @@ export class AgentCoreV2 {
     // Persist all response messages (assistant + tool results from all steps)
     this.messages.push(...result.response.messages);
 
+    const tokensAfter = this.getTokenUsagePct();
+    logger.info(`[Turn ${turn}] Done — finishReason: ${result.finishReason}, steps: ${stepCount}, responseLen: ${result.text?.length ?? 0} chars, ctx: ${(tokensAfter * 100).toFixed(1)}%`);
+
     // Surface full reasoning text for models that support extended thinking
     const reasoning = (result as any).reasoning as string | undefined;
     if (reasoning && this.onReasoning) {
+      logger.debug(`[Turn ${turn}] Reasoning text: ${reasoning.slice(0, 200)}${reasoning.length > 200 ? '…' : ''}`);
       this.onReasoning(reasoning);
     }
 
     if (result.finishReason === 'length' || loopDetected) {
+      logger.warn(`[Turn ${turn}] Max steps reached — finishReason: ${result.finishReason}, loopDetected: ${loopDetected}`);
       this.onMaxStepsReached?.();
     }
 
     if (result.text) {
-      logger.info(`Assistant: ${result.text}`);
+      logger.info(`[Turn ${turn}] Assistant: ${result.text.slice(0, 300)}${result.text.length > 300 ? '…' : ''}`);
       return result.text;
     }
 
@@ -117,19 +138,24 @@ export class AgentCoreV2 {
   }
 
   async *streamChat(userInput: string): AsyncIterable<string> {
-    logger.info(`User (stream): ${userInput}`);
+    this.turnCount++;
+    const turn = this.turnCount;
+    const tokensBefore = this.getTokenUsagePct();
+    logger.info(`[Turn ${turn}] User input/stream (${userInput.length} chars, history: ${this.messages.length} msgs, ctx: ${(tokensBefore * 100).toFixed(1)}%): ${userInput.slice(0, 200)}${userInput.length > 200 ? '…' : ''}`);
     this.messages.push({ role: 'user', content: userInput });
 
     // Auto-compact when context is critically full before pruning
-    if (this.getTokenUsagePct() >= COMPACTION_AUTO_PCT) {
-      logger.info('Token usage ≥90% — triggering auto-compaction');
+    if (tokensBefore >= COMPACTION_AUTO_PCT) {
+      logger.info(`[Turn ${turn}] Token usage ≥90% — triggering auto-compaction`);
       await this.compact();
     }
 
     const pruned = this.pruneForAISDK();
+    logger.debug(`[Turn ${turn}] Sending ${pruned.length} msgs to LLM (pruned from ${this.messages.length})`);
 
     const seenSignatures = new Set<string>();
     let loopDetected = false;
+    let stepCount = 0;
 
     const result = streamText({
       model: this.model,
@@ -138,14 +164,22 @@ export class AgentCoreV2 {
       tools: this.tools,
       stopWhen: stepCountIs(this.maxSteps),
       onStepFinish: ({ toolCalls }) => {
-        if (!toolCalls || toolCalls.length === 0) return;
-        logger.debug(
-          `Tool calls (stream): ${JSON.stringify(toolCalls.map((tc: any) => tc.toolName))}`,
-        );
-        const sig = JSON.stringify(toolCalls.map((tc: any) => [tc.toolName, tc.args]));
+        stepCount++;
+        if (!toolCalls || toolCalls.length === 0) {
+          logger.debug(`[Turn ${turn} / Step ${stepCount}] No tool calls — LLM streaming final response`);
+          return;
+        }
+        const callSummary = toolCalls.map((tc: any) => {
+          const args = tc.input ?? tc.args ?? {};
+          const argStr = JSON.stringify(args).slice(0, 120);
+          return `${tc.toolName}(${argStr})`;
+        }).join(', ');
+        logger.info(`[Turn ${turn} / Step ${stepCount}] Tool calls: ${callSummary}`);
+        // AI SDK v6 uses `input` for tool call arguments, not `args`
+        const sig = JSON.stringify(toolCalls.map((tc: any) => [tc.toolName, tc.input ?? tc.args]));
         if (seenSignatures.has(sig)) {
           loopDetected = true;
-          logger.warn(`Loop detected — repeated tool call signature: ${sig.slice(0, 120)}`);
+          logger.warn(`[Turn ${turn} / Step ${stepCount}] Loop detected — repeated signature: ${sig.slice(0, 120)}`);
         }
         seenSignatures.add(sig);
       },
@@ -172,13 +206,17 @@ export class AgentCoreV2 {
     const response = await result.response;
     this.messages.push(...response.messages);
 
+    const tokensAfter = this.getTokenUsagePct();
     const finishReason = await result.finishReason;
+    logger.info(`[Turn ${turn}] Done — finishReason: ${finishReason}, steps: ${stepCount}, responseLen: ${fullContent.length} chars, ctx: ${(tokensAfter * 100).toFixed(1)}%`);
+
     if (finishReason === 'length' || loopDetected) {
+      logger.warn(`[Turn ${turn}] Max steps reached — finishReason: ${finishReason}, loopDetected: ${loopDetected}`);
       this.onMaxStepsReached?.();
     }
 
     if (fullContent) {
-      logger.info(`Assistant (stream): ${fullContent}`);
+      logger.info(`[Turn ${turn}] Assistant (stream): ${fullContent.slice(0, 300)}${fullContent.length > 300 ? '…' : ''}`);
     }
   }
 
@@ -213,7 +251,8 @@ export class AgentCoreV2 {
       .map((m) => `[${m.role.toUpperCase()}]: ${m.content}`)
       .join('\n\n');
 
-    logger.info('Compacting conversation history…');
+    const tokensBeforeCompact = this.getTokenUsagePct();
+    logger.info(`Compacting conversation history — ${legacy.length} msgs, ctx: ${(tokensBeforeCompact * 100).toFixed(1)}%`);
     const result = await generateText({
       model: this.model,
       system:
@@ -234,7 +273,8 @@ export class AgentCoreV2 {
       },
     ];
 
-    logger.info(`Compaction complete. Summary: ${summary.slice(0, 120)}…`);
+    const tokensAfterCompact = this.getTokenUsagePct();
+    logger.info(`Compaction complete — ctx: ${(tokensAfterCompact * 100).toFixed(1)}%. Summary: ${summary.slice(0, 120)}…`);
     return summary;
   }
 
@@ -244,7 +284,7 @@ export class AgentCoreV2 {
    */
   loadHistory(messages: Message[]): void {
     this.messages = this.legacyToModelMessages(messages);
-    logger.debug(`History loaded: ${messages.length} messages restored`);
+    logger.info(`History loaded: ${messages.length} messages restored, ctx: ${(this.getTokenUsagePct() * 100).toFixed(1)}%`);
   }
 
   /**
@@ -258,6 +298,10 @@ export class AgentCoreV2 {
       ...this.coreToLegacyMessages(this.messages),
     ];
     const pruned = this.tokenManager.pruneMessages(legacyMessages, MAX_TOKENS);
+    const dropped = legacyMessages.length - pruned.length;
+    if (dropped > 0) {
+      logger.debug(`pruneForAISDK: dropped ${dropped} msgs (${legacyMessages.length} → ${pruned.length}) to fit context window`);
+    }
     // Remove system message (AI SDK handles it separately via `system` param)
     return this.legacyToModelMessages(pruned.filter((m) => m.role !== 'system'));
   }
