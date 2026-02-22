@@ -1,9 +1,10 @@
 import type { LanguageModel, ModelMessage, ToolSet } from 'ai';
-import { generateText, stepCountIs, streamText } from 'ai';
+import { generateText } from 'ai';
 import { ProjectContext, Skill } from '../types/agent.js';
 import { PromptBuilder } from './prompt-builder.js';
 import { logger } from './logger.js';
 import { TokenManager } from './token-manager.js';
+import { LLMStream } from './llm-stream.js';
 import { Message } from '../types/provider.js';
 
 const MAX_TOKENS = 100_000;
@@ -79,55 +80,22 @@ export class AgentCoreV2 {
     const pruned = this.pruneForAISDK();
     logger.debug(`[Turn ${turn}] Sending ${pruned.length} msgs to LLM (pruned from ${this.messages.length})`);
 
-    const seenSignatures = new Set<string>();
-    let loopDetected = false;
-    let stepCount = 0;
-
-    const result = await generateText({
+    const result = await LLMStream.generate({
       model: this.model,
       system: this.systemPrompt,
       messages: pruned,
       tools: this.tools,
-      stopWhen: stepCountIs(this.maxSteps),
-      onStepFinish: ({ toolCalls }) => {
-        stepCount++;
-        if (!toolCalls || toolCalls.length === 0) {
-          logger.debug(`[Turn ${turn} / Step ${stepCount}] No tool calls — LLM generating final response`);
-          return;
-        }
-        const callSummary = toolCalls.map((tc: any) => {
-          const args = tc.input ?? tc.args ?? {};
-          const argStr = JSON.stringify(args).slice(0, 120);
-          return `${tc.toolName}(${argStr})`;
-        }).join(', ');
-        logger.info(`[Turn ${turn} / Step ${stepCount}] Tool calls: ${callSummary}`);
-        // AI SDK v6 uses `input` for tool call arguments, not `args`
-        const sig = JSON.stringify(toolCalls.map((tc: any) => [tc.toolName, tc.input ?? tc.args]));
-        if (seenSignatures.has(sig)) {
-          loopDetected = true;
-          logger.warn(`[Turn ${turn} / Step ${stepCount}] Loop detected — repeated signature: ${sig.slice(0, 120)}`);
-        }
-        seenSignatures.add(sig);
-      },
+      maxSteps: this.maxSteps,
+      turn,
+      onReasoning: this.onReasoning,
+      onMaxStepsReached: this.onMaxStepsReached,
     });
 
     // Persist all response messages (assistant + tool results from all steps)
-    this.messages.push(...result.response.messages);
+    this.messages.push(...result.responseMessages);
 
     const tokensAfter = this.getTokenUsagePct();
-    logger.info(`[Turn ${turn}] Done — finishReason: ${result.finishReason}, steps: ${stepCount}, responseLen: ${result.text?.length ?? 0} chars, ctx: ${(tokensAfter * 100).toFixed(1)}%`);
-
-    // Surface full reasoning text for models that support extended thinking
-    const reasoning = (result as any).reasoning as string | undefined;
-    if (reasoning && this.onReasoning) {
-      logger.debug(`[Turn ${turn}] Reasoning text: ${reasoning.slice(0, 200)}${reasoning.length > 200 ? '…' : ''}`);
-      this.onReasoning(reasoning);
-    }
-
-    if (result.finishReason === 'length' || loopDetected) {
-      logger.warn(`[Turn ${turn}] Max steps reached — finishReason: ${result.finishReason}, loopDetected: ${loopDetected}`);
-      this.onMaxStepsReached?.();
-    }
+    logger.info(`[Turn ${turn}] Done — finishReason: ${result.finishReason}, steps: ${result.stepCount}, responseLen: ${result.text?.length ?? 0} chars, ctx: ${(tokensAfter * 100).toFixed(1)}%`);
 
     if (result.text) {
       logger.info(`[Turn ${turn}] Assistant: ${result.text.slice(0, 300)}${result.text.length > 300 ? '…' : ''}`);
@@ -153,67 +121,33 @@ export class AgentCoreV2 {
     const pruned = this.pruneForAISDK();
     logger.debug(`[Turn ${turn}] Sending ${pruned.length} msgs to LLM (pruned from ${this.messages.length})`);
 
-    const seenSignatures = new Set<string>();
-    let loopDetected = false;
-    let stepCount = 0;
+    // onComplete fires synchronously after the stream ends — captures response messages
+    // without requiring a complex return type on the async generator.
+    let streamMeta: { responseMessages: ModelMessage[]; finishReason: string; stepCount: number } | undefined;
 
-    const result = streamText({
+    let fullContent = '';
+    for await (const chunk of LLMStream.stream({
       model: this.model,
       system: this.systemPrompt,
       messages: pruned,
       tools: this.tools,
-      stopWhen: stepCountIs(this.maxSteps),
-      onStepFinish: ({ toolCalls }) => {
-        stepCount++;
-        if (!toolCalls || toolCalls.length === 0) {
-          logger.debug(`[Turn ${turn} / Step ${stepCount}] No tool calls — LLM streaming final response`);
-          return;
-        }
-        const callSummary = toolCalls.map((tc: any) => {
-          const args = tc.input ?? tc.args ?? {};
-          const argStr = JSON.stringify(args).slice(0, 120);
-          return `${tc.toolName}(${argStr})`;
-        }).join(', ');
-        logger.info(`[Turn ${turn} / Step ${stepCount}] Tool calls: ${callSummary}`);
-        // AI SDK v6 uses `input` for tool call arguments, not `args`
-        const sig = JSON.stringify(toolCalls.map((tc: any) => [tc.toolName, tc.input ?? tc.args]));
-        if (seenSignatures.has(sig)) {
-          loopDetected = true;
-          logger.warn(`[Turn ${turn} / Step ${stepCount}] Loop detected — repeated signature: ${sig.slice(0, 120)}`);
-        }
-        seenSignatures.add(sig);
-      },
-    });
-
-    let fullContent = '';
-    // Consume fullStream to intercept both text and reasoning parts.
-    // text-delta parts are yielded as streaming chunks;
-    // reasoning parts are emitted via onReasoning (for models that support it).
-    for await (const part of result.fullStream) {
-      const p = part as any;
-      if (p.type === 'text-delta') {
-        // AI SDK v6 fullStream: text-delta parts carry content in `text` field
-        const textChunk = (p.text ?? '') as string;
-        fullContent += textChunk;
-        yield textChunk;
-      } else if (p.type === 'reasoning-delta' && this.onReasoning) {
-        // AI SDK v6 fullStream: reasoning-delta parts carry content in `delta` field
-        this.onReasoning((p.delta ?? '') as string);
-      }
+      maxSteps: this.maxSteps,
+      turn,
+      onReasoning: this.onReasoning,
+      onMaxStepsReached: this.onMaxStepsReached,
+      onComplete: (meta) => { streamMeta = meta; },
+    })) {
+      fullContent += chunk;
+      yield chunk;
     }
 
-    // After stream completes, persist response messages
-    const response = await result.response;
-    this.messages.push(...response.messages);
+    // Persist all response messages (set by onComplete above)
+    if (streamMeta) {
+      this.messages.push(...streamMeta.responseMessages);
+    }
 
     const tokensAfter = this.getTokenUsagePct();
-    const finishReason = await result.finishReason;
-    logger.info(`[Turn ${turn}] Done — finishReason: ${finishReason}, steps: ${stepCount}, responseLen: ${fullContent.length} chars, ctx: ${(tokensAfter * 100).toFixed(1)}%`);
-
-    if (finishReason === 'length' || loopDetected) {
-      logger.warn(`[Turn ${turn}] Max steps reached — finishReason: ${finishReason}, loopDetected: ${loopDetected}`);
-      this.onMaxStepsReached?.();
-    }
+    logger.info(`[Turn ${turn}] Done — finishReason: ${streamMeta?.finishReason ?? 'unknown'}, steps: ${streamMeta?.stepCount ?? 0}, responseLen: ${fullContent.length} chars, ctx: ${(tokensAfter * 100).toFixed(1)}%`);
 
     if (fullContent) {
       logger.info(`[Turn ${turn}] Assistant (stream): ${fullContent.slice(0, 300)}${fullContent.length > 300 ? '…' : ''}`);
