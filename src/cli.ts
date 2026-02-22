@@ -261,6 +261,8 @@ const startChat = async (options: { provider?: string }) => {
       snapshotManager,
     );
 
+    logger.info(`Session ready — sessionId: ${sessionId}, provider: ${providerName}, model: ${modelName ?? providerName}, tools: ${allTools.length} (${coreTools.length} core + ${allTools.length - coreTools.length} mcp)`);
+
     const agent = new AgentCoreV2(
       model,
       contextManager.getProjectContext(),
@@ -273,7 +275,7 @@ const startChat = async (options: { provider?: string }) => {
     // Ink rendering — replaces the old while(true) loop + raw mode
     // -------------------------------------------------------------------
     const envVarCount = dotenvResult.parsed ? Object.keys(dotenvResult.parsed).length : 0;
-    logger.debug('Agent initialized and tools registered');
+    logger.info('Agent initialized and tools registered — UI rendering starting');
 
     const React = await import('react');
     const { render } = await import('ink');

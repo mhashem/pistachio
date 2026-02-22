@@ -59,9 +59,10 @@ export function adaptTool(
       // 2. HITL check for unsafe tools
       if (!t.isSafe && hitlFn) {
         const msg = t.confirmMessage?.(args);
+        logger.info(`[HITL] Requesting approval for: ${t.name}${msg ? ` — ${msg}` : ''}`);
         const confirmed = await hitlFn(t.name, args, msg);
+        logger.info(`[HITL] ${t.name} — user ${confirmed ? 'approved' : 'denied'}`);
         if (!confirmed) {
-          logger.info(`Tool execution cancelled by user: ${t.name}`);
           spinnerFns?.start('Thinking...');
           return 'Error: Execution cancelled by user.';
         }
@@ -112,7 +113,7 @@ export function adaptTool(
       }
 
       try {
-        logger.info(`Executing tool: ${t.name} with args: ${JSON.stringify(args)}`);
+        logger.info(`[Tool] ${t.name} — args: ${JSON.stringify(args).slice(0, 200)}`);
         const result = await t.execute(args);
 
         // 4. Post-hooks (fire-and-forget)
@@ -140,10 +141,12 @@ export function adaptTool(
         // 5. Resume global spinner
         spinnerFns?.start('Thinking...');
 
-        // 6. Truncate output
-        return truncateToolOutput(result, t.name);
+        // 6. Truncate output and log result summary
+        const output = truncateToolOutput(result, t.name);
+        logger.info(`[Tool] ${t.name} — output (${output.length} chars): ${output.slice(0, 300)}${output.length > 300 ? '…' : ''}`);
+        return output;
       } catch (error: any) {
-        logger.error(`Error executing tool ${t.name}: ${error.message}`);
+        logger.error(`[Tool] ${t.name} — error: ${error.message}`);
         spinnerFns?.start('Thinking...');
         return `Error: ${error.message}`;
       }

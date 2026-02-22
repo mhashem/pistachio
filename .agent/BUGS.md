@@ -5,6 +5,48 @@ Ordered from most recent to oldest.
 
 ---
 
+## BUG-017 · Loop detector fires false positives — all same-tool calls treated as identical
+
+**Date:** 2026-02-22
+**Severity:** High — agent unable to read multiple files in a single turn; falsely triggers "Loop detected" warning and `onMaxStepsReached` after the second `read_file` (or any repeated tool name with different args)
+**Reported via:** Live session debug log while building Hospital Dashboard; log showed `[[\"read_file\",null]]` as the repeated signature after reading only 2 different files
+**Fixed in:** v0.1.25
+
+**Symptoms**
+
+```
+{"level":"warn","message":"Loop detected — repeated tool call signature: [[\"read_file\",null]]",...}
+```
+
+The warning fired after the agent's second `read_file` call, even though the two calls targeted completely different paths (`package.json`, `tailwind.config.ts`, etc.). The agent then triggered `onMaxStepsReached` prematurely and was unable to complete multi-file exploration tasks.
+
+**Root Cause**
+
+In `src/core/agent.ts`, the `onStepFinish` loop detection built tool-call signatures as:
+
+```typescript
+const sig = JSON.stringify(toolCalls.map((tc: any) => [tc.toolName, tc.args]));
+```
+
+In AI SDK v6, the `toolCalls` array provided to `onStepFinish` uses `input` for the arguments object — not `args`. Accessing `tc.args` returns `undefined`, which `JSON.stringify` serialises as `null`. Every call to the same tool therefore produced the identical signature `[["read_file", null]]` regardless of which file was being read, triggering the loop detector on the very next call.
+
+**Resolution**
+
+Changed both `generateText` and `streamText` `onStepFinish` handlers in `agent.ts` to use `tc.input ?? tc.args`:
+
+```typescript
+// Before (wrong field — always null in AI SDK v6):
+const sig = JSON.stringify(toolCalls.map((tc: any) => [tc.toolName, tc.args]));
+
+// After (correct field for AI SDK v6):
+// AI SDK v6 uses `input` for tool call arguments, not `args`
+const sig = JSON.stringify(toolCalls.map((tc: any) => [tc.toolName, tc.input ?? tc.args]));
+```
+
+Now `read_file({ path: "package.json" })` and `read_file({ path: "tailwind.config.ts" })` produce distinct signatures and are correctly treated as different calls. A genuine loop (same tool, same args, repeated) is still detected.
+
+---
+
 ## BUG-016 · Delete key calls `deleteForward()` instead of `backspace()` on Linux
 
 **Date:** 2026-02-21

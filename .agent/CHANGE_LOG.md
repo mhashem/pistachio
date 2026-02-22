@@ -2,6 +2,28 @@
 
 ---
 
+## v0.1.25 — Bugfix: Loop Detector False Positives (patch)
+
+**Date:** 2026-02-22
+
+### Summary
+
+Fixed a critical false-positive in the loop detection logic introduced in Sprint 18. The detector was comparing tool call signatures using `tc.args` (always `null` in AI SDK v6) instead of `tc.input`, making every pair of calls to the same tool look identical. This caused the agent to abort multi-file exploration tasks after just two `read_file` calls.
+
+### Bugs fixed
+
+| Bug | Description | File |
+|-----|-------------|------|
+| **BUG-017** | Loop detector uses `tc.args` (always `null` in AI SDK v6) instead of `tc.input` → all same-tool calls treated as loops | `src/core/agent.ts` |
+
+### What changed
+
+| Area | Change |
+|------|--------|
+| **`src/core/agent.ts`** | Both `generateText` and `streamText` `onStepFinish` handlers: changed `tc.args` → `tc.input ?? tc.args` in signature computation |
+
+---
+
 ## v0.1.25 — Sprint 20: ask_user_clarification Tool
 
 **Date:** 2026-02-22
