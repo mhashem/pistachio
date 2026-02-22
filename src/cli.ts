@@ -32,7 +32,9 @@ import {
   GitStatusTool,
 } from './tools/git.js';
 import { GetSymbolDefinitionTool, FindReferencesTool } from './tools/code-intel.js';
+import { SubagentTool } from './tools/subagent.js';
 import { type Tool } from './types/tools.js';
+import type { ToolSet } from 'ai';
 import { config } from './core/config.js';
 import { logger, setLoggerSession } from './core/logger.js';
 import * as dotenv from 'dotenv';
@@ -197,6 +199,11 @@ const startChat = async (options: { provider?: string }) => {
     // -------------------------------------------------------------------
     // Core tools
     // -------------------------------------------------------------------
+
+    // Lazy ToolSet ref — populated after adaptTools() to break the circular
+    // dependency between SubagentTool and the full adapted ToolSet.
+    const aiToolsRef: ToolSet = {};
+
     const todoStore = new TodoStore();
     const coreTools: Tool[] = [
       new ReadFileTool(),
@@ -232,6 +239,8 @@ const startChat = async (options: { provider?: string }) => {
         contextManager.getWorkspaceFiles(),
       ),
       new FindReferencesTool(process.cwd()),
+      // Sprint 29: SubagentTool — lazy getter breaks circular dep
+      new SubagentTool(model, () => aiToolsRef),
     ];
 
     // -------------------------------------------------------------------
@@ -285,6 +294,9 @@ const startChat = async (options: { provider?: string }) => {
       hookRunner,
       snapshotManager,
     );
+
+    // Sprint 29: Populate lazy ref so SubagentTool can access the full ToolSet at execute() time
+    Object.assign(aiToolsRef, aiTools);
 
     logger.info(`Session ready — sessionId: ${sessionId}, provider: ${providerName}, model: ${modelName ?? providerName}, tools: ${allTools.length} (${coreTools.length} core + ${allTools.length - coreTools.length} mcp)`);
 

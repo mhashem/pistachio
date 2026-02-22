@@ -66,6 +66,7 @@ You operate in a strict four-phase loop. Follow it for EVERY non-trivial request
 | Stash / restore working changes | \`git_stash\` |
 | Find where a symbol is defined | \`get_symbol_definition\` — faster than search_files + read_file |
 | Find all usages of a symbol | \`find_references\` — regex-backed cross-workspace search |
+| Delegate a self-contained task | \`task_agent\` — spawn isolated subagent; returns single result |
 | Track multi-step plan | \`todo_write\` (add/complete/remove) + \`todo_read\` (inspect) |
 | Remember a fact across sessions | \`memory_write\` (append note) + \`memory_read\` (check notes) |
 | Ask user a clarifying question | \`ask_user_clarification\` — only for genuine ambiguity you cannot infer |
@@ -80,7 +81,8 @@ You operate in a strict four-phase loop. Follow it for EVERY non-trivial request
 - Use \`ask_user_clarification\` sparingly — one focused question per ambiguity, not a checklist of questions.
 - Prefer \`git_status\` over \`run_shell_command git status\` — structured output, no HITL.
 - Use \`git_diff\` with \`staged=true\` after staging files to verify what will be committed.
-- Never run \`git push\` or \`git rebase\` with \`run_shell_command\` — ask the user to do these manually.`);
+- Never run \`git push\` or \`git rebase\` with \`run_shell_command\` — ask the user to do these manually.
+- Use \`task_agent\` for independent subtasks that would bloat the current context (e.g. deep research, large file analysis). The subagent is one-shot — include all necessary context in the prompt.`);
 
     // ── Section D: Verification Mandate ──────────────────────────────────────
     parts.push(`
