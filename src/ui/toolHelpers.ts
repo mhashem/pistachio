@@ -39,6 +39,61 @@ export const getArgSummary = (ts: ToolStatusEntry): string => {
   }
 };
 
+// ---------------------------------------------------------------------------
+// Tool classification
+// ---------------------------------------------------------------------------
+
+export type ToolCategory = 'bash' | 'edit' | 'read' | 'search' | 'generic';
+
+/** Classifies a tool name into a display category for specialized blocks. */
+export const getToolCategory = (name: string): ToolCategory => {
+  switch (name) {
+    case 'run_shell_command':
+      return 'bash';
+    case 'edit_file':
+    case 'write_file':
+    case 'delete_file':
+    case 'move_file':
+      return 'edit';
+    case 'read_file':
+    case 'read_file_window':
+    case 'web_fetch':
+      return 'read';
+    case 'search_files':
+    case 'find_files':
+      return 'search';
+    default:
+      return 'generic';
+  }
+};
+
+/** Returns true if the command looks like a test runner invocation. */
+export const isTestCommand = (cmd: string): boolean => {
+  const lower = cmd.toLowerCase();
+  return (
+    lower.includes('vitest') ||
+    lower.includes('jest') ||
+    lower.includes('npm test') ||
+    lower.includes('npm run test') ||
+    lower.includes('npx test') ||
+    lower.includes('mocha') ||
+    lower.includes('pytest') ||
+    lower.includes('cargo test') ||
+    lower.includes('go test')
+  );
+};
+
+/** Counts added/removed lines in unified diff output. */
+export const parseDiffSummary = (output: string): { added: number; removed: number } => {
+  let added = 0;
+  let removed = 0;
+  for (const line of output.split('\n')) {
+    if (line.startsWith('+') && !line.startsWith('+++')) added++;
+    else if (line.startsWith('-') && !line.startsWith('---')) removed++;
+  }
+  return { added, removed };
+};
+
 /** Verb-phrase label for a tool — used in spinner text and task tracker. */
 export const getToolLabel = (ts: ToolStatusEntry): string => {
   const { name, args } = ts;

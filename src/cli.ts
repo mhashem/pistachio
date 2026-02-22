@@ -21,8 +21,10 @@ import { MemoryReadTool, MemoryWriteTool } from './tools/memory.js';
 import { AskUserClarificationTool } from './tools/clarification.js';
 import { FindFilesTool, SearchFilesTool } from './tools/search.js';
 import { RunShellCommandTool } from './tools/shell.js';
+import { ShellSession } from './tools/shell-session.js';
 import { TodoStore, TodoWriteTool, TodoReadTool } from './tools/todo.js';
 import { WebFetchTool } from './tools/web.js';
+import { WebSearchTool } from './tools/web-search.js';
 import {
   GitCommitTool,
   GitDiffTool,
@@ -45,11 +47,16 @@ import { LLMHooks } from './hooks/llm-hooks.js';
 import { SnapshotManager } from './snapshots/snapshot-manager.js';
 import { loadMcpConfig, buildMcpTools } from './mcp/loader.js';
 import type { McpClient } from './mcp/client.js';
+import { WorktreeManager, isGitRepo, getGitRoot } from './core/worktree.js';
+import { PermissionManager } from './core/permissions.js';
+import { loadCustomCommands } from './core/command-loader.js';
+import * as fs from 'fs/promises';
+import * as path from 'path';
 
 // Suppress dotenv's own console output; we surface env info in the session header.
 const dotenvResult = dotenv.config({ quiet: true } as any);
 
-const VERSION = '0.8.2';
+const VERSION = '0.9.0';
 
 // ---------------------------------------------------------------------------
 // No-op spinner — Ink handles spinner display via React state.
@@ -64,6 +71,20 @@ class NoOpSpinner {
 const program = new Command();
 
 // ---------------------------------------------------------------------------
+// Stdin reader for pipe input (headless mode)
+// ---------------------------------------------------------------------------
+async function readStdin(): Promise<string> {
+  return new Promise((resolve) => {
+    let data = '';
+    process.stdin.setEncoding('utf8');
+    process.stdin.on('data', (chunk) => { data += chunk; });
+    process.stdin.on('end', () => resolve(data.trim()));
+    // Timeout if no data arrives within 100ms (means no pipe)
+    setTimeout(() => { if (!data) resolve(''); }, 100);
+  });
+}
+
+// ---------------------------------------------------------------------------
 // First-run onboarding check
 // ---------------------------------------------------------------------------
 
@@ -76,9 +97,37 @@ const ENV_KEY_MAP: Record<string, string> = {
 // ---------------------------------------------------------------------------
 // Main chat session
 // ---------------------------------------------------------------------------
-const startChat = async (options: { provider?: string }) => {
+interface ChatOptions {
+  provider?: string;
+  worktree?: string | true;
+  print?: string;
+  continue?: boolean;
+  outputFormat?: 'text' | 'json';
+}
+
+const startChat = async (options: ChatOptions) => {
   try {
     logger.info('Starting Pistachio session');
+
+    // -------------------------------------------------------------------
+    // Worktree isolation — create an isolated git worktree if requested
+    // -------------------------------------------------------------------
+    let worktreeManager: WorktreeManager | undefined;
+    let workingDir = process.cwd();
+
+    if (options.worktree !== undefined) {
+      if (!(await isGitRepo(workingDir))) {
+        console.error(chalk.red(`${figures.cross} --worktree requires a git repository`));
+        process.exit(1);
+      }
+      const repoRoot = await getGitRoot(workingDir);
+      const worktreeName = typeof options.worktree === 'string' ? options.worktree : undefined;
+      worktreeManager = new WorktreeManager(repoRoot, worktreeName);
+      workingDir = await worktreeManager.create();
+      process.chdir(workingDir);
+      console.log(chalk.green(`${figures.tick} Working in isolated worktree: ${workingDir}`));
+      console.log(chalk.dim(`  Branch: ${worktreeManager.getBranch()}`));
+    }
 
     const contextManager = new ContextManager();
     await contextManager.loadContext(process.cwd());
@@ -149,8 +198,20 @@ const startChat = async (options: { provider?: string }) => {
       request: () => Promise.resolve(false), // default deny, overridden by App
     };
 
-    const hitlConfirm = (toolName: string, message?: string): Promise<boolean> => {
+    // Sprint 33: Granular permission manager
+    const permissionManager = new PermissionManager();
+
+    const hitlConfirm = (toolName: string, message?: string, args?: unknown): Promise<boolean> => {
       globalSpinner.stop();
+
+      // Check granular permissions first
+      if (permissionManager.hasRules()) {
+        const decision = permissionManager.evaluate(toolName, args);
+        if (decision === 'allow') return Promise.resolve(true);
+        if (decision === 'deny') return Promise.resolve(false);
+        // 'ask' or undefined → fall through to HITL
+      }
+
       if (!process.stdin.isTTY) return Promise.resolve(false);
       return hitlFns.request(toolName, message);
     };
@@ -185,7 +246,28 @@ const startChat = async (options: { provider?: string }) => {
           try {
             const result = await originalExecute(args);
             const output = typeof result === 'string' ? result : JSON.stringify(result);
-            toolStatusFns.onEnd(t.name, true, undefined, output);
+
+            // Enrich with extra metadata for specialized tool blocks
+            const extra: Record<string, any> = {};
+            if (t.name === 'run_shell_command' && args?.command) {
+              extra.command = args.command;
+            }
+            if ((t.name === 'edit_file' || t.name === 'write_file') && output) {
+              // Count +/- lines if output looks like a diff
+              const lines = output.split('\n');
+              let added = 0;
+              let removed = 0;
+              for (const line of lines) {
+                if (line.startsWith('+') && !line.startsWith('+++')) added++;
+                else if (line.startsWith('-') && !line.startsWith('---')) removed++;
+              }
+              if (added > 0 || removed > 0) {
+                extra.addedLines = added;
+                extra.removedLines = removed;
+              }
+            }
+
+            toolStatusFns.onEnd(t.name, true, undefined, output, extra);
             return result;
           } catch (error: unknown) {
             const msg = error instanceof Error ? error.message : String(error);
@@ -210,8 +292,9 @@ const startChat = async (options: { provider?: string }) => {
       new ReadFileWindowTool(),
       new WriteFileTool(),
       new ListDirectoryTool(),
-      new RunShellCommandTool(),
+      new RunShellCommandTool(new ShellSession(process.cwd())),
       new WebFetchTool(),
+      new WebSearchTool(),
       new SearchFilesTool(),
       new FindFilesTool(),
       new GetFileInfoTool(),
@@ -313,15 +396,98 @@ const startChat = async (options: { provider?: string }) => {
     );
 
     // -------------------------------------------------------------------
-    // Ink rendering — replaces the old while(true) loop + raw mode
+    // Sprint 38: Session continue — restore last session if -c flag used
+    // -------------------------------------------------------------------
+    if (options.continue) {
+      const sessDir = path.join(process.cwd(), '.agent', 'sessions');
+      try {
+        const files = (await fs.readdir(sessDir))
+          .filter((f) => f.endsWith('.json'))
+          .sort()
+          .reverse();
+        if (files.length > 0) {
+          const lastSession = path.join(sessDir, files[0]);
+          const raw = await fs.readFile(lastSession, 'utf-8');
+          const messages = JSON.parse(raw);
+          agent.loadHistory(messages);
+          logger.info(`Resumed session from ${files[0]}`);
+          if (!options.print) {
+            console.log(chalk.green(`${figures.tick} Resumed session: ${files[0]}`));
+          }
+        }
+      } catch {
+        // No sessions to resume — continue fresh
+      }
+    }
+
+    // -------------------------------------------------------------------
+    // Sprint 31: Headless mode — non-interactive, single-prompt execution
+    // -------------------------------------------------------------------
+    const headlessPrompt = options.print
+      ?? (!process.stdin.isTTY ? await readStdin() : undefined);
+
+    if (headlessPrompt) {
+      logger.info(`Headless mode: prompt="${headlessPrompt.slice(0, 100)}"`);
+
+      // In headless mode, auto-approve all tools (no TTY for HITL)
+      hitlFns.request = () => Promise.resolve(true);
+
+      try {
+        const response = await agent.chat(headlessPrompt);
+
+        if (options.outputFormat === 'json') {
+          const result = {
+            response,
+            model: modelName ?? providerName,
+            provider: providerName,
+            cost: agent.getSessionCost(),
+          };
+          process.stdout.write(JSON.stringify(result, null, 2) + '\n');
+        } else {
+          process.stdout.write(response + '\n');
+        }
+      } catch (error: unknown) {
+        const msg = error instanceof Error ? error.message : String(error);
+        if (options.outputFormat === 'json') {
+          process.stdout.write(JSON.stringify({ error: msg }) + '\n');
+        } else {
+          process.stderr.write(chalk.red(`Error: ${msg}\n`));
+        }
+        process.exit(1);
+      }
+
+      // Clean up and exit
+      for (const client of mcpClients) client.close();
+      process.exit(0);
+    }
+
+    // -------------------------------------------------------------------
+    // Interactive mode — Ink rendering
     // -------------------------------------------------------------------
     const envVarCount = dotenvResult.parsed ? Object.keys(dotenvResult.parsed).length : 0;
     logger.info('Agent initialized and tools registered — UI rendering starting');
+
+    // Sprint 34: Load custom slash commands
+    const customCommands = await loadCustomCommands(process.cwd());
 
     const React = await import('react');
     const { render } = await import('ink');
     const { App } = await import('./ui/App.js');
     const { needsOnboarding } = await import('./ui/Onboarding.js');
+
+    // Clean up worktree on exit
+    if (worktreeManager) {
+      const wm = worktreeManager;
+      const cleanupWorktree = async () => {
+        if (await wm.hasChanges()) {
+          console.log(chalk.yellow(`\n  Worktree kept (has changes): ${wm.getPath()}`));
+          console.log(chalk.dim(`  Branch: ${wm.getBranch()}`));
+        } else {
+          await wm.remove();
+        }
+      };
+      process.on('exit', () => { cleanupWorktree().catch(() => {}); });
+    }
 
     // Close MCP server processes on exit
     const closeMcpClients = () => {
@@ -344,6 +510,7 @@ const startChat = async (options: { provider?: string }) => {
         clarificationFns,
         snapshotManager,
         showOnboarding: needsOnboarding(),
+        customCommands,
       }),
     );
   } catch (error: unknown) {
@@ -364,7 +531,11 @@ program.name('pistachio').description('AI Code Agent CLI').version(VERSION);
 program
   .command('chat')
   .description('Start an interactive chat session')
-  .option('-p, --provider <provider>', 'LLM provider (gemini, openai, mock)')
+  .option('--provider <provider>', 'LLM provider (gemini, openai, mock)')
+  .option('-p, --print <prompt>', 'Run a single prompt non-interactively (headless mode)')
+  .option('-c, --continue', 'Continue the most recent session')
+  .option('-w, --worktree [name]', 'Run in an isolated git worktree')
+  .option('--output-format <format>', 'Output format: text (default) or json', 'text')
   .action(startChat);
 
 const configCmd = program.command('config').description('Manage persistent configuration');

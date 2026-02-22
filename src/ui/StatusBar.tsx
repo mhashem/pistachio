@@ -8,6 +8,8 @@ interface StatusBarProps {
   phase: string;
   /** Cumulative session cost estimate, e.g. "~$0.0042". Omit when unknown. */
   sessionCost?: string;
+  /** Whether plan mode is active (read-only exploration). */
+  planMode?: boolean;
 }
 
 /**
@@ -22,6 +24,7 @@ export const StatusBar: React.FC<StatusBarProps> = ({
   usagePct,
   phase,
   sessionCost,
+  planMode,
 }) => {
   const pct = Math.round(usagePct * 100);
   const ctxColor =
@@ -36,6 +39,7 @@ export const StatusBar: React.FC<StatusBarProps> = ({
 
   return (
     <Box marginTop={1}>
+      {planMode && <Text color="yellow" bold>{' [PLAN] '}</Text>}
       <Text dimColor>{`  ${modelName}  ·  ${providerName}  ·  `}</Text>
       <Text color={ctxColor} dimColor={!ctxColor}>{`${pct}% ctx`}</Text>
       {sessionCost && <Text dimColor>{`  ·  ${sessionCost}`}</Text>}

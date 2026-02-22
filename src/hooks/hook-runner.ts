@@ -24,7 +24,7 @@ import type {
 const DEFAULT_TIMEOUT = 30_000;
 
 /** Pre-type events can block execution; Post-type events cannot. */
-const BLOCKING_EVENTS: Set<HookEventType> = new Set(['PreToolUse', 'PreBash']);
+const BLOCKING_EVENTS: Set<HookEventType> = new Set(['PreToolUse', 'PreBash', 'UserPromptSubmit']);
 
 /** For PreBash/PostBash, matchers test the shell command string. For others, the tool name. */
 const SHELL_EVENTS: Set<HookEventType> = new Set(['PreBash', 'PostBash']);
@@ -47,7 +47,14 @@ export class HookRunner {
   /** Run all matching hooks for an event. Returns aggregate result. */
   async runHooks(
     event: HookEventType,
-    context?: { toolName?: string; toolInput?: unknown; shellCommand?: string },
+    context?: {
+      toolName?: string;
+      toolInput?: unknown;
+      shellCommand?: string;
+      toolOutput?: string;
+      toolError?: string;
+      userPrompt?: string;
+    },
   ): Promise<HookEventResult> {
     const entries = this.entries[event] || [];
     const results: HookResult[] = [];
@@ -65,6 +72,9 @@ export class HookRunner {
       ...(context?.toolName && { tool_name: context.toolName }),
       ...(context?.toolInput !== undefined && { tool_input: context.toolInput }),
       ...(context?.shellCommand && { shell_command: context.shellCommand }),
+      ...(context?.toolOutput !== undefined && { tool_output: context.toolOutput }),
+      ...(context?.toolError !== undefined && { tool_error: context.toolError }),
+      ...(context?.userPrompt !== undefined && { user_prompt: context.userPrompt }),
     };
 
     for (const entry of entries) {
@@ -72,7 +82,29 @@ export class HookRunner {
 
       for (const cmd of entry.hooks) {
         try {
+          // Async hooks: fire and forget
+          if (cmd.async) {
+            this.executeCommand(cmd, payload).catch((err: unknown) => {
+              const msg = err instanceof Error ? err.message : String(err);
+              logger.warn(`Async hook error: ${cmd.command} — ${msg}`);
+            });
+            continue;
+          }
+
           const result = await this.executeCommand(cmd, payload);
+
+          // Check for input modification via stdout JSON
+          if (result.stdout.trim()) {
+            try {
+              const parsed = JSON.parse(result.stdout.trim());
+              if (parsed.updatedInput !== undefined) {
+                result.updatedInput = parsed.updatedInput;
+              }
+            } catch {
+              // stdout wasn't JSON — that's fine, ignore
+            }
+          }
+
           results.push(result);
 
           if (isBlocking && result.exitCode === 2) {
@@ -95,7 +127,19 @@ export class HookRunner {
       }
     }
 
-    return { blocked: false, results };
+    // Capture the last updatedInput from any result
+    let lastUpdatedInput: unknown;
+    for (let i = results.length - 1; i >= 0; i--) {
+      if (results[i].updatedInput !== undefined) {
+        lastUpdatedInput = results[i].updatedInput;
+        break;
+      }
+    }
+    return {
+      blocked: false,
+      results,
+      ...(lastUpdatedInput !== undefined && { updatedInput: lastUpdatedInput }),
+    };
   }
 
   /** Check if a target string matches a matcher regex. */
@@ -169,7 +213,12 @@ export class HookRunner {
     // Concatenate entries per event type (global first)
     const result: Partial<Record<HookEventType, HookEntry[]>> = {};
     const allEvents: HookEventType[] = [
-      'PreToolUse', 'PostToolUse', 'PreBash', 'PostBash', 'SessionStart', 'Stop',
+      'PreToolUse', 'PostToolUse', 'PostToolUseFailure',
+      'PreBash', 'PostBash',
+      'SessionStart', 'SessionEnd',
+      'UserPromptSubmit', 'PreCompact',
+      'SubagentStart', 'SubagentStop',
+      'Stop',
     ];
 
     for (const event of allEvents) {

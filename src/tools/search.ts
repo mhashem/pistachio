@@ -71,6 +71,21 @@ export class SearchFilesTool implements Tool {
         type: 'boolean',
         description: 'Case-sensitive search. Defaults to false.',
       },
+      context_lines: {
+        type: 'number',
+        description:
+          'Show N lines of context before and after each match (like grep -C). Defaults to 0.',
+      },
+      output_mode: {
+        type: 'string',
+        enum: ['content', 'files_only', 'count'],
+        description:
+          "Output format: 'content' (default) shows matching lines, 'files_only' shows only matching file paths, 'count' shows file paths with match counts.",
+      },
+      max_results: {
+        type: 'number',
+        description: 'Maximum number of results to return. Overrides the default limit of 100.',
+      },
     },
     required: ['pattern'],
   };
@@ -80,14 +95,22 @@ export class SearchFilesTool implements Tool {
     path: searchPath = '.',
     file_pattern,
     case_sensitive = false,
+    context_lines = 0,
+    output_mode = 'content',
+    max_results,
   }: {
     pattern: string;
     path?: string;
     file_pattern?: string;
     case_sensitive?: boolean;
+    context_lines?: number;
+    output_mode?: 'content' | 'files_only' | 'count';
+    max_results?: number;
   }): Promise<string> {
     const root = process.cwd();
     const basePath = path.resolve(searchPath);
+    const resultLimit = max_results != null && max_results > 0 ? max_results : MAX_SEARCH_RESULTS;
+    const ctxLines = Math.max(0, Math.floor(context_lines));
 
     // Build regex
     const flags = case_sensitive ? 'g' : 'gi';
@@ -101,7 +124,10 @@ export class SearchFilesTool implements Tool {
     const fileGlob = file_pattern ? makeGlob(file_pattern) : null;
     const ig = await loadIgnore(root);
 
-    const results: string[] = [];
+    // Accumulators for different output modes
+    const contentResults: string[] = [];
+    const filesSet = new Set<string>();
+    const fileCounts = new Map<string, number>();
     let truncated = false;
 
     const walk = async (dir: string): Promise<void> => {
@@ -135,17 +161,92 @@ export class SearchFilesTool implements Tool {
           }
 
           const lines = content.split('\n');
-          for (let ln = 0; ln < lines.length; ln++) {
-            regex.lastIndex = 0;
-            if (regex.test(lines[ln])) {
-              const display =
-                lines[ln].length > MAX_LINE_LENGTH
-                  ? lines[ln].slice(0, MAX_LINE_LENGTH) + '…'
-                  : lines[ln];
-              results.push(`${rel}:${ln + 1}:${display}`);
-              if (results.length >= MAX_SEARCH_RESULTS) {
+
+          if (output_mode === 'files_only') {
+            // Just check if any line matches
+            for (let ln = 0; ln < lines.length; ln++) {
+              regex.lastIndex = 0;
+              if (regex.test(lines[ln])) {
+                filesSet.add(rel);
+                if (filesSet.size >= resultLimit) {
+                  truncated = true;
+                }
+                break; // one match is enough for files_only
+              }
+            }
+          } else if (output_mode === 'count') {
+            let count = 0;
+            for (let ln = 0; ln < lines.length; ln++) {
+              regex.lastIndex = 0;
+              if (regex.test(lines[ln])) count++;
+            }
+            if (count > 0) {
+              fileCounts.set(rel, count);
+              if (fileCounts.size >= resultLimit) {
                 truncated = true;
-                break;
+              }
+            }
+          } else {
+            // output_mode === 'content' (default)
+            // Collect matching line indices first for context grouping
+            const matchIndices: number[] = [];
+            for (let ln = 0; ln < lines.length; ln++) {
+              regex.lastIndex = 0;
+              if (regex.test(lines[ln])) {
+                matchIndices.push(ln);
+              }
+            }
+
+            if (matchIndices.length === 0) continue;
+
+            if (ctxLines > 0) {
+              // Build context groups — merge overlapping ranges
+              const groups: { start: number; end: number; matchLines: Set<number> }[] = [];
+              for (const idx of matchIndices) {
+                const start = Math.max(0, idx - ctxLines);
+                const end = Math.min(lines.length - 1, idx + ctxLines);
+                const last = groups[groups.length - 1];
+                if (last && start <= last.end + 1) {
+                  // Merge with previous group
+                  last.end = end;
+                  last.matchLines.add(idx);
+                } else {
+                  groups.push({ start, end, matchLines: new Set([idx]) });
+                }
+              }
+
+              for (let gi = 0; gi < groups.length; gi++) {
+                if (truncated) break;
+                const g = groups[gi];
+                // Add separator between groups within the same file
+                if (gi > 0) {
+                  contentResults.push('--');
+                }
+                for (let ln = g.start; ln <= g.end; ln++) {
+                  if (truncated) break;
+                  const display =
+                    lines[ln].length > MAX_LINE_LENGTH
+                      ? lines[ln].slice(0, MAX_LINE_LENGTH) + '…'
+                      : lines[ln];
+                  const sep = g.matchLines.has(ln) ? ':' : '-';
+                  contentResults.push(`${rel}${sep}${ln + 1}${sep}${display}`);
+                  if (contentResults.length >= resultLimit) {
+                    truncated = true;
+                  }
+                }
+              }
+            } else {
+              // No context — original behavior
+              for (const idx of matchIndices) {
+                if (truncated) break;
+                const display =
+                  lines[idx].length > MAX_LINE_LENGTH
+                    ? lines[idx].slice(0, MAX_LINE_LENGTH) + '…'
+                    : lines[idx];
+                contentResults.push(`${rel}:${idx + 1}:${display}`);
+                if (contentResults.length >= resultLimit) {
+                  truncated = true;
+                }
               }
             }
           }
@@ -155,13 +256,34 @@ export class SearchFilesTool implements Tool {
 
     await walk(basePath);
 
-    if (results.length === 0) return `No matches found for pattern: ${pattern}`;
+    // Format output based on mode
+    if (output_mode === 'files_only') {
+      const fileList = [...filesSet];
+      if (fileList.length === 0) return `No matches found for pattern: ${pattern}`;
+      const header = truncated
+        ? `First ${resultLimit} files (limit reached):\n`
+        : `${fileList.length} file${fileList.length !== 1 ? 's' : ''} with matches:\n`;
+      return header + fileList.join('\n');
+    }
+
+    if (output_mode === 'count') {
+      const entries = [...fileCounts.entries()];
+      if (entries.length === 0) return `No matches found for pattern: ${pattern}`;
+      const totalMatches = entries.reduce((sum, [, c]) => sum + c, 0);
+      const header = truncated
+        ? `First ${resultLimit} files (limit reached), ${totalMatches} total matches:\n`
+        : `${entries.length} file${entries.length !== 1 ? 's' : ''}, ${totalMatches} total match${totalMatches !== 1 ? 'es' : ''}:\n`;
+      return header + entries.map(([f, c]) => `${f}:${c}`).join('\n');
+    }
+
+    // content mode
+    if (contentResults.length === 0) return `No matches found for pattern: ${pattern}`;
 
     const header = truncated
-      ? `First ${MAX_SEARCH_RESULTS} matches (result limit reached):\n`
-      : `${results.length} match${results.length !== 1 ? 'es' : ''} found:\n`;
+      ? `First ${resultLimit} results (limit reached):\n`
+      : `${contentResults.length} result${contentResults.length !== 1 ? 's' : ''} found:\n`;
 
-    return header + results.join('\n');
+    return header + contentResults.join('\n');
   }
 }
 

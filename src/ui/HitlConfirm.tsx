@@ -1,6 +1,7 @@
 import React from 'react';
 import { Box, Text, useInput } from 'ink';
 import { theme } from './theme.js';
+import { KeyboardHint } from './KeyboardHint.js';
 
 const OPTIONS = [
   { label: 'Yes',                         value: 'yes' as const },
@@ -72,7 +73,7 @@ export const HitlConfirm: React.FC<HitlConfirmProps> = ({ toolName, message, onR
         </Box>
       ))}
       <Text>{''}</Text>
-      <Text dimColor>{'↑↓ navigate  ·  Enter confirm  ·  Esc cancel'}</Text>
+      <KeyboardHint>{'↑↓ navigate  ·  Enter confirm  ·  Esc cancel'}</KeyboardHint>
     </Box>
   );
 };

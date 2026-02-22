@@ -2,6 +2,7 @@ import React from 'react';
 import { Box, Text } from 'ink';
 import type { ToolStatusEntry } from './helpers.js';
 import { getArgSummary } from './toolHelpers.js';
+import { theme } from './theme.js';
 
 interface TaskTrackerProps {
   toolStatuses: ToolStatusEntry[];
@@ -27,7 +28,7 @@ export const TaskTracker: React.FC<TaskTrackerProps> = ({ toolStatuses }) => {
       </Text>
       {toolStatuses.map((t, i) => {
         const icon =
-          t.status === 'running' ? '■' : t.status === 'success' ? '✓' : '✘';
+          t.status === 'running' ? theme.icons.inProgress : t.status === 'success' ? theme.icons.success : theme.icons.error;
         const color: 'yellow' | 'green' | 'red' =
           t.status === 'running' ? 'yellow' : t.status === 'success' ? 'green' : 'red';
         const arg = getArgSummary(t);

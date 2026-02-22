@@ -7,13 +7,16 @@ import {
   filterSlashCommands,
   shouldShowSlashMenu,
   SLASH_COMMANDS,
+  type SlashCommand,
 } from '../core/slash-commands.js';
 
 interface InputPromptProps {
   onSubmit: (text: string) => void;
+  /** Additional slash commands (e.g. custom commands from .agent/commands/). */
+  extraCommands?: ReadonlyArray<SlashCommand>;
 }
 
-export const InputPrompt: React.FC<InputPromptProps> = ({ onSubmit }) => {
+export const InputPrompt: React.FC<InputPromptProps> = ({ onSubmit, extraCommands = [] }) => {
   const [editor] = useState(() => new LineEditor());
   // We mirror editor state in React to trigger re-renders
   const [editorState, setEditorState] = useState({
@@ -39,12 +42,17 @@ export const InputPrompt: React.FC<InputPromptProps> = ({ onSubmit }) => {
   const [menuActive, setMenuActive] = useState(false);
   const [menuSelectedIdx, setMenuSelectedIdx] = useState(0);
 
+  const allCommands = useMemo(
+    () => [...SLASH_COMMANDS, ...extraCommands],
+    [extraCommands],
+  );
+
   const menuItems = useMemo(() => {
     if (menuActive) {
-      return filterSlashCommands(SLASH_COMMANDS, editorState.text);
+      return filterSlashCommands(allCommands, editorState.text);
     }
     return [];
-  }, [menuActive, editorState.text]);
+  }, [menuActive, editorState.text, allCommands]);
 
   const syncMenu = useCallback((text: string, lineCount: number) => {
     if (shouldShowSlashMenu(text, lineCount)) {
