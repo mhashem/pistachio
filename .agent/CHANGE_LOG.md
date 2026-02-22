@@ -2,6 +2,33 @@
 
 ---
 
+## v0.1.26 — Sprint 21: LLM Stream Module + Parallel Init
+
+**Date:** 2026-02-22
+
+### Summary
+
+Extracted the LLM call logic from `AgentCoreV2` into a dedicated `LLMStream` namespace module — the first and most foundational gap from OPENCODE_PATTERNS_ANALYSIS.md. `AgentCoreV2` retains message management, token pruning, and compaction; `LLMStream` owns the `streamText`/`generateText` call layer, shared loop detection, and step logging. The `Promise.all` parallel init structure primes Sprint 22's provider transform resolution.
+
+### What changed
+
+| Area | Change |
+|------|--------|
+| **`src/core/llm-stream.ts`** | NEW — `LLMStream` namespace with `generate()` (blocking) and `stream()` (async generator); `StreamMeta`/`GenerateResult`/`StreamInput` types; `makeStepHandler()` eliminates loop-detection duplication; `resolveCallContext()` parallel init via `Promise.all` |
+| **`src/core/agent.ts`** | Removed direct `streamText`/`stepCountIs` calls; `chat()` delegates to `LLMStream.generate()`; `streamChat()` delegates to `LLMStream.stream()` with `onComplete` callback; `compact()` retains direct `generateText` (different call shape) |
+| **`src/core/__tests__/llm-stream.test.ts`** | NEW — 12 tests covering generate/stream text, responseMessages, finishReason, stepCount, onMaxStepsReached, onComplete shape, and parallel init safety |
+
+### Architecture notes
+
+- `onComplete` callback on `stream()` gives callers post-stream metadata without complex `AsyncGenerator` return types.
+- AI SDK v6 `result.reasoning` is `ReasoningDetail[]` not `string` — guard updated to handle empty array, populated array, and undefined correctly.
+
+### Test count
+
+327 tests / 25 suites — all green (+12 tests, +1 suite).
+
+---
+
 ## v0.1.25 — Bugfix: Loop Detector False Positives (patch)
 
 **Date:** 2026-02-22

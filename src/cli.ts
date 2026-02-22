@@ -37,7 +37,7 @@ import type { McpClient } from './mcp/client.js';
 // Suppress dotenv's own console output; we surface env info in the session header.
 const dotenvResult = dotenv.config({ quiet: true } as any);
 
-const VERSION = '0.6.7';
+const VERSION = '0.7.0';
 
 // ---------------------------------------------------------------------------
 // No-op spinner — Ink handles spinner display via React state.
