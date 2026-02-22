@@ -2,6 +2,77 @@
 
 ---
 
+## v0.2.0 — Sprint 41: Output-Aware Loop Detection
+
+**Date:** 2026-02-23
+
+### Summary
+
+Rewrote the agentic loop detection system from naive input-signature matching to output-aware detection inspired by production CLI agents (OpenCode, Gemini CLI, Claude Code). The old detector fired false positives when the agent ran the same command with different results (e.g. `typecheck→fix→typecheck` with decreasing error counts). The new system tracks **both** input signatures (tool name + args) AND output signatures (tool results), only flagging a loop when both are identical for 3+ consecutive steps. Also raised `maxSteps` from 10→25 and fixed max-steps-reached detection to catch AI SDK v6's `tool-calls` finish reason.
+
+### What changed
+
+| Area | Change |
+|------|--------|
+| **`src/core/llm-stream.ts`** | Rewrote `makeStepHandler()` — output-aware loop detection: tracks `inputSig` + `outputSig` (truncated to 500 chars); only flags loop when both match 3+ consecutive times; logs "progress detected" when inputs match but outputs differ |
+| **`src/core/llm-stream.ts`** | Fixed max-steps-reached detection: also triggers on `finishReason === 'tool-calls' && stepCount >= maxSteps` (AI SDK v6 returns `tool-calls`, not `length`, when stopped by `stepCountIs`) |
+| **`src/core/agent.ts`** | `DEFAULT_MAX_STEPS` raised from 10 → 25 |
+| **`src/core/config.ts`** | Config schema default for `maxSteps` raised from 10 → 25 |
+| **`package.json`** | Version bump to 0.2.0 |
+| **`src/cli.ts`** | Version bump to 0.2.0 |
+| **`src/ui/helpers.ts`** | Version bump to 0.2.0 |
+
+### How it works
+
+**Old behavior (BUG-018):**
+```
+typecheck (error A) → fix → typecheck (error B) → LOOP DETECTED (false positive!)
+```
+Any repeated tool+args signature within a turn was flagged, regardless of whether the tool produced different results.
+
+**New behavior (output-aware):**
+```
+typecheck (error A) → typecheck (error A) → typecheck (error A)
+  inputs match ✓       inputs match ✓
+  outputs match ✓      outputs match ✓
+  consecutive: 2       consecutive: 3 → LOOP DETECTED (correct!)
+
+typecheck (error A) → fix → typecheck (error B) → fix → typecheck (pass)
+  different step          inputs match but
+  (counter resets)        outputs DIFFER → progress detected, NOT a loop
+```
+
+### Competitive research
+
+Algorithm design informed by analysis of production CLI code agents:
+
+| Agent | Approach | Source |
+|-------|----------|--------|
+| **OpenCode** (SST) | 3 consecutive identical tool calls (input-only) → user permission prompt | [github.com/sst/opencode PR #3445](https://github.com/sst/opencode/pull/3445), [github.com/anomalyco/opencode PR #12623](https://github.com/anomalyco/opencode/pull/12623) |
+| **Gemini CLI** (Google) | 5 consecutive identical calls (SHA256 hash) + LLM-based verification (Flash + Pro double-check) | [github.com/google-gemini/gemini-cli commit 17477a5](https://github.com/google-gemini/gemini-cli/commit/17477a5), [PR #8427](https://github.com/google-gemini/gemini-cli/pull/8427), [issue #11002](https://github.com/google-gemini/gemini-cli/issues/11002) |
+| **Claude Code** (Anthropic) | No built-in loop detection; unlimited steps bounded by context window | [github.com/anthropics/claude-code issue #4277](https://github.com/anthropics/claude-code/issues/4277), [code.claude.com/docs](https://code.claude.com/docs/en/how-claude-code-works) |
+| **Aider** | Git-native; every change committed automatically; implicit loop-breaking via git state | [aider.chat](https://aider.chat) |
+
+Additional references:
+- [OpenCode Agent Documentation](https://opencode.ai/docs/agents/) — `steps` config, `MAX_STEPS` prompt injection, penultimate-step tool removal
+- [OpenCode maxSteps Feature Issue #3631](https://github.com/anomalyco/opencode/issues/3631)
+- [Gemini CLI Configuration Docs](https://google-gemini.github.io/gemini-cli/docs/get-started/configuration.html) — `maxSessionTurns`, `--max-turns`
+- [Gemini CLI maxSessionTurns PR #3507](https://github.com/google-gemini/gemini-cli/pull/3507)
+- [Gemini CLI Loop Detection Exceptions Issue #9276](https://github.com/google-gemini/gemini-cli/issues/9276)
+- [Claude Code --max-turns Docs](https://claudelog.com/faqs/what-is-max-turns-in-claude-code/)
+- [Claude Code Behind the Scenes (PromptLayer)](https://blog.promptlayer.com/claude-code-behind-the-scenes-of-the-master-agent-loop/)
+- [Simon Willison: Designing Agentic Loops](https://simonwillison.net/2025/Sep/30/designing-agentic-loops/)
+- [DeepWiki: OpenCode Prompt Processing Pipeline](https://deepwiki.com/sst/opencode/2.3-prompt-processing-pipeline)
+
+### Design decisions
+
+1. **Output-aware over LLM-based**: Gemini CLI's LLM verification adds latency and cost per check. Output hashing achieves similar accuracy at zero cost.
+2. **Threshold of 3**: Matches OpenCode. Gemini uses 5 but with input-only matching — our output awareness reduces false positives enough for a lower threshold.
+3. **500-char output truncation**: Enough to detect different error messages or line counts without memory bloat from large tool outputs.
+4. **maxSteps 25**: Competitors default to unlimited. 25 is a reasonable safety net for cost control while allowing complex tasks (typecheck→fix×5, multi-file scans).
+
+---
+
 ## v0.1.33 — Sprints 31–40: Competitive Feature Parity
 
 **Date:** 2026-02-22

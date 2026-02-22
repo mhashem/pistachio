@@ -5,6 +5,40 @@ Ordered from most recent to oldest.
 
 ---
 
+## BUG-018 · Loop detector fires false positive on typecheck→fix→typecheck cycle
+
+**Date:** 2026-02-23
+**Severity:** High — agent hits step limit prematurely during legitimate verify→fix→verify workflow; `loopDetected: true` logged despite agent making clear progress (error counts decreasing)
+**Reported via:** Live session building vending-telemetry-dashboard; agent used 10/10 steps doing read→typecheck→fix→typecheck→fix→typecheck→test→build→read, then got cut off
+**Fixed in:** v0.2.0
+
+**Symptoms**
+
+```
+[Turn 1] LLMStream.stream done — finishReason: tool-calls, steps: 10
+[Turn 1] Max steps reached — finishReason: tool-calls, loopDetected: true
+```
+
+The agent ran `npm run typecheck` multiple times (with `edit_file` fixes between each run). Each typecheck returned different errors (decreasing count), but the loop detector only compared **input signatures** (tool name + args) and flagged the repeated `run_shell_command({"command":"npm run typecheck"})` as a loop.
+
+Additionally, `maxSteps=10` was too low for the task, and `finishReason === 'tool-calls'` (AI SDK v6's signal that the model was stopped mid-progress by `stepCountIs()`) was not detected as a max-steps condition.
+
+**Root Cause**
+
+Three compounding issues in `src/core/llm-stream.ts`:
+
+1. **Input-only loop detection**: `makeStepHandler()` compared only tool call signatures (name + args). Same command with different outputs (different errors) was treated as a loop.
+2. **Low step limit**: `DEFAULT_MAX_STEPS = 10` in `agent.ts` / `config.ts` — not enough for complex verify→fix→verify workflows.
+3. **Missing finishReason check**: Code only checked `finishReason === 'length'` but AI SDK v6 with `stopWhen: stepCountIs(N)` returns `finishReason: 'tool-calls'` when the model is cut off.
+
+**Resolution**
+
+1. **Output-aware loop detection**: Rewrote `makeStepHandler()` to track both input AND output signatures. Only flags as loop when both are identical for 3+ consecutive steps. If inputs match but outputs differ, logs "progress detected" and resets counter.
+2. **Raised maxSteps**: 10 → 25 (matches competitive agents).
+3. **Fixed finishReason**: Also triggers on `finishReason === 'tool-calls' && stepCount >= maxSteps`.
+
+---
+
 ## BUG-017 · Loop detector fires false positives — all same-tool calls treated as identical
 
 **Date:** 2026-02-22

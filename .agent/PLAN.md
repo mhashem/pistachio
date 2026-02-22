@@ -2,7 +2,7 @@
 
 Updated at the end of every sprint to reflect reality, not aspirations.
 
-**Current version:** `0.1.33` · **Patch increments each sprint**
+**Current version:** `0.2.0` · **Patch increments each sprint**
 
 ---
 
@@ -1037,5 +1037,24 @@ export class EditFileTool implements Tool {
 | 38 | **Session continue** — `-c` flag, resume latest `.agent/sessions/*.json` | ✅ |
 | 39 | **Git worktree** — `-w [name]`, isolated worktree, auto-cleanup | ✅ |
 | 40 | **Expanded hooks** — 12 events, async support, input modification via JSON stdout | ✅ |
+
+**Stats:** 507 tests passing, 0 regressions
+
+## 📝 Sprint 41 — Output-Aware Loop Detection ✅ DONE
+
+| # | Item | Status |
+|---|------|--------|
+| 1 | **Output-aware `makeStepHandler()`** — track input AND output signatures; 3+ consecutive identical = loop; different outputs = progress | ✅ |
+| 2 | **Raise `maxSteps`** — 10 → 25 default in `agent.ts` + `config.ts` | ✅ |
+| 3 | **Fix `finishReason` detection** — also trigger on `tool-calls` + step count ≥ maxSteps | ✅ |
+| 4 | **Competitive research** — analyzed OpenCode, Gemini CLI, Claude Code, Aider loop handling | ✅ |
+| 5 | **Documentation** — CHANGE_LOG, FEATURES, PLAN, BUGS (BUG-018) | ✅ |
+
+**Research sources:**
+- [OpenCode Doom Loop Detection (PR #3445)](https://github.com/sst/opencode/pull/3445)
+- [Gemini CLI Loop Detection Service (commit 17477a5)](https://github.com/google-gemini/gemini-cli/commit/17477a5)
+- [Gemini CLI Improving Loop Detection (issue #11002)](https://github.com/google-gemini/gemini-cli/issues/11002)
+- [Claude Code Loop Detection Request (issue #4277)](https://github.com/anthropics/claude-code/issues/4277)
+- [Simon Willison: Designing Agentic Loops](https://simonwillison.net/2025/Sep/30/designing-agentic-loops/)
 
 **Stats:** 507 tests passing, 0 regressions

@@ -48,7 +48,7 @@ const schema: any = {
   },
   maxSteps: {
     type: 'number',
-    default: 10,
+    default: 25,
   },
   modelOverrides: {
     type: 'object',
