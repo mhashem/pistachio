@@ -10,6 +10,8 @@ interface ConfigSchema {
   proxy?: string;
   ollamaHost: string;
   maxSteps: number;
+  /** Per-model LLM option overrides keyed by sanitized model ID (dashes → underscores). */
+  modelOverrides: Record<string, { temperature?: number; topP?: number; topK?: number; maxOutputTokens?: number }>;
 }
 
 const schema: any = {
@@ -47,6 +49,10 @@ const schema: any = {
   maxSteps: {
     type: 'number',
     default: 10,
+  },
+  modelOverrides: {
+    type: 'object',
+    default: {},
   },
 };
 

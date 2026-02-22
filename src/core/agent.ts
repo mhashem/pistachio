@@ -6,6 +6,7 @@ import { logger } from './logger.js';
 import { TokenManager } from './token-manager.js';
 import { LLMStream } from './llm-stream.js';
 import { Message } from '../types/provider.js';
+import type { LLMHooks } from '../hooks/llm-hooks.js';
 
 const MAX_TOKENS = 100_000;
 /** Warn the user when token usage passes this fraction. */
@@ -34,6 +35,8 @@ const DEFAULT_MAX_STEPS = 10;
 export interface AgentOptions {
   /** Maximum tool-call round-trips per turn. Defaults to 10. */
   maxSteps?: number;
+  /** Optional LLM-level hook chain (system/params/headers transforms). */
+  llmHooks?: LLMHooks;
 }
 
 export class AgentCoreV2 {
@@ -49,6 +52,7 @@ export class AgentCoreV2 {
   private systemPrompt: string;
   private tokenManager: TokenManager = new TokenManager();
   private maxSteps: number;
+  private llmHooks?: LLMHooks;
   private turnCount = 0;
 
   constructor(
@@ -59,6 +63,7 @@ export class AgentCoreV2 {
     options: AgentOptions = {},
   ) {
     this.maxSteps = options.maxSteps ?? DEFAULT_MAX_STEPS;
+    this.llmHooks = options.llmHooks;
     const promptBuilder = new PromptBuilder();
     this.systemPrompt = promptBuilder.buildSystemPrompt(context, skills);
     logger.info(`AgentCoreV2 initialized — maxSteps: ${this.maxSteps}, systemPromptLen: ${this.systemPrompt.length} chars`);
@@ -89,6 +94,7 @@ export class AgentCoreV2 {
       turn,
       onReasoning: this.onReasoning,
       onMaxStepsReached: this.onMaxStepsReached,
+      hooks: this.llmHooks,
     });
 
     // Persist all response messages (assistant + tool results from all steps)
@@ -136,6 +142,7 @@ export class AgentCoreV2 {
       onReasoning: this.onReasoning,
       onMaxStepsReached: this.onMaxStepsReached,
       onComplete: (meta) => { streamMeta = meta; },
+      hooks: this.llmHooks,
     })) {
       fullContent += chunk;
       yield chunk;
