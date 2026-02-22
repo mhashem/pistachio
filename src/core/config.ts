@@ -58,5 +58,16 @@ const schema: any = {
 
 export const config = new Conf<ConfigSchema>({
   projectName: 'pistachio',
+  projectVersion: '1.0.0',
   schema,
+  // Migrate stored maxSteps from old default (10) to new default (25).
+  // conf persists schema defaults on first write — existing users won't
+  // pick up the new default without this migration.
+  migrations: {
+    '1.0.0': (store) => {
+      if (store.get('maxSteps') === 10) {
+        store.set('maxSteps', 25);
+      }
+    },
+  },
 });
