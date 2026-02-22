@@ -955,98 +955,717 @@ const costStr = turnCost > 0 ? ` · ~$${turnCost.toFixed(4)}` : '';
 
 ## Tier 5 — UI/UX Polish (Sprint 29)
 
-### Sprint 29: In-Session Model Switching + /settings Menu + Compact Improvements
-**Version**: v0.1.33 · **Effort**: High (3–4 days) · **Risk**: Medium (UI state changes)
+### Sprint 29: SubagentTool — Multi-Agent Delegation ✅ COMPLETED (v0.1.31)
+**Version**: v0.1.31 · **Status**: DONE
 
-#### Problem
-- `config set provider/model` requires restarting the session — no mid-session switching
-- `/settings` is mentioned in `/help` but not implemented
-- `/compact` shows compaction % but doesn't show what was preserved
-- Status bar shows only % context — no cost or turn counter
+> Sprint 29 was re-scoped from the original UI polish plan to implement the SubagentTool
+> (`task_agent`) — the foundational multi-agent primitive that Tier 6 builds on.
 
-#### Solution
-Implement `/settings` as a navigable Ink menu for model/provider/confirm-mode changes.
-Add in-session model switch via `/model <name>` slash command.
-Enrich the status bar and compact output.
+#### What Was Built
+- `src/tools/subagent.ts` — `SubagentTool` (`task_agent`) with lazy `() => ToolSet` getter
+- Recursive prevention: `task_agent` filtered from subagent's toolset
+- One-shot execution: fresh `AgentCoreV2` instance per invocation, `maxSteps: 10`
+- Focused subagent persona injected via `ProjectContext.persona`
+- Lazy getter pattern (`const aiToolsRef: ToolSet = {}` + `Object.assign` after `adaptTools()`) breaks the `SubagentTool → ToolSet → SubagentTool` circular dependency
+- `src/tools/__tests__/subagent.test.ts` — 8 tests (Vitest ESM `vi.hoisted()` pattern)
+- `src/core/prompt-builder.ts` — `task_agent` row added to Tool Selection Guide table
 
-#### Files
-| Action | File | Notes |
-|--------|------|-------|
-| CREATE | `src/ui/SettingsMenu.tsx` | Full settings menu component |
-| MODIFY | `src/ui/App.tsx` | Add `settings` AppPhase; wire /settings + /model commands |
-| MODIFY | `src/ui/StatusBar.tsx` | Show turn counter + estimated cost |
-| MODIFY | `src/core/slash-commands.ts` | Add `/model`, `/settings`, `/cost` slash commands |
-| CREATE | `src/ui/__tests__/SettingsMenu.test.tsx` | Tests |
-
-#### SettingsMenu Design
+#### Design Pattern (from OpenCode CLI analysis)
 ```
-╭─────────────────────────────────────────────────────────────────╮
-│  ⚙  settings                                                     │
-│                                                                  │
-│  Provider     [anthropic ▾]                                      │
-│  Model        [claude-sonnet-4-6 ▾]                              │
-│  Auto-confirm [off]                                              │
-│  Theme        [dark]                                             │
-│                                                                  │
-│  ↑↓ navigate · Enter change · Esc close                          │
-╰─────────────────────────────────────────────────────────────────╯
+parent AgentCoreV2
+  └── SubagentTool.execute({ description, prompt })
+        ├── getTools() → parentTools (lazy, resolved at call time)
+        ├── filter task_agent key → subTools (prevents infinite recursion)
+        ├── new AgentCoreV2(model, { persona: SUBAGENT_PERSONA }, [], subTools, { maxSteps: 10 })
+        └── return subAgent.chat(prompt)   ← single string result
 ```
 
-#### /model Slash Command
-```
-/model claude-haiku-4-5
-→ Switches model mid-session without restart.
-→ Reinitializes AgentCoreV2 with new model (history preserved).
-→ Shows: "  ✔  Switched to claude-haiku-4-5"
-```
+---
 
-#### Enriched Status Bar
-```
-Before:  claude-sonnet-4-6 · anthropic · 42% ctx · idle
-After:   claude-sonnet-4-6 · anthropic · 42% ctx · turn 7 · ~$0.08 · idle
-```
+### Sprint 29b (deferred): In-Session Model Switching + /settings Menu
+**Version**: v0.1.33 · **Effort**: High · **Risk**: Medium
 
-#### Compact Improvements
-Show what was summarized and what the new history length is:
-```
-  ✔  Compaction complete. Context now 12% full.
-     Summarized 47 messages → 2 (summary + system).
-     Summary: "The user asked me to implement X, Y, Z..."
-```
+> Originally Sprint 29. Deferred to make room for SubagentTool. Still valuable.
+
+- `/settings` navigable Ink menu (provider, model, auto-confirm, theme)
+- `/model <name>` slash command for mid-session model switching
+- Status bar: turn counter + estimated cost display
+- Compact improvements: show preserved summary + new history length
 
 ---
 
 ## Summary Table
 
-| Sprint | Title | Version | Files | Key Gain | Risk |
-|--------|-------|---------|-------|----------|------|
-| 21 | LLM Stream Module | v0.1.26 | 3 | Testable LLM layer, parallel init | Low |
-| 22 | Provider Transforms + Middleware | v0.1.27 | 4 | Anthropic caching, provider defaults | Low |
-| 23 | LLM-Level Hooks | v0.1.28 | 5 | Plugin extensibility | Low |
-| 24 | Config Pipeline (4-layer) | v0.1.29 | 4 | Per-model overrides, variants | Low |
-| 25 | Self-Healing + Retry + Proxy | v0.7.4 | 3 | Resilience, tool repair | Low |
-| 26 | Native Git Tools | v0.8.0 | 4 | 6 git tools, no HITL on reads | Low |
-| 27 | Semantic Code Intelligence | v0.8.1 | 5 | Symbol definition, find_references | Medium |
-| 28 | Telemetry + Cost Tracking | v0.1.30 | 6 | Session cost, structured logs | Low |
-| 29 | Model Switching + /settings | v0.1.33 | 5 | In-session flexibility | Medium |
+| Sprint | Title | Version | Files | Key Gain | Risk | Status |
+|--------|-------|---------|-------|----------|------|--------|
+| 21 | LLM Stream Module | v0.1.26 | 3 | Testable LLM layer, parallel init | Low | ✅ Done |
+| 22 | Provider Transforms + Middleware | v0.1.27 | 4 | Anthropic caching, provider defaults | Low | ✅ Done |
+| 23 | LLM-Level Hooks | v0.1.28 | 5 | Plugin extensibility | Low | ✅ Done |
+| 24 | Config Pipeline (4-layer) | v0.1.29 | 4 | Per-model overrides, variants | Low | ✅ Done |
+| 25 | Self-Healing + Retry + Proxy | v0.7.4 | 3 | Resilience, tool repair | Low | ✅ Done |
+| 26 | Native Git Tools | v0.8.0 | 4 | 6 git tools, no HITL on reads | Low | ✅ Done |
+| 27 | Semantic Code Intelligence | v0.8.1 | 5 | Symbol definition, find_references | Medium | ✅ Done |
+| 28 | Telemetry + Cost Tracking | v0.1.30 | 6 | Session cost, structured logs | Low | ✅ Done |
+| 29 | SubagentTool (task_agent) | v0.1.31 | 3 | Multi-agent delegation primitive | Low | ✅ Done |
+| 29b | Model Switching + /settings | v0.1.33 | 5 | In-session flexibility | Medium | ⏳ Deferred |
+| 30 | Agent Manifest + Named Agents | v0.9.1 | 5 | File-based agent registry | Medium | 📋 Planned |
+| 31 | Parallel Subagents | v0.9.2 | 4 | Concurrent agent execution | Medium | 📋 Planned |
+| 32 | Worktree Isolation | v0.9.3 | 4 | File-safe parallel agents | High | 📋 Planned |
+| 33 | Subagent Observability | v0.9.4 | 5 | Lifecycle hooks, OTEL spans | Medium | 📋 Planned |
+| 34 | Heterogeneous Models + Budget | v0.9.5 | 4 | Per-agent model routing, cost cap | High | 📋 Planned |
 
-**Total estimated new tests**: ~90 (averaging ~10 per sprint)
-**End state**: ~405 tests · 33 suites
+**Current test count**: 480 tests · 35 suites (v0.1.31)
+**Projected end state (Tier 6 complete)**: ~570 tests · 42 suites
 
 ---
 
-## What Is NOT Planned (and Why)
+## What Is NOT Planned (Tiers 1–5)
 
 | Item | Reason |
 |------|--------|
-| OpenTelemetry (`@opentelemetry/*`) | Heavy dependency (6+ packages); Sprint 28 covers 90% of the value with simple session tracking |
+| OpenTelemetry (`@opentelemetry/*`) | Heavy dependency (6+ packages); Sprint 28 covers 90% of the value with simple session tracking. Sprint 33 adds OTEL for subagents only. |
 | `remeda` / `effect` / `neverthrow` | `remeda`'s `pipe` + `mergeDeep` is replaceable with `{...spread}` for the 4-layer config |
 | Full LSP integration | Tree-sitter WASM is already present and sufficient for 80% of navigation needs; full LSP is a separate project |
 | GraphQL client | No use case in core agent functionality |
 | Database persistence | In-memory session model is correct for a CLI tool; `.agent/sessions/*.json` handles persistence |
 | MCP server lifecycle (auto-restart) | Low signal/noise ratio; MCP failures are already non-fatal |
 | Multi-pane UI | Ink single-pane is correct for a terminal tool; complexity not justified |
+| Agent Teams (peer communication) | Claude Code's experimental Agent Teams feature costs 7× tokens; value/cost ratio unfavorable for a CLI tool at this stage |
+| A2A remote agent protocol | Google/Linux Foundation A2A (JSON-RPC 2.0) is for cross-organization agent calling; not needed at CLI scope |
 
 ---
 
-*Plan written: 2026-02-22 · Based on v0.1.25 codebase + OPENCODE_PATTERNS_ANALYSIS.md*
+---
+
+# Tier 6 — Production-Grade Multi-Agent Architecture
+
+> **Research basis**: Deep-dive analysis of Claude Code (Task tool, agent registry, worktree
+> isolation, OTEL, lifecycle hooks), Gemini CLI (SubAgentScope, DelegateToAgentTool, policy
+> engine, A2A protocol), and production multi-agent patterns (orchestrator-worker hierarchy,
+> context amnesia, token budget allocation, heterogeneous model routing).
+>
+> **Key insight**: The SubagentTool built in Sprint 29 is a solid v1. Tier 6 elevates it from
+> a one-shot stub into a production-grade orchestration system. The four pillars are:
+> **Registry** (named, configurable agents) → **Parallelism** (concurrent execution) →
+> **Isolation** (git worktrees for safe parallel writes) → **Observability** (lifecycle hooks,
+> span tracing, cost attribution).
+
+---
+
+## Critical Production Learnings (from Research)
+
+These findings from Claude Code and Gemini CLI directly shape the Tier 6 design decisions.
+
+### 1. Context Amnesia Problem
+A parent agent does **NOT** transmit its in-context knowledge to a subagent. Every subagent
+starts with a blank context window and must re-discover project state from disk. The parent
+**must** include all necessary context in the `prompt` field — the subagent cannot ask follow-up
+questions. This is the #1 failure mode in production subagent usage.
+
+**Implication**: `task_agent` prompts must be self-contained briefs, not continuation
+references. The Agent Manifest system (Sprint 30) adds `context:` inheritance patterns to help.
+
+### 2. Token Overhead Per Launch
+Each `AgentCoreV2` instantiation carries the full system prompt cost (~2–3k tokens for
+Pistachio, ~20k for Claude Code). Running 10 subagents simultaneously = 10× that overhead
+**before any real work begins**.
+
+**Implication**: Sprint 31's parallel tool cap defaults to **3 concurrent** (not 10).
+Sprint 34 adds lightweight "fast" subagents that use a focused mini-persona instead of
+the full prompt-builder output — cutting overhead by ~70%.
+
+### 3. Batch Semantics (Not Streaming Parallel)
+Claude Code's concurrent model is **batch-then-proceed**: all N subagents must complete before
+the parent synthesizes results. There is no dynamic work-stealing or progressive result
+integration. A single slow subagent blocks the batch.
+
+**Implication**: Sprint 31 implements `Promise.allSettled()` (not `Promise.all()`) so a
+failing subagent returns an error object rather than rejecting the whole batch.
+
+### 4. The Bag-of-Agents Anti-Pattern
+Running many generalist subagents on a single complex task is **worse** than a single focused
+agent. Each subagent introduces independent error probability. A 1.7% per-step error rate
+compounds to 63% failure on 100-step tasks across 10 subagents. **Specialization** is the
+answer: an Explore-type agent (read-only, small prompt) has far lower error rate than a
+general-purpose one for discovery tasks.
+
+**Implication**: Sprint 30's manifest supports `role: "explore" | "implement" | "review"` to
+enforce specialized behavior via system prompt injection, not just tool filtering.
+
+### 5. Stale Worktree GC
+Claude Code has a known bug (#26725): worktrees created during agent runs are not cleaned up
+on ungraceful exit (crash, Ctrl+C). Git branches checked out in a worktree cannot be deleted
+with `git branch -D` — must use `git worktree remove` + `git worktree prune`.
+
+**Implication**: Sprint 32 adds `pistachio worktrees clean` CLI command AND a session-start
+GC pass that prunes `.pistachio/worktrees/` of orphaned entries.
+
+### 6. Prompt Cache Optimization
+Claude Code achieves a ~92% prefix cache hit rate by keeping the system prompt static and
+large. **Adding or removing a tool invalidates the entire cache prefix**, dramatically
+increasing costs. Subagents should receive the same tool list as the parent (or a strict
+subset), never a dynamically altered set.
+
+**Implication**: Sprint 30's tool filtering uses allowlist-based static selection, not
+dynamic runtime construction — the filtered set is stable for cache purposes.
+
+---
+
+## Sprint 30: Agent Manifest + Named Subagent Types
+**Version**: v0.9.1 · **Effort**: Medium (2–3 days) · **Risk**: Low
+
+### Problem
+The current `task_agent` tool is a single generic agent. All subagents get the same model,
+the same max 10 steps, and the same full toolset (minus `task_agent`). There is no way to
+define a specialized "code reviewer" or "test runner" agent with different behavior.
+
+### Solution
+Implement a file-based **Agent Manifest** system: `.pistachio/agents/*.md` files define
+named agent types with per-agent configuration via YAML frontmatter. `SubagentTool` is
+updated to accept an optional `agent_name` parameter. An `AgentRegistry` class discovers
+and loads manifests at session start.
+
+### Agent Manifest Format (`.pistachio/agents/<name>.md`)
+```yaml
+---
+name: code-reviewer
+description: Reviews code changes for correctness, security, and style issues
+role: review
+model: fast          # "fast" | "smart" | "inherit" (default: inherit)
+maxTurns: 8
+tools: read_file, search_files, list_directory, get_symbol_definition, find_references
+persona: |
+  You are a senior code reviewer. Your job is to analyze code changes and report:
+  1. Correctness issues (bugs, logic errors)
+  2. Security vulnerabilities (injection, path traversal, insecure defaults)
+  3. Style violations against the project's conventions
+  Be concise. Use bullet points. Quote specific line numbers.
+---
+
+Additional system context can go here as markdown.
+It is appended to the persona above.
+```
+
+### Built-in Manifest Types
+| Role | Description | Tools | Model | MaxTurns |
+|------|-------------|-------|-------|---------|
+| `explore` | Read-only codebase search | read_file, search_files, list_directory, find_files | fast | 8 |
+| `implement` | Write/edit files and run tests | All (minus task_agent) | inherit | 15 |
+| `review` | Analyze code for issues | read_file, search_files, git_diff, git_log | fast | 8 |
+| `test` | Run and interpret test output | run_shell_command, read_file, search_files | fast | 8 |
+
+### `task_agent` Tool Update
+The `task_agent` tool gains an optional `agent_name` parameter:
+```
+{ description: string, prompt: string, agent_name?: string }
+```
+When `agent_name` is provided, the registry is consulted for the manifest; the manifest's
+`model`, `maxTurns`, `tools`, and `persona` override the defaults.
+
+### AgentRegistry Class
+```typescript
+// src/core/agent-registry.ts
+export interface AgentManifest {
+  name: string;
+  description: string;
+  role?: 'explore' | 'implement' | 'review' | 'test';
+  model?: 'fast' | 'smart' | 'inherit';
+  maxTurns?: number;
+  tools?: string[];          // allowlist — tool names from parent ToolSet
+  disallowedTools?: string[]; // denylist — mutually exclusive with tools
+  persona?: string;
+}
+
+export class AgentRegistry {
+  constructor(private cwd: string) {}
+  async load(): Promise<Map<string, AgentManifest>> { ... }
+  // Scans .pistachio/agents/*.md + built-in defaults
+}
+```
+
+### Files
+| Action | File | Notes |
+|--------|------|-------|
+| CREATE | `src/core/agent-registry.ts` | Manifest loader + built-in types |
+| MODIFY | `src/tools/subagent.ts` | Accept `agent_name`; consult registry for config |
+| MODIFY | `src/cli.ts` | Pass `AgentRegistry` to `SubagentTool` constructor |
+| CREATE | `src/core/__tests__/agent-registry.test.ts` | Frontmatter parsing, tool filtering tests |
+| ADD | `pistachio agents` CLI command | Lists discovered agents (`cli.ts`) |
+
+### Test Coverage
+- Frontmatter parsing: YAML fields correctly populate `AgentManifest`
+- Tool allowlist filtering: only listed tools pass through
+- Tool denylist filtering: excluded tools are removed
+- Built-in `explore` manifest: correct tool set and `fast` model flag
+- `agent_name` resolution: known name returns manifest; unknown name throws
+- Missing `.pistachio/agents/` directory: registry returns built-ins only
+
+---
+
+## Sprint 31: Parallel Subagent Execution
+**Version**: v0.9.2 · **Effort**: Medium (2 days) · **Risk**: Medium
+
+### Problem
+The current `task_agent` tool executes one subagent at a time. Coding workflows frequently
+need **concurrent** exploration: "search for all usages of X" + "read the test suite" +
+"check recent git history" should run simultaneously. Sequential execution is 3× slower.
+
+### Solution
+Add a new `task_agents_parallel` tool that accepts an array of `{ description, prompt,
+agent_name? }` tasks and executes them concurrently, with a configurable concurrency cap
+(default: 3). Uses `Promise.allSettled()` — a failing subagent returns an error result
+instead of rejecting the entire batch.
+
+### tool: `task_agents_parallel`
+```
+Parameters:
+  tasks: Array<{ description: string, prompt: string, agent_name?: string }>
+  max_concurrent?: number  (default: 3, max: 5)
+
+Returns:
+  Array<{ description: string, result: string, status: "ok" | "error", duration_ms: number }>
+```
+
+### Concurrency Limiting (Semaphore Pattern)
+```typescript
+// src/tools/parallel-subagent.ts
+async function runWithConcurrency<T>(
+  tasks: (() => Promise<T>)[],
+  limit: number,
+): Promise<PromiseSettledResult<T>[]> {
+  const semaphore = new Semaphore(limit);
+  return Promise.allSettled(tasks.map(t => semaphore.run(t)));
+}
+```
+
+### Result Format
+Each completed task returns a structured result in the parent context:
+```
+Task 1 [explore-auth] (1.2s): Found AuthService in src/auth/service.ts:45.
+  Uses JWT with HS256; no refresh token logic found.
+
+Task 2 [read-tests] (0.8s): 12 auth tests in src/auth/__tests__/service.test.ts.
+  All passing. Covers login, logout, token validation.
+
+Task 3 [git-history] (ERROR): git_log failed — not a git repository.
+```
+
+### Batch Semantics
+All tasks in a single `task_agents_parallel` call are a synchronous batch. The parent
+receives all results (including errors) only after **all** tasks in the batch complete.
+A slow or failing subagent does not block others from running.
+
+### Status Bar Integration
+During parallel execution, the status bar shows: `⟳ 3 agents running` instead of the
+spinner. Each completion decrements the counter. The final result renders as a collapsible
+block in the chat history.
+
+### Files
+| Action | File | Notes |
+|--------|------|-------|
+| CREATE | `src/tools/parallel-subagent.ts` | `ParallelSubagentTool` + `Semaphore` class |
+| MODIFY | `src/cli.ts` | Register `ParallelSubagentTool`; pass lazy `aiToolsRef` |
+| MODIFY | `src/core/prompt-builder.ts` | Add `task_agents_parallel` row to Tool Selection Guide |
+| MODIFY | `src/ui/App.tsx` | Active subagent count in status line during batch execution |
+| CREATE | `src/tools/__tests__/parallel-subagent.test.ts` | Tests |
+
+### Test Coverage
+- All tasks complete: returns array of `{ status: "ok", result }` items
+- One task fails: failing task returns `{ status: "error" }`; others succeed
+- `max_concurrent=1`: tasks run sequentially (same result, no concurrency)
+- Concurrency cap: never exceeds `max_concurrent` simultaneous runs (semaphore test)
+- `task_agents_parallel` is excluded from subagent toolsets (recursion prevention)
+- Empty tasks array: returns empty array immediately
+
+---
+
+## Sprint 32: Git Worktree Isolation for Parallel Agents
+**Version**: v0.9.3 · **Effort**: High (3 days) · **Risk**: High
+
+### Problem
+Multiple `task_agent` instances that write files will conflict if they edit the same file
+concurrently. There is no isolation between a parent's working tree and a subagent's
+file edits. The parent cannot run "implement feature A" and "implement feature B" in
+parallel without file-level collisions.
+
+### Solution
+Add `isolation: "worktree"` as an optional parameter to `task_agent` and
+`task_agents_parallel`. When set, each subagent gets its own git worktree, scoped to
+`.pistachio/worktrees/<name>/`, on a fresh branch. The subagent's working directory
+is the worktree root. On completion, the parent receives both the text result and the
+worktree path (so it can inspect, diff, or merge changes).
+
+Also implement a `pistachio worktrees` CLI command for worktree lifecycle management,
+and a session-start GC pass to prune orphaned worktrees.
+
+### Worktree Lifecycle
+```
+task_agent(isolation: "worktree", ...)
+  1. WorktreeManager.create("pistachio-<uuid>")
+       git worktree add .pistachio/worktrees/<name> -b wt/<name>
+  2. SubagentTool runs with cwd = worktree path
+  3. On success:
+       result = { text, worktreePath, branch, hasChanges }
+       if !hasChanges → git worktree remove (auto-cleanup)
+       if hasChanges  → keep; return worktreePath in result
+  4. On error:
+       log worktreePath; mark as orphaned; GC will clean at next session start
+```
+
+### WorktreeManager Class
+```typescript
+// src/worktrees/worktree-manager.ts
+export class WorktreeManager {
+  constructor(private repoRoot: string) {}
+
+  async create(name: string): Promise<{ path: string; branch: string }> { ... }
+  async hasChanges(worktreePath: string): Promise<boolean> { ... }
+  async remove(worktreePath: string): Promise<void> { ... }
+  async pruneOrphaned(): Promise<string[]> { ... }
+  // Returns list of removed worktrees for logging
+  async list(): Promise<WorktreeInfo[]> { ... }
+}
+```
+
+### `task_agent` Parameter Extension
+```
+isolation?: "worktree"    (default: undefined = shared filesystem)
+```
+When `isolation: "worktree"`:
+- Subagent receives cwd = worktree path (not parent cwd)
+- Subagent prompt is prefixed with: "You are working in an isolated copy of the repository at <path>. Make all changes relative to this directory."
+- Result includes worktree path if changes were made
+
+### `pistachio worktrees` CLI Command
+```
+pistachio worktrees list     → show active worktrees (path, branch, last-modified, status)
+pistachio worktrees clean    → remove all orphaned worktrees
+pistachio worktrees remove <name>  → remove specific worktree + prune branch
+```
+
+### Session-Start GC
+At `ContextManager.loadContext()` time, `WorktreeManager.pruneOrphaned()` runs if
+`.pistachio/worktrees/` exists. Orphaned = present in the filesystem but NOT in
+`git worktree list` output. Logged at INFO level.
+
+### Parallel Worktree Pattern
+```typescript
+// task_agents_parallel with isolation:
+tasks: [
+  { description: "implement feature A", prompt: "...", isolation: "worktree" },
+  { description: "implement feature B", prompt: "...", isolation: "worktree" },
+]
+// Each subagent writes to its own branch. No file conflicts possible.
+// Parent receives: [{ result, worktreePath: ".pistachio/worktrees/wt-abc123" }, ...]
+// Parent can: diff, cherry-pick, or prompt user to merge
+```
+
+### Files
+| Action | File | Notes |
+|--------|------|-------|
+| CREATE | `src/worktrees/worktree-manager.ts` | WorktreeManager class + orphan detection |
+| MODIFY | `src/tools/subagent.ts` | Accept `isolation?: "worktree"`; delegate to WorktreeManager |
+| MODIFY | `src/tools/parallel-subagent.ts` | Pass `isolation` to each SubagentTool.execute() |
+| MODIFY | `src/core/context-manager.ts` | Session-start GC: pruneOrphaned() call |
+| MODIFY | `src/cli.ts` | `pistachio worktrees` command group |
+| CREATE | `src/worktrees/__tests__/worktree-manager.test.ts` | Tests (mock git commands) |
+
+### Test Coverage (all using mocked `run_shell_command`)
+- `create()`: runs correct `git worktree add` invocation; returns correct path
+- `hasChanges()`: returns `true` when `git status` shows modifications; `false` when clean
+- `remove()`: calls `git worktree remove` then `git branch -D`
+- `pruneOrphaned()`: removes entries present in filesystem but absent from `git worktree list`
+- Session-start GC: `pruneOrphaned()` called once during context load when dir exists
+- Isolation parameter end-to-end: SubagentTool passes worktree cwd correctly
+- No git repo: `create()` throws `WorktreeNotSupportedError` gracefully
+
+---
+
+## Sprint 33: Subagent Lifecycle Hooks + Structured Telemetry
+**Version**: v0.9.4 · **Effort**: Medium (2–3 days) · **Risk**: Low
+
+### Problem
+There is no observability into what subagents do. The parent sees a single opaque result
+string. There is no way to:
+- Know when a subagent started/finished
+- See how many tokens it consumed
+- Attribute cost to individual agent roles
+- Fire shell hooks on subagent lifecycle events (e.g., inject context, notify on completion)
+
+### Solution
+Extend `HookRunner` with two new lifecycle events: `SubagentStart` and `SubagentStop`.
+Add structured telemetry emission per subagent invocation: `agent_id`, `agent_type`,
+`duration_ms`, `input_tokens`, `output_tokens`, `estimated_cost_usd`, `status`.
+
+Optionally emit an OpenTelemetry span per subagent invocation via `PISTACHIO_OTEL_ENDPOINT`
+(environment variable). This is lightweight: uses the `@opentelemetry/api` package only
+(~50kb), with no SDK, no exporter dependencies. The span is emitted via raw OTLP HTTP
+POST if the endpoint is configured.
+
+### New Hook Events
+```
+SubagentStart   { agent_id, agent_type, agent_name?, description }
+SubagentStop    { agent_id, agent_type, agent_name?, status: "ok"|"error",
+                  duration_ms, input_tokens, output_tokens, cost_usd }
+```
+
+These fire inside `SubagentTool.execute()` and `ParallelSubagentTool.execute()`.
+Existing shell hooks in `.pistachio/hooks.json` can subscribe:
+
+```json
+{
+  "SubagentStart": "echo 'Agent $PISTACHIO_AGENT_ID started: $PISTACHIO_AGENT_NAME'",
+  "SubagentStop":  "node ./scripts/cost-logger.js"
+}
+```
+
+### Telemetry Record
+`session.ts` is extended to track per-subagent usage:
+
+```typescript
+export interface AgentSpan {
+  agent_id:      string;
+  agent_type:    string;        // "task_agent" | "task_agents_parallel" | manifest name
+  description:   string;
+  start_ms:      number;
+  end_ms:        number;
+  duration_ms:   number;
+  input_tokens:  number;
+  output_tokens: number;
+  cost_usd:      number;
+  status:        'ok' | 'error';
+  error?:        string;
+}
+
+// session.spans: AgentSpan[] — appended on SubagentStop
+// session.getSubagentCost(): number — sum of all agent spans
+```
+
+### OTEL Span Export (Optional)
+If `PISTACHIO_OTEL_ENDPOINT` is set, each `AgentSpan` is emitted as a minimal OTLP span:
+```
+POST ${PISTACHIO_OTEL_ENDPOINT}/v1/traces
+Content-Type: application/json
+{
+  "resourceSpans": [{
+    "resource": { "attributes": [{ "key": "service.name", "value": { "stringValue": "pistachio" } }] },
+    "scopeSpans": [{
+      "spans": [{ "traceId": ..., "spanId": ..., "name": "pistachio.subagent",
+                  "startTimeUnixNano": ..., "endTimeUnixNano": ...,
+                  "attributes": [ agent_id, agent_type, tokens, cost, status ] }]
+    }]
+  }]
+}
+```
+No `@opentelemetry/*` SDK packages required — plain `fetch()` POST. Zero startup cost if
+endpoint is not configured.
+
+### Status Bar: Active Subagent Count
+The Ink status bar shows `  ⟳ 2 agents` while subagents are running, and `  ✔ last: 0.03`
+(cost of most recent agent batch) when idle.
+
+### Files
+| Action | File | Notes |
+|--------|------|-------|
+| MODIFY | `src/hooks/hook-runner.ts` | `SubagentStart` / `SubagentStop` events |
+| MODIFY | `src/core/session.ts` | `AgentSpan` type; `spans[]` array; `getSubagentCost()` |
+| MODIFY | `src/tools/subagent.ts` | Fire SubagentStart/Stop; record span |
+| MODIFY | `src/tools/parallel-subagent.ts` | Fire SubagentStart/Stop per task |
+| CREATE | `src/telemetry/otel-emitter.ts` | Optional OTLP span export |
+| MODIFY | `src/ui/App.tsx` | Active subagent counter in status bar |
+| CREATE | `src/core/__tests__/session-spans.test.ts` | AgentSpan accumulation tests |
+
+### Test Coverage
+- `SubagentStart` hook fires before `subAgent.chat()` call
+- `SubagentStop` hook fires after completion with correct duration + tokens
+- `session.spans` accumulates across multiple subagent calls
+- `session.getSubagentCost()` sums correctly
+- OTEL emitter: correct OTLP payload structure (mock fetch)
+- OTEL disabled when `PISTACHIO_OTEL_ENDPOINT` not set (no fetch calls)
+- Error case: `SubagentStop` fires with `status: "error"` when chat throws
+
+---
+
+## Sprint 34: Heterogeneous Model Routing + Token Budget Control
+**Version**: v0.9.5 · **Effort**: High (3 days) · **Risk**: High
+
+### Problem
+Every subagent currently uses the same model as the parent. A code review or search task
+that takes 5 turns does not need Opus — it should use Haiku. There is no way to cap the
+total cost of an agent tree, leading to the "cost explosion" scenario documented in
+production systems (887k tokens/minute with 10 parallel subagents).
+
+### Solution
+Implement **heterogeneous model routing** via the Agent Manifest's `model` field and two
+new config keys (`fastModel`, `smartModel`). Add a `tokenBudget` parameter to `task_agent`
+and `task_agents_parallel` that bounds subagent cost via dynamic `maxSteps` calculation.
+Add a session-level `maxSubagentCost` config that causes the parent to refuse to spawn
+additional subagents once the budget is exceeded.
+
+### Config Keys
+```
+config set fastModel  claude-haiku-4-5-20251001
+config set smartModel claude-opus-4-6
+```
+
+Agent manifest `model: "fast"` → resolves to `config.get('fastModel')`.
+Agent manifest `model: "smart"` → resolves to `config.get('smartModel')`.
+Agent manifest `model: "inherit"` (default) → same model as parent.
+
+### Model Resolution in AgentRegistry
+```typescript
+// src/core/agent-registry.ts
+resolveModel(manifest: AgentManifest, parentModel: LanguageModel): LanguageModel {
+  if (!manifest.model || manifest.model === 'inherit') return parentModel;
+  const modelId = manifest.model === 'fast'
+    ? config.get('fastModel')
+    : config.get('smartModel');
+  if (!modelId) return parentModel;
+  return createModel({ provider: parentModel.provider, model: modelId });
+}
+```
+
+### Token Budget Parameter
+```
+task_agent(tokenBudget?: number)
+task_agents_parallel(tokenBudget?: number)
+```
+
+`tokenBudget` is a rough token count ceiling. The tool converts it to a `maxSteps`
+estimate using a heuristic: average tokens per step = 500 (input) + 300 (output). So
+`tokenBudget: 10000` → `maxSteps: ceil(10000 / 800) = 13`. This is not exact, but provides
+a meaningful circuit breaker for runaway subagents.
+
+```typescript
+function budgetToMaxSteps(budget: number): number {
+  const AVG_TOKENS_PER_STEP = 800;
+  return Math.max(1, Math.ceil(budget / AVG_TOKENS_PER_STEP));
+}
+```
+
+### Session-Level Budget Guard
+```
+config set maxSubagentCost 0.50   (USD — default: unlimited)
+```
+
+Before spawning a new subagent, `SubagentTool.execute()` checks:
+```typescript
+if (maxBudget > 0 && session.getSubagentCost() >= maxBudget) {
+  throw new Error(`Subagent budget exceeded: ${session.getSubagentCost().toFixed(4)} USD ≥ ${maxBudget} USD limit`);
+}
+```
+The parent receives this as a tool error and can decide to proceed without spawning further
+agents or report the budget limit to the user.
+
+### Focused System Prompt Optimization
+When a subagent uses `model: "fast"` (Haiku-class), the full 2–3k token system prompt is
+replaced with a **minimal focused persona**:
+
+```
+You are a focused subagent. Use your tools to complete the task below.
+Do not explain your reasoning. Return only the result.
+Tools available: [comma-separated list]
+```
+
+This cuts the per-invocation token overhead by ~70% for Haiku-class subagents, making
+explore/review/test subagents dramatically cheaper.
+
+### Cost Attribution Display
+The `/cost` slash command (or `pistachio cost` subcommand) shows a breakdown:
+
+```
+Session cost breakdown:
+  Main session:    ~$0.12  (850 in / 340 out tokens)
+  Subagents:       ~$0.04
+    └ code-reviewer (×2):  ~$0.01
+    └ explore (×5):        ~$0.02
+    └ test-runner (×1):    ~$0.01
+  Total:           ~$0.16
+```
+
+### Files
+| Action | File | Notes |
+|--------|------|-------|
+| MODIFY | `src/core/agent-registry.ts` | `resolveModel()` with fast/smart/inherit |
+| MODIFY | `src/tools/subagent.ts` | Accept `tokenBudget`; budget guard check |
+| MODIFY | `src/tools/parallel-subagent.ts` | Pass `tokenBudget` per task |
+| MODIFY | `src/core/config.ts` | Add `fastModel`, `smartModel`, `maxSubagentCost` keys |
+| MODIFY | `src/core/session.ts` | Focused prompt selection for fast-model agents |
+| MODIFY | `src/core/slash-commands.ts` | `/cost` command with per-agent breakdown |
+| CREATE | `src/core/__tests__/model-routing.test.ts` | Model resolution tests |
+
+### Test Coverage
+- `model: "fast"` resolves to `config.fastModel` when set
+- `model: "fast"` falls back to parent model when `fastModel` not configured
+- `tokenBudget: 2400` → `maxSteps: 3` (via heuristic formula)
+- Budget guard: throws when `session.getSubagentCost() >= maxSubagentCost`
+- Budget guard: does NOT throw when `maxSubagentCost` is 0 (unlimited)
+- Focused prompt: fast-model agents receive minimal persona (not full prompt-builder output)
+- `/cost` slash command output includes per-agent-type breakdown
+
+---
+
+## Tier 6 — Architecture Overview
+
+```
+┌───────────────────────────────────────────────────────────────────┐
+│                   Parent AgentCoreV2                               │
+│  model: smart (Opus/Sonnet)                                         │
+│  tools: 27 core tools                                               │
+│  session: spans[], subagentCost, maxSubagentCost guard              │
+│                                                                     │
+│  ┌─────────────────────────────────────────────────────────────┐   │
+│  │  task_agents_parallel([                                      │   │
+│  │    { name:"explore", isolation:"worktree" },   ← Haiku      │   │
+│  │    { name:"code-reviewer" },                   ← Haiku      │   │
+│  │    { name:"implement", isolation:"worktree" }, ← Sonnet     │   │
+│  │  ], max_concurrent: 3)                                       │   │
+│  └──────┬──────────────────┬─────────────────────┬─────────────┘   │
+└─────────│──────────────────│─────────────────────│─────────────────┘
+          │                  │                     │
+  HookRunner.fire(SubagentStart × 3)               │
+          │                  │                     │
+          ▼                  ▼                     ▼
+ ┌──────────────┐  ┌──────────────┐  ┌──────────────────────────┐
+ │  explore     │  │ code-reviewer│  │  implement               │
+ │  subagent    │  │  subagent    │  │  subagent                │
+ │              │  │              │  │                          │
+ │  model:Haiku │  │  model:Haiku │  │  model:Sonnet            │
+ │  maxTurns:8  │  │  maxTurns:8  │  │  maxTurns:15             │
+ │  tools:      │  │  tools:      │  │  tools: all              │
+ │  read-only   │  │  read+diff   │  │  (minus task_agent)      │
+ │              │  │              │  │                          │
+ │  .pistachio/ │  │  shared cwd  │  │  .pistachio/             │
+ │  worktrees/  │  │              │  │  worktrees/              │
+ │  wt-abc123/  │  │              │  │  wt-def456/              │
+ └──────┬───────┘  └──────┬───────┘  └───────────┬──────────────┘
+        │                 │                       │
+  Promise.allSettled() ─────────────────────────────
+        │
+        ▼
+ HookRunner.fire(SubagentStop × 3)
+ session.spans.push(AgentSpan × 3)
+ OTEL emit (if PISTACHIO_OTEL_ENDPOINT set)
+        │
+        ▼
+ Results array → parent context
+ [{ result, worktreePath? }, ...]
+```
+
+---
+
+## What Is NOT in Tier 6
+
+| Item | Reason |
+|------|--------|
+| Agent Teams (peer communication) | Claude Code's Agent Teams costs 7× tokens, requires complex inbox file protocol. Value/cost ratio unfavorable for a CLI tool. |
+| A2A remote agent protocol | For cross-organization agent calling. Not relevant to a local CLI tool. |
+| Subagent context inheritance | Parent-to-subagent context passing requires explicit briefing. Auto-inheritance leaks irrelevant history and hurts cache hit rate. |
+| Built-in retry loop in SubagentTool | Retry logic belongs in the parent orchestrator's reasoning, not in the tool implementation. The parent model decides retry strategy. |
+| Token streaming between parent/subagent | Subagents are fire-and-forget; streaming their output to the parent violates the context isolation contract. |
+| Dynamic work-stealing queue | Batch semantics (all-or-nothing) are simpler and more predictable than streaming parallel completion. Claude Code uses batch semantics. |
+| Full OpenTelemetry SDK | `@opentelemetry/api` alone is sufficient. The full SDK (10+ packages, ~2MB) is not justified for a CLI tool. |
+
+---
+
+*Tier 6 plan written: 2026-02-22 · Based on deep analysis of Claude Code Task tool (14 lifecycle issues, 8 architecture patterns), Gemini CLI SubAgentScope/DelegateToAgentTool/policy engine, and production multi-agent patterns synthesis (orchestrator-worker hierarchy, BATS token budgeting, blackboard memory, A2A vs MCP protocol stack).*
