@@ -186,19 +186,35 @@ async function resolveCallContext(
 }
 
 /**
- * Build an onStepFinish callback that tracks loop detection and step count.
- * Returns the callback plus getters so the caller can read final state.
- * Extracted to eliminate the duplication between generate() and stream().
+ * Output-aware loop detection.
+ *
+ * Inspired by OpenCode (3 consecutive identical calls → user prompt) and
+ * Gemini CLI (heuristic + LLM-based verification, output-diff comparison).
+ *
+ * Key insight: running `typecheck` three times is only a loop if the OUTPUT
+ * is the same each time. If error counts are decreasing, the agent is
+ * making progress — not stuck.
+ *
+ * Algorithm:
+ *   1. Track input signature (tool name + args) AND output signature (tool results)
+ *   2. Only flag as loop when BOTH input AND output match for 3+ consecutive steps
+ *   3. If inputs match but outputs differ → progress, not a loop
+ *   4. Non-tool steps (text-only) reset the consecutive counter
  */
 function makeStepHandler(turn: number) {
-  const seenSignatures = new Set<string>();
+  let lastInputSig = '';
+  let lastOutputSig = '';
+  let consecutiveCount = 0;
   let loopDetected = false;
   let stepCount = 0;
 
-  function onStepFinish({ toolCalls }: { toolCalls?: any[] }) {
+  function onStepFinish({ toolCalls, toolResults }: { toolCalls?: any[]; toolResults?: any[] }) {
     stepCount++;
     if (!toolCalls || toolCalls.length === 0) {
       logger.debug(`[Turn ${turn} / Step ${stepCount}] No tool calls — generating final response`);
+      lastInputSig = '';
+      lastOutputSig = '';
+      consecutiveCount = 0;
       return;
     }
 
@@ -210,14 +226,43 @@ function makeStepHandler(turn: number) {
       .join(', ');
     logger.info(`[Turn ${turn} / Step ${stepCount}] Tool calls: ${callSummary}`);
 
-    const sig = JSON.stringify(toolCalls.map((tc: any) => [tc.toolName, tc.input ?? tc.args]));
-    if (seenSignatures.has(sig)) {
-      loopDetected = true;
-      logger.warn(
-        `[Turn ${turn} / Step ${stepCount}] Loop detected — repeated signature: ${sig.slice(0, 120)}`,
-      );
+    // Build input signature (tool names + arguments)
+    const inputSig = JSON.stringify(toolCalls.map((tc: any) => [tc.toolName, tc.input ?? tc.args]));
+
+    // Build output signature (tool results, truncated for comparison)
+    // AI SDK v6 passes toolResults alongside toolCalls in onStepFinish
+    const outputSig = toolResults && toolResults.length > 0
+      ? JSON.stringify(toolResults.map((tr: any) => {
+          const result = tr.result ?? tr.output ?? '';
+          // Truncate to 500 chars for comparison — enough to detect different errors
+          const str = typeof result === 'string' ? result : JSON.stringify(result);
+          return str.slice(0, 500);
+        }))
+      : '';
+
+    // Compare both input AND output signatures
+    if (inputSig === lastInputSig && outputSig === lastOutputSig) {
+      consecutiveCount++;
+      if (consecutiveCount >= 3) {
+        loopDetected = true;
+        logger.warn(
+          `[Turn ${turn} / Step ${stepCount}] Loop detected — ${consecutiveCount} consecutive identical calls with same output: ${inputSig.slice(0, 120)}`,
+        );
+      } else {
+        logger.debug(
+          `[Turn ${turn} / Step ${stepCount}] Repeated call (${consecutiveCount}/3): ${inputSig.slice(0, 80)}`,
+        );
+      }
+    } else {
+      if (inputSig === lastInputSig && outputSig !== lastOutputSig) {
+        logger.debug(
+          `[Turn ${turn} / Step ${stepCount}] Same tool call but output changed — progress detected`,
+        );
+      }
+      lastInputSig = inputSig;
+      lastOutputSig = outputSig;
+      consecutiveCount = 1;
     }
-    seenSignatures.add(sig);
   }
 
   return {
@@ -344,9 +389,18 @@ export namespace LLMStream {
       }
     }
 
-    if (result.finishReason === 'length' || loopDetected) {
+    // Detect when the agent was stopped mid-progress:
+    // - finishReason 'length' = token limit hit
+    // - finishReason 'tool-calls' at maxSteps = model wanted more steps but was capped
+    // - loopDetected = 3+ consecutive identical tool calls
+    const stoppedMidProgress =
+      result.finishReason === 'length' ||
+      (result.finishReason === 'tool-calls' && stepCount >= input.maxSteps) ||
+      loopDetected;
+
+    if (stoppedMidProgress) {
       logger.warn(
-        `[Turn ${input.turn}] Max steps reached — finishReason: ${result.finishReason}, loopDetected: ${loopDetected}`,
+        `[Turn ${input.turn}] Max steps reached — finishReason: ${result.finishReason}, steps: ${stepCount}/${input.maxSteps}, loopDetected: ${loopDetected}`,
       );
       input.onMaxStepsReached?.();
     }
@@ -435,9 +489,14 @@ export namespace LLMStream {
       `[Turn ${input.turn}] LLMStream.stream done — finishReason: ${finishReason}, steps: ${stepCount}, tokens: ${streamUsage?.inputTokens ?? 0}in/${streamUsage?.outputTokens ?? 0}out`,
     );
 
-    if (finishReason === 'length' || loopDetected) {
+    const stoppedMidProgress =
+      finishReason === 'length' ||
+      (finishReason === 'tool-calls' && stepCount >= input.maxSteps) ||
+      loopDetected;
+
+    if (stoppedMidProgress) {
       logger.warn(
-        `[Turn ${input.turn}] Max steps reached — finishReason: ${finishReason}, loopDetected: ${loopDetected}`,
+        `[Turn ${input.turn}] Max steps reached — finishReason: ${finishReason}, steps: ${stepCount}/${input.maxSteps}, loopDetected: ${loopDetected}`,
       );
       input.onMaxStepsReached?.();
     }
