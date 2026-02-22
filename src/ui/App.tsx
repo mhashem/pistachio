@@ -4,10 +4,14 @@ import { Box, Static, Text, useApp, useInput } from 'ink';
 import { Spinner } from '@inkjs/ui';
 import { Banner } from './Banner.js';
 import { theme } from './theme.js';
-import { ToolCallBlock } from './ToolCallBlock.js';
 import { TaskTracker } from './TaskTracker.js';
 import { StatusBar } from './StatusBar.js';
-import { getArgSummary } from './toolHelpers.js';
+import { getArgSummary, getToolCategory } from './toolHelpers.js';
+import { BashBlock } from './BashBlock.js';
+import { UpdateBlock } from './UpdateBlock.js';
+import { ReadBlock } from './ReadBlock.js';
+import { GenericToolBlock } from './GenericToolBlock.js';
+import { AgentMessage } from './AgentMessage.js';
 import {
   expandMentions,
   formatErrorMessage,
@@ -26,6 +30,8 @@ import { Onboarding } from './Onboarding.js';
 import { AgentCoreV2, COMPACTION_WARN_PCT } from '../core/agent.js';
 import type { SpinnerFns } from '../tools/ai-sdk-adapter.js';
 import type { SnapshotManager } from '../snapshots/snapshot-manager.js';
+import type { CustomCommand } from '../core/command-loader.js';
+import { expandCommandTemplate } from '../core/command-loader.js';
 import chalk from 'chalk';
 import figures from 'figures';
 import TerminalRenderer from 'marked-terminal';
@@ -82,6 +88,8 @@ interface AppState {
   autoApprove: boolean;            // set by "Yes, allow all" in HITL dialog
   /** Cumulative session cost string, e.g. "~$0.0042". Empty when unknown. */
   sessionCostStr: string;
+  /** Sprint 35: Plan mode — read-only exploration */
+  planMode: boolean;
 }
 
 type Action =
@@ -105,7 +113,8 @@ type Action =
   | { type: 'SET_ERROR'; message: string; isAuth: boolean }
   | { type: 'CLEAR_ERROR' }
   | { type: 'TOGGLE_TASK_TRACKER' }
-  | { type: 'SET_AUTO_APPROVE' };
+  | { type: 'SET_AUTO_APPROVE' }
+  | { type: 'TOGGLE_PLAN_MODE' };
 
 function reducer(state: AppState, action: Action): AppState {
   switch (action.type) {
@@ -225,6 +234,8 @@ function reducer(state: AppState, action: Action): AppState {
       return { ...state, showTaskTracker: !state.showTaskTracker };
     case 'SET_AUTO_APPROVE':
       return { ...state, autoApprove: true };
+    case 'TOGGLE_PLAN_MODE':
+      return { ...state, planMode: !state.planMode };
     default:
       return state;
   }
@@ -242,6 +253,7 @@ const initialState: AppState = {
   showTaskTracker: false,
   autoApprove: false,
   sessionCostStr: '',
+  planMode: false,
 };
 
 // ---------------------------------------------------------------------------
@@ -258,6 +270,7 @@ interface AppProps {
   clarificationFns: ClarificationFns;
   snapshotManager?: SnapshotManager;
   showOnboarding?: boolean;
+  customCommands?: CustomCommand[];
 }
 
 // ---------------------------------------------------------------------------
@@ -278,6 +291,20 @@ interface StaticItem {
 
 // getArgSummary and getToolLabel are imported from ./toolHelpers.js
 
+/** Routes a completed tool status entry to its specialized block component. */
+const renderToolBlock = (entry: ToolStatusEntry, key: string): React.ReactElement => {
+  switch (getToolCategory(entry.name)) {
+    case 'bash':
+      return <BashBlock key={key} toolStatus={entry} />;
+    case 'edit':
+      return <UpdateBlock key={key} toolStatus={entry} />;
+    case 'read':
+      return <ReadBlock key={key} toolStatus={entry} />;
+    default:
+      return <GenericToolBlock key={key} toolStatus={entry} />;
+  }
+};
+
 // ---------------------------------------------------------------------------
 // App
 // ---------------------------------------------------------------------------
@@ -292,6 +319,7 @@ export const App: React.FC<AppProps> = ({
   clarificationFns,
   snapshotManager,
   showOnboarding,
+  customCommands = [],
 }) => {
   const { exit } = useApp();
   const [state, dispatch] = useReducer(reducer, initialState);
@@ -362,9 +390,9 @@ export const App: React.FC<AppProps> = ({
     toolStatusFns.onStart = (name: string, args?: any) => {
       dispatch({ type: 'TOOL_STATUS', entry: { name, args, status: 'running' } });
     };
-    toolStatusFns.onEnd = (name: string, success: boolean, errorMessage?: string, output?: string) => {
+    toolStatusFns.onEnd = (name: string, success: boolean, errorMessage?: string, output?: string, extra?: Record<string, any>) => {
       const entry: ToolStatusEntry = success
-        ? { name, status: 'success', output }
+        ? { name, status: 'success', output, ...extra }
         : { name, status: 'error', errorMessage };
 
       dispatch({ type: 'TOOL_STATUS', entry });
@@ -571,7 +599,88 @@ export const App: React.FC<AppProps> = ({
         return;
       }
 
+      // Sprint 35: Toggle plan mode
+      if (lower === '/plan') {
+        dispatch({ type: 'TOGGLE_PLAN_MODE' });
+        const newMode = !state.planMode;
+        setStaticItems((prev) => [
+          ...prev,
+          {
+            id: `plan-${Date.now()}`,
+            type: 'user' as const,
+            content: newMode
+              ? chalk.yellow(`\n  ${figures.arrowRight} Plan mode ON — read-only exploration, file modifications blocked\n`)
+              : chalk.green(`\n  ${figures.arrowRight} Plan mode OFF — full agent capabilities restored\n`),
+          },
+        ]);
+        return;
+      }
+
       // TODO: /export, /resume, /settings, /clear — Phase 4
+
+      // Sprint 34: Handle custom slash commands
+      if (trimmed.startsWith('/')) {
+        const spaceIdx = trimmed.indexOf(' ');
+        const cmdName = spaceIdx !== -1 ? trimmed.slice(0, spaceIdx) : trimmed;
+        const cmdArgs = spaceIdx !== -1 ? trimmed.slice(spaceIdx + 1).trim() : '';
+        const customCmd = customCommands.find((c) => c.name === cmdName);
+        if (customCmd) {
+          // Expand template and submit as a user message to the agent
+          const expandedPrompt = expandCommandTemplate(customCmd.template, cmdArgs);
+          // Fall through to process as regular user message
+          // by replacing `trimmed` in the closure below
+          const finalInput = expandedPrompt;
+          ctrlCCount.current = 0;
+          turnCounter.current++;
+          const turnId = turnCounter.current;
+          dispatch({ type: 'ADD_USER_MESSAGE', content: trimmed });
+          setStaticItems((prev) => [
+            ...prev,
+            {
+              id: `user-${turnId}`,
+              type: 'user',
+              content:
+                '\n' +
+                chalk.dim('  ' + '─'.repeat(Math.max((process.stdout.columns || 80) - 4, 20))) +
+                '\n' +
+                chalk.green.bold(`  ${theme.icons.user} `) +
+                trimmed +
+                '\n',
+            },
+          ]);
+          dispatch({ type: 'START_RUN' });
+          snapshotManager?.startTurn();
+          const startTime = Date.now();
+          let fullResponse = '';
+          try {
+            if (state.planMode) {
+              fullResponse = await agent.chat(`[PLAN MODE — read-only exploration, do NOT modify files]\n${finalInput}`);
+            } else if (isStreaming) {
+              const stream = agent.streamChat(finalInput);
+              for await (const chunk of stream) {
+                fullResponse += chunk;
+                dispatch({ type: 'STREAM_CHUNK', chunk });
+              }
+            } else {
+              fullResponse = await agent.chat(finalInput);
+            }
+          } catch (error: unknown) {
+            logError(error, 'Chat');
+            dispatch({ type: 'SET_ERROR', message: formatErrorMessage(error), isAuth: isAuthError(error) });
+            return;
+          }
+          const elapsed = ((Date.now() - startTime) / 1000).toFixed(1);
+          if (fullResponse) {
+            setStaticItems((prev) => [
+              ...prev,
+              { id: `assistant-${turnId}`, type: 'assistant', content: fullResponse },
+              { id: `timing-${turnId}`, type: 'timing', elapsed },
+            ]);
+          }
+          dispatch({ type: 'FINISH_RUN', response: fullResponse });
+          return;
+        }
+      }
 
       // ---- Process user message ----
       ctrlCCount.current = 0;
@@ -615,16 +724,21 @@ export const App: React.FC<AppProps> = ({
       const startTime = Date.now();
       let fullResponse = '';
 
-              try {
-                if (isStreaming) {
-                    const stream = agent.streamChat(expandedInput);
+      // Sprint 35: Prefix input with plan mode instruction when active
+      const agentInput = state.planMode
+        ? `[PLAN MODE — read-only exploration, do NOT modify files]\n${expandedInput}`
+        : expandedInput;
+
+      try {
+        if (isStreaming) {
+          const stream = agent.streamChat(agentInput);
           for await (const chunk of stream) {
             if (state.phase.type === 'running' && (state.phase as any).cancelled) break;
             fullResponse += chunk;
             dispatch({ type: 'STREAM_CHUNK', chunk });
           }
         } else {
-          fullResponse = await agent.chat(expandedInput);
+          fullResponse = await agent.chat(agentInput);
         }
       } catch (error: unknown) {
         logError(error, 'Chat');
@@ -712,7 +826,7 @@ export const App: React.FC<AppProps> = ({
 
       dispatch({ type: 'FINISH_RUN', response: fullResponse, sessionCostStr });
     },
-    [agent, isStreaming, state.history, state.phase, exit, snapshotManager],
+    [agent, isStreaming, state.history, state.phase, state.planMode, exit, snapshotManager],
   );
 
   // T key — toggle live reasoning or last thought; ctrl+t — toggle task tracker
@@ -778,11 +892,9 @@ export const App: React.FC<AppProps> = ({
           if (item.type === 'user') return <Text key={item.id}>{item.content}</Text>;
           if (item.type === 'assistant')
             return (
-              <Box key={item.id} flexDirection="column" marginTop={1}>
-                <Text>{chalk.cyan(`${theme.icons.agent} pistachio`)}</Text>
-                <Text>{''}</Text>
+              <AgentMessage key={item.id}>
                 <Text>{item.content}</Text>
-              </Box>
+              </AgentMessage>
             );
           if (item.type === 'timing')
             return (
@@ -802,7 +914,7 @@ export const App: React.FC<AppProps> = ({
             );
           }
           if (item.type === 'tool' && item.toolStatus) {
-            return <ToolCallBlock key={item.id} toolStatus={item.toolStatus} />;
+            return renderToolBlock(item.toolStatus, item.id);
           }
           return null;
         }}
@@ -920,11 +1032,12 @@ export const App: React.FC<AppProps> = ({
         usagePct={agent.getTokenUsagePct()}
         phase={state.phase.type}
         sessionCost={state.sessionCostStr || undefined}
+        planMode={state.planMode}
       />
 
       {state.phase.type === 'idle' && (
         <Box borderStyle="round" borderColor={theme.colors.border} paddingX={1} width="100%">
-          <InputPrompt onSubmit={handleSubmit} />
+          <InputPrompt onSubmit={handleSubmit} extraCommands={customCommands} />
         </Box>
       )}
     </Box>

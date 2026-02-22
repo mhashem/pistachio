@@ -19,7 +19,7 @@ export const COMPACTION_AUTO_PCT = 0.90;
  * Default maximum number of tool-call round-trips per user turn.
  * Can be overridden via AgentCoreV2 constructor options or pistachio config.
  */
-const DEFAULT_MAX_STEPS = 10;
+const DEFAULT_MAX_STEPS = 25;
 
 /**
  * AgentCoreV2 — AI SDK-powered agent core.

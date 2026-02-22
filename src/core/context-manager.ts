@@ -29,6 +29,15 @@ export class ContextManager {
       }
     }
 
+    // Load instruction hierarchy (global → project root → .agent)
+    const hierarchyInstructions = await this.loadInstructionHierarchy(workspaceRoot);
+    if (hierarchyInstructions) {
+      // Merge with any existing instructions (from INSTRUCTIONS.md / PROMPT.md)
+      this.projectContext.instructions = this.projectContext.instructions
+        ? `${hierarchyInstructions}\n\n${this.projectContext.instructions}`
+        : hierarchyInstructions;
+    }
+
     // Generate file tree after loading other context
     const { tree, files } = await this.getFileTreeAndList(workspaceRoot);
     this.projectContext.fileTree = tree;
@@ -150,7 +159,7 @@ export class ContextManager {
 
     for (const file of files) {
       const filePath = path.join(dirPath, file);
-      if (file === 'PROJECT.md' || file === 'PISTACHIO.md') {
+      if (file === 'PROJECT.md') {
         const projectContext = await this.parseProjectMd(filePath);
         this.projectContext = { ...this.projectContext, ...projectContext };
       } else if (file === 'SKILLS.md') {
@@ -161,6 +170,62 @@ export class ContextManager {
       } else if (file === 'INSTRUCTIONS.md' || file === 'PROMPT.md') {
         this.projectContext.instructions = await fs.readFile(filePath, 'utf-8');
       }
+    }
+  }
+
+  private async loadInstructionHierarchy(workspaceRoot: string): Promise<string | undefined> {
+    const sections: string[] = [];
+
+    // 1. Global instructions
+    const globalPath = path.join(
+      process.env.HOME || '~',
+      '.config',
+      'pistachio',
+      'PISTACHIO.md',
+    );
+    const globalContent = await this.loadInstructionFile(globalPath, 0);
+    if (globalContent) sections.push(`# Global Instructions\n${globalContent}`);
+
+    // 2. Project root PISTACHIO.md
+    const projectPath = path.join(workspaceRoot, 'PISTACHIO.md');
+    const projectContent = await this.loadInstructionFile(projectPath, 0);
+    if (projectContent) sections.push(`# Project Instructions\n${projectContent}`);
+
+    // 3. .agent/PISTACHIO.md
+    const agentPath = path.join(workspaceRoot, '.agent', 'PISTACHIO.md');
+    const agentContent = await this.loadInstructionFile(agentPath, 0);
+    if (agentContent) sections.push(`# Agent Instructions\n${agentContent}`);
+
+    return sections.length > 0 ? sections.join('\n\n') : undefined;
+  }
+
+  /**
+   * Load an instruction file, resolving @imports up to maxDepth levels.
+   * Lines matching `@path/to/file.md` are replaced with the imported file's content.
+   */
+  private async loadInstructionFile(filePath: string, depth: number): Promise<string | undefined> {
+    if (depth > 3) return undefined; // prevent infinite recursion
+
+    try {
+      let content = await fs.readFile(filePath, 'utf-8');
+
+      // Resolve @imports: lines that are just `@path/to/file.md`
+      const importRegex = /^@(.+\.md)\s*$/gm;
+      const imports = [...content.matchAll(importRegex)];
+
+      for (const match of imports) {
+        const importPath = path.resolve(path.dirname(filePath), match[1]);
+        const imported = await this.loadInstructionFile(importPath, depth + 1);
+        if (imported) {
+          content = content.replace(match[0], imported);
+        } else {
+          content = content.replace(match[0], `<!-- import not found: ${match[1]} -->`);
+        }
+      }
+
+      return content.trim() || undefined;
+    } catch {
+      return undefined; // file doesn't exist
     }
   }
 

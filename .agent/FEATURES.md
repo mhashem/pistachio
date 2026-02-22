@@ -3,7 +3,7 @@
 Single source of truth for **what is currently implemented and shipped**.
 Updated at the end of every sprint.
 
-*Version: 0.1.19 · Last Updated: 2026-02-21 (Sprint 15 — UI Richness: Tool Blocks, DiffViewer, StatusBar, TaskTracker, HITL)*
+*Version: 0.1.33 · Last Updated: 2026-02-22 (Sprints 31–40 — Competitive Feature Parity)*
 
 ---
 
@@ -22,32 +22,40 @@ Updated at the end of every sprint.
 
 ---
 
-## Phase 2: UX/UI ✅ (Ink Migration v0.1.6, Refactor v0.1.7, UI Revamp v0.1.17)
+## Phase 2: UX/UI ✅ (Ink Migration v0.1.6, Refactor v0.1.7, UI Revamp v0.1.17, Composable Tool Blocks v0.1.32)
 
 | Feature                        | Detail                                                                                                                                                       |
 |--------------------------------|--------------------------------------------------------------------------------------------------------------------------------------------------------------|
 | **Ink rendering**              | React for CLI via `ink@^6` + `react@^19`; declarative components replace all manual ANSI/cursor control                                                      |
-| **Component architecture**     | `src/ui/` — `App.tsx` (root state machine), `Banner.tsx`, `InputPrompt.tsx`, `HitlConfirm.tsx`, `ThoughtBlock.tsx`, `Onboarding.tsx`, `theme.ts`             |
-| **Theme system**               | `src/ui/theme.ts` — color tokens + icon set (`dot: ●`, `agent: ◆`, etc.); all components import from here                                                   |
-| **Tool call blocks**           | `<ToolCallBlock>` — `● tool(arg) └ output`; `read_file`/`web_fetch` show summary; `diff_files` shows `<DiffViewer>`; others truncated to 8 lines           |
+| **Component architecture**     | `src/ui/` — `App.tsx` (root state machine), `Banner.tsx`, `InputPrompt.tsx`, `HitlConfirm.tsx`, `ThoughtBlock.tsx`, `Onboarding.tsx`, `theme.ts`, plus specialized tool blocks and atomic primitives |
+| **Theme system**               | `src/ui/theme.ts` — color tokens (`info`, `diffBorder`, etc.) + icon set (`dot: ●`, `agent: ◆`, `treeConnector`, `open`, `inProgress`, `selector`); all components import from here |
+| **Composable tool blocks**     | `renderToolBlock()` router classifies tools via `getToolCategory()` and delegates to specialized blocks: `BashBlock` (shell), `UpdateBlock` (edit/write), `ReadBlock` (read/fetch), `GenericToolBlock` (fallback) |
+| **`<ToolCallBlock>`**          | Refactored from monolithic 104-line renderer to generic children-based wrapper; specialized blocks compose inside it                                          |
+| **`<BashBlock>`**              | Specialized block for `run_shell_command` — tree-indented output, test command detection via `isTestCommand()`                                                |
+| **`<UpdateBlock>`**            | Specialized block for `edit_file`/`write_file` — inline diff summaries with `addedLines`/`removedLines` counts via `parseDiffSummary()`                      |
+| **`<ReadBlock>`**              | Specialized block for `read_file`/`web_fetch` — compact summary lines                                                                                        |
+| **`<GenericToolBlock>`**       | Fallback block for all other tools — preserves existing truncated output behavior                                                                             |
+| **Atomic UI primitives**       | `<TreeConnector>` (`└` indentation), `<BadgeChip>` (variant-colored inline chips), `<KeyboardHint>` (dimmed shortcut text), `<CollapsibleRegion>` (`+N lines` overflow) |
+| **`<AgentMessage>`**           | StatusDot + agent label message wrapper; used for assistant messages in `App.tsx`                                                                              |
 | **Inline diff viewer**         | `<DiffViewer>` — unified diff: line numbers, `bgRed` removed / `bgGreen` added lines, green left border                                                     |
 | **Status bar**                 | `<StatusBar>` — sticky bar: model · provider · X% ctx (yellow ≥70%, red ≥90%) · contextual keyboard hints                                                  |
-| **Live task tracker**          | `<TaskTracker>` — ■/✓/✘ checklist of current-turn tool calls; ctrl+t toggle during running phase                                                            |
-| **Status dot**                 | `<StatusDot>` — `●` color-coded indicator (green/red/yellow) used in tool blocks                                                                            |
+| **Live task tracker**          | `<TaskTracker>` — ■/✓/✘ checklist of current-turn tool calls; ctrl+t toggle; uses theme icons                                                               |
+| **Status dot**                 | `<StatusDot>` — `●` indicator with `variant` prop (success/error/warning/info); backward-compatible `color` prop                                              |
 | **`useReducer` state machine** | `AppPhase`: `onboarding` → `idle` → `running` → `hitl` → `error`; single source of truth                                                                     |
 | Streaming                      | Token-by-token via `streamChat`; chunks collected in React state; `◆ pistachio` cyan header on first chunk                                                   |
 | Markdown rendering             | `marked` + `marked-terminal`; code→cyan, strong→white bold, heading→cyan bold                                                                                |
 | Compact banner                 | `<Banner />` — single-line header: `✦ pistachio  v0.1.17` left, `provider · ~/path` right; no ASCII art, no `gradient-string`/`figlet`                       |
-| Tool status                    | Callback-based `ToolStatusFns` bridge → React state; `✔  tool_name   dim(path)` 2-column format in `<Static>`; live spinner shows `name   dim(arg)`         |
+| Tool status                    | Callback-based `ToolStatusFns` bridge → React state; `onEnd` signature enriched with `extra` param (`command`, `addedLines`, `removedLines`, `interrupted`); `✔  tool_name   dim(path)` 2-column format in `<Static>` |
+| Tool helpers                   | `src/ui/toolHelpers.ts` — `getToolCategory()`, `isTestCommand()`, `parseDiffSummary()`, `getArgSummary()`, `getToolLabel()`                                  |
 | Spinner                        | `@inkjs/ui` `<Spinner>` component; `useSpinner` hook bridges `SpinnerFns` → React dispatch                                                                   |
 | Input                          | `<InputPrompt />` wrapped in rounded gray bordered `<Box>`; 100-entry history; shortcuts; Shift+Enter                                                        |
 | Slash-command menu             | Inline in `<InputPrompt />`; reuses `slash-commands.ts` filter logic; arrow nav, Enter/Tab select                                                            |
 | Response footer                | `◷ Xs` timing rendered in `<Static>` after each turn                                                                                                         |
-| HITL confirmation              | `<HitlConfirm />` — rounded yellow bordered dialog; 3-option picker (1. Yes / 2. Yes allow all / 3. No); ↑↓ nav + number keys; "allow all" bypasses future HITLs |
+| HITL confirmation              | `<HitlConfirm />` — rounded yellow bordered dialog; 3-option picker; ↑↓ nav + number keys; bottom hint uses `<KeyboardHint>` component                       |
 | Error display                  | Rounded red bordered box; auth errors → fix hint; general errors → message + log pointer                                                                     |
 | Extended thinking              | `<ThoughtBlock />` — collapsed `◆ thinking ▸ summary [T]` or expanded cyan bordered box; T key toggles                                                       |
 | Dotenv                         | `{ quiet: true }` suppresses dotenv output; var count shown in header right side                                                                             |
-| UI Tests                       | `InputPrompt.test.tsx` achieving high coverage of key input and menu logic                                                                                   |
+| UI Tests                       | `InputPrompt.test.tsx` + 5 new component test files for composable tool blocks and atomic primitives                                                          |
 
 ---
 
@@ -159,6 +167,24 @@ Updated at the end of every sprint.
 | Frozen thought freeze      | On `FINISH_RUN`: `reasoningBufferRef` flushed → `ADD_THOUGHT`; thoughts frozen to `staticItems` as collapsed lines   |
 | `reasoningBufferRef`       | Accumulates streaming reasoning chunks without per-chunk re-renders; single `ADD_THOUGHT` dispatch at stream end     |
 | AI SDK fullStream fix      | `text-delta` parts expose content via `part.text` (not `textDelta`); `reasoning-delta` parts use `part.delta`        |
+
+---
+
+## Phase 11: Competitive Feature Parity ✅ (Sprints 31–40)
+
+| Feature | Detail |
+|---------|--------|
+| **Headless mode** | `pistachio chat -p "prompt"` or piped stdin; `--output-format json`; auto-approves tools; exits after single response |
+| **Persistent Bash** | `ShellSession` class preserves cwd across `run_shell_command` calls; marker-based tracking of working directory |
+| **Granular permissions** | `PermissionManager` with allow/deny/ask rules from `~/.config/pistachio/permissions.json` + `.agent/permissions.json`; glob patterns like `Bash(npm test *)` |
+| **Custom slash commands** | `.agent/commands/*.md` files become `/commandname`; frontmatter for description; `$ARGUMENTS` placeholder; appears in slash menu |
+| **Plan mode** | `/plan` toggles read-only exploration mode; `[PLAN]` indicator in status bar; agent input prefixed with read-only instruction |
+| **Web search** | `WebSearchTool` via DuckDuckGo HTML; no API key; extracts titles, URLs, snippets; max 10 results |
+| **Advanced grep** | `SearchFilesTool` enhanced: `context_lines`, `output_mode` (content/files_only/count), `max_results` |
+| **Instruction hierarchy** | `loadInstructionHierarchy()` loads PISTACHIO.md from project, parent dirs, home; `@import` directive with 3-level depth |
+| **Session continue** | `pistachio chat -c` resumes latest `.agent/sessions/*.json`; restores full message history |
+| **Git worktree** | `pistachio chat -w [name]` creates isolated worktree in `.claude/worktrees/`; auto-cleanup if no changes |
+| **Expanded hooks** | 12 lifecycle events (was 6): `PostToolUseFailure`, `SessionEnd`, `UserPromptSubmit`, `PreCompact`, `SubagentStart`, `SubagentStop`; async hooks; input modification via JSON stdout |
 
 ---
 

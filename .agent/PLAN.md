@@ -2,7 +2,7 @@
 
 Updated at the end of every sprint to reflect reality, not aspirations.
 
-**Current version:** `0.1.24` · **Patch increments each sprint**
+**Current version:** `0.1.33` · **Patch increments each sprint**
 
 ---
 
@@ -1003,3 +1003,39 @@ export class EditFileTool implements Tool {
 | 5 | **Prompt-builder updates** — `read_file_window` and memory tools in Tool Selection Guide; large-file rule | Medium | ✅ |
 
 **Stats:** 306 tests passing (14 new: 6 read_file_window + 9 memory)
+
+---
+
+## 📝 Sprint 30 — Tool UI Revamp: Composable Tool Blocks ✅ DONE
+
+| # | Item                                                                                                     | Priority | Status |
+|---|----------------------------------------------------------------------------------------------------------|----------|--------|
+| 1 | **Atomic primitives** — `TreeConnector`, `BadgeChip`, `KeyboardHint`, `CollapsibleRegion`, `AgentMessage` | High     | ✅      |
+| 2 | **Theme extensions** — `info`/`diffBorder` colors; `treeConnector`/`open`/`inProgress`/`selector` icons   | High     | ✅      |
+| 3 | **StatusDot `variant` prop** — success/error/warning/info with backward-compatible `color` prop           | Medium   | ✅      |
+| 4 | **Data flow enrichment** — `ToolStatusEntry` extended with `command`/`addedLines`/`removedLines`/`interrupted`; `onEnd` gets `extra` param | High | ✅ |
+| 5 | **`getToolCategory()` router** — classifies tools into bash/update/read/generic categories                | High     | ✅      |
+| 6 | **`BashBlock`** — Specialized block for `run_shell_command` with tree-indented output                     | High     | ✅      |
+| 7 | **`UpdateBlock`** — Specialized block for `edit_file`/`write_file` with inline diff summaries             | High     | ✅      |
+| 8 | **`ReadBlock`** — Specialized block for `read_file`/`web_fetch` with summary lines                       | High     | ✅      |
+| 9 | **`GenericToolBlock`** — Fallback block for all other tools                                               | Medium   | ✅      |
+| 10 | **App.tsx integration** — `renderToolBlock()` router replaces monolithic rendering; `AgentMessage` for assistant messages | High | ✅ |
+| 11 | **Existing component updates** — `TaskTracker` uses theme icons; `HitlConfirm` uses `KeyboardHint`      | Low      | ✅      |
+| 12 | **Tests** — 5 new test files for new UI components                                                       | High     | ✅      |
+
+## 📝 Sprints 31–40 — Competitive Feature Parity ✅ DONE
+
+| Sprint | Feature | Status |
+|--------|---------|--------|
+| 31 | **Headless mode** — `-p "prompt"`, pipe stdin, `--output-format json`, auto-approve | ✅ |
+| 32 | **Persistent Bash** — `ShellSession` class, cwd preserved between calls | ✅ |
+| 33 | **Granular permissions** — `PermissionManager`, allow/deny/ask with glob patterns | ✅ |
+| 34 | **Custom slash commands** — `.agent/commands/*.md`, frontmatter, `$ARGUMENTS`, slash menu | ✅ |
+| 35 | **Plan mode** — `/plan` toggle, `[PLAN]` status bar indicator, read-only agent prefix | ✅ |
+| 36 | **Advanced Grep + WebSearch** — `context_lines`, `output_mode`, `web_search` tool | ✅ |
+| 37 | **Instruction hierarchy** — Multi-scope PISTACHIO.md, `@import` with 3-level depth | ✅ |
+| 38 | **Session continue** — `-c` flag, resume latest `.agent/sessions/*.json` | ✅ |
+| 39 | **Git worktree** — `-w [name]`, isolated worktree, auto-cleanup | ✅ |
+| 40 | **Expanded hooks** — 12 events, async support, input modification via JSON stdout | ✅ |
+
+**Stats:** 507 tests passing, 0 regressions

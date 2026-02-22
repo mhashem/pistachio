@@ -52,7 +52,8 @@ export function adaptTool(
   return tool({
     description: t.description,
     inputSchema: jsonSchema(t.parameters) as any,
-    execute: async (args: any) => {
+    execute: async (_args: any) => {
+      let args = _args;
       // 1. Stop global spinner for tool feedback
       spinnerFns?.stop();
 
@@ -83,6 +84,10 @@ export function adaptTool(
           logger.info(`Tool blocked by PreToolUse hook: ${t.name} — ${preResult.blockReason}`);
           spinnerFns?.start('Thinking...');
           return `Error: Blocked by PreToolUse hook: ${preResult.blockReason}`;
+        }
+        // Apply input modification from PreToolUse hooks
+        if (preResult.updatedInput !== undefined) {
+          args = preResult.updatedInput as any;
         }
 
         // PreBash fires additionally for shell commands
@@ -147,6 +152,16 @@ export function adaptTool(
         return output;
       } catch (error: any) {
         logger.error(`[Tool] ${t.name} — error: ${error.message}`);
+
+        // PostToolUseFailure hook (fire-and-forget)
+        if (hookRunner) {
+          hookRunner.runHooks('PostToolUseFailure', {
+            toolName: t.name,
+            toolInput: args,
+            toolError: error.message,
+          }).catch(() => {});
+        }
+
         spinnerFns?.start('Thinking...');
         return `Error: ${error.message}`;
       }

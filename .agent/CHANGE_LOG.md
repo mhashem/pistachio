@@ -2,6 +2,104 @@
 
 ---
 
+## v0.1.33 — Sprints 31–40: Competitive Feature Parity
+
+**Date:** 2026-02-22
+
+### Summary
+
+Ten sprints implemented in a single session to bring Pistachio to feature parity with Claude Code, Gemini CLI, and OpenCode. Adds headless mode, persistent bash sessions, granular permissions, custom slash commands, plan mode, web search, instruction hierarchy, session continue, git worktree isolation, and expanded hooks.
+
+### New files
+
+| File | Description |
+|------|-------------|
+| **`src/tools/shell-session.ts`** | `ShellSession` class — persistent cwd across shell calls via marker-based tracking |
+| **`src/tools/web-search.ts`** | `WebSearchTool` — DuckDuckGo HTML search, no API key required |
+| **`src/core/permissions.ts`** | `PermissionManager` — allow/deny/ask rules with glob patterns, deny→ask→allow evaluation |
+| **`src/core/command-loader.ts`** | Custom command system — loads `.agent/commands/*.md` with frontmatter parsing and `$ARGUMENTS` expansion |
+| **`src/core/worktree.ts`** | `WorktreeManager` — git worktree create/remove/hasChanges; `isGitRepo()`/`getGitRoot()` helpers |
+
+### What changed
+
+| Area | Change |
+|------|--------|
+| **`src/cli.ts`** | Added headless mode (`-p` flag, pipe stdin), `--continue` session restore, `--worktree` isolation, `--output-format json`, `PermissionManager` integration, custom command loading, `ShellSession` for persistent cwd |
+| **`src/ui/App.tsx`** | Plan mode state/reducer (`TOGGLE_PLAN_MODE`), `/plan` command, plan mode prefix on agent input, custom command handling in `handleSubmit`, custom commands passed to `InputPrompt` |
+| **`src/ui/StatusBar.tsx`** | New `planMode` prop — shows `[PLAN]` indicator when active |
+| **`src/ui/InputPrompt.tsx`** | New `extraCommands` prop — merges custom commands into slash menu |
+| **`src/core/slash-commands.ts`** | Added `/plan` command to registry |
+| **`src/tools/shell.ts`** | `RunShellCommandTool` accepts optional `ShellSession` for persistent cwd |
+| **`src/tools/search.ts`** | Enhanced with `context_lines`, `output_mode` ('content'\|'files_only'\|'count'), `max_results` params |
+| **`src/core/context-manager.ts`** | Added `loadInstructionHierarchy()` for multi-scope PISTACHIO.md with `@import` resolution (3-level depth) |
+| **`src/hooks/types.ts`** | Expanded from 6 to 12 hook events: `PostToolUseFailure`, `SessionEnd`, `UserPromptSubmit`, `PreCompact`, `SubagentStart`, `SubagentStop`; async hook support |
+| **`src/hooks/hook-runner.ts`** | 12 events, `UserPromptSubmit` blocking, async fire-and-forget, input modification via JSON stdout |
+| **`src/tools/ai-sdk-adapter.ts`** | Hook input modification (`updatedInput`), `PostToolUseFailure` event on tool errors |
+| **`src/ui/helpers.ts`** | Version bump to 0.1.33 |
+| **`package.json`** | Version bump to 0.1.33 |
+
+### Sprint breakdown
+
+| Sprint | Feature | Key Files |
+|--------|---------|-----------|
+| 31 | Headless mode (`-p`, pipe, `--output-format`) | cli.ts |
+| 32 | Persistent Bash shell (cwd preserved) | shell-session.ts, shell.ts |
+| 33 | Granular permissions (allow/deny/ask globs) | permissions.ts, cli.ts |
+| 34 | Custom slash commands (`.agent/commands/*.md`) | command-loader.ts, App.tsx, InputPrompt.tsx |
+| 35 | Plan mode (`/plan` toggle, read-only prefix) | App.tsx, StatusBar.tsx, slash-commands.ts |
+| 36 | Advanced Grep + WebSearch tool | search.ts, web-search.ts |
+| 37 | PISTACHIO.md instruction hierarchy + @imports | context-manager.ts |
+| 38 | Session continue (`-c` flag) + JSON output | cli.ts |
+| 39 | Git worktree isolation (`-w` flag) | worktree.ts, cli.ts |
+| 40 | Expanded hooks (12 events, async, input mod) | hooks/types.ts, hook-runner.ts, ai-sdk-adapter.ts |
+
+---
+
+## v0.1.32 — Sprint 30: Tool UI Revamp — Composable Tool Blocks
+
+**Date:** 2026-02-22
+
+### Summary
+
+Monolithic `ToolCallBlock` (104 lines handling all tool types) decomposed into a composable architecture of specialized tool blocks backed by atomic UI primitives. Each tool type now gets visual treatment appropriate to its output: tree-indented bash output for shell commands, inline diff summaries for file edits, summary lines for reads. Tool classification via `getToolCategory()` routes rendering to `BashBlock`, `UpdateBlock`, `ReadBlock`, or `GenericToolBlock`. Nine new components and five test files added. All new fields are optional — zero breaking changes.
+
+### New files (9 components + 5 tests)
+
+| File | Description |
+|------|-------------|
+| **`src/ui/TreeConnector.tsx`** | `└` tree indentation helper for nested tool output |
+| **`src/ui/BadgeChip.tsx`** | Inline chip with variant colors (run/resume/default) |
+| **`src/ui/KeyboardHint.tsx`** | Dimmed keyboard shortcut text wrapper |
+| **`src/ui/CollapsibleRegion.tsx`** | Collapsed `+N lines` overflow indicator |
+| **`src/ui/AgentMessage.tsx`** | StatusDot + agent label message wrapper |
+| **`src/ui/BashBlock.tsx`** | Specialized tool block for `run_shell_command` |
+| **`src/ui/UpdateBlock.tsx`** | Specialized tool block for `edit_file`/`write_file` |
+| **`src/ui/ReadBlock.tsx`** | Specialized tool block for `read_file`/`web_fetch` |
+| **`src/ui/GenericToolBlock.tsx`** | Fallback block for all other tools |
+| **`src/ui/__tests__/` (5 files)** | Unit tests for new components |
+
+### What changed
+
+| Area | Change |
+|------|--------|
+| **`src/ui/theme.ts`** | Added `info`, `diffBorder` colors; `treeConnector`, `open`, `inProgress`, `selector` icons |
+| **`src/ui/StatusDot.tsx`** | Added `variant` prop (success/error/warning/info) with backward-compatible `color` prop |
+| **`src/ui/ToolCallBlock.tsx`** | Refactored from monolithic renderer to generic children-based wrapper |
+| **`src/ui/helpers.ts`** | Extended `ToolStatusEntry` with `command`, `addedLines`, `removedLines`, `interrupted` fields; updated `ToolStatusFns.onEnd` signature with `extra` param |
+| **`src/ui/toolHelpers.ts`** | Added `getToolCategory()`, `isTestCommand()`, `parseDiffSummary()` helpers |
+| **`src/ui/App.tsx`** | Replaced monolithic tool rendering with `renderToolBlock()` router using specialized blocks; assistant messages now use `AgentMessage` component |
+| **`src/cli.ts`** | Enriched `wrapWithToolStatus` to populate `command`/`addedLines`/`removedLines` fields |
+| **`src/ui/TaskTracker.tsx`** | Uses theme icons instead of hardcoded characters |
+| **`src/ui/HitlConfirm.tsx`** | Bottom hint text now uses `KeyboardHint` component |
+
+### Architecture notes
+
+- **Before:** `ToolCallBlock` contained a 104-line switch/if chain that handled rendering for every tool type inline — bash output, diff output, file reads, and generic tools all lived in one component.
+- **After:** `ToolCallBlock` is a thin wrapper that accepts `children`. A `renderToolBlock()` router in `App.tsx` inspects `getToolCategory()` and delegates to `BashBlock`, `UpdateBlock`, `ReadBlock`, or `GenericToolBlock`. Each block composes atomic primitives (`TreeConnector`, `BadgeChip`, `CollapsibleRegion`, `KeyboardHint`).
+- All new `ToolStatusEntry` fields (`command`, `addedLines`, `removedLines`, `interrupted`) are optional — existing code that does not populate them continues to work unchanged.
+
+---
+
 ## v0.1.29 — Sprint 24: Layered Config Pipeline
 
 **Date:** 2026-02-22
