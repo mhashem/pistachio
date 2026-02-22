@@ -242,12 +242,15 @@ describe('adaptTool with snapshotManager', () => {
     expect(mockTool.execute).toHaveBeenCalled();
   });
 
-  it('captures snapshot before patch_file', async () => {
-    const mockTool = createMockTool({ name: 'patch_file' });
+  it('captures snapshot before edit_file', async () => {
+    const mockTool = createMockTool({ name: 'edit_file' });
     const snapMgr = createMockSnapshotManager();
     const adapted = adaptTool(mockTool, undefined, undefined, undefined, snapMgr);
 
-    await (adapted as any).execute({ path: 'src/main.ts', old_content: 'a', new_content: 'b' });
+    await (adapted as any).execute({
+      path: 'src/main.ts',
+      edits: [{ old_string: 'a', new_string: 'b' }],
+    });
 
     expect(snapMgr.capture).toHaveBeenCalledWith('src/main.ts');
   });

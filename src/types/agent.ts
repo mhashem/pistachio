@@ -9,6 +9,8 @@ export interface ProjectContext {
   persona?: string;
   instructions?: string;
   gitContext?: string;
+  /** Contents of .agent/memory.md — persistent project notes loaded at startup. */
+  memory?: string;
 }
 
 export interface Skill {

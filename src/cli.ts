@@ -14,8 +14,11 @@ import {
   ListDirectoryTool,
   MoveFileTool,
   ReadFileTool,
+  ReadFileWindowTool,
   WriteFileTool,
 } from './tools/file-system.js';
+import { MemoryReadTool, MemoryWriteTool } from './tools/memory.js';
+import { AskUserClarificationTool } from './tools/clarification.js';
 import { FindFilesTool, SearchFilesTool } from './tools/search.js';
 import { RunShellCommandTool } from './tools/shell.js';
 import { TodoStore, TodoWriteTool, TodoReadTool } from './tools/todo.js';
@@ -25,7 +28,7 @@ import { config } from './core/config.js';
 import { logger } from './core/logger.js';
 import * as dotenv from 'dotenv';
 import figures from 'figures';
-import type { HitlFns, ToolStatusFns } from './ui/helpers.js';
+import type { ClarificationFns, HitlFns, ToolStatusFns } from './ui/helpers.js';
 import { HookRunner } from './hooks/hook-runner.js';
 import { SnapshotManager } from './snapshots/snapshot-manager.js';
 import { loadMcpConfig, buildMcpTools } from './mcp/loader.js';
@@ -34,7 +37,7 @@ import type { McpClient } from './mcp/client.js';
 // Suppress dotenv's own console output; we surface env info in the session header.
 const dotenvResult = dotenv.config({ quiet: true } as any);
 
-const VERSION = '0.6.5';
+const VERSION = '0.6.7';
 
 // ---------------------------------------------------------------------------
 // No-op spinner — Ink handles spinner display via React state.
@@ -140,6 +143,17 @@ const startChat = async (options: { provider?: string }) => {
       return hitlFns.request(toolName, message);
     };
 
+    // Clarification callback — wired to React state in App.tsx via ClarificationPrompt
+    const clarificationFns: ClarificationFns = {
+      request: () => Promise.resolve(''), // default empty, overridden by App
+    };
+
+    const clarificationRequest = (question: string): Promise<string> => {
+      globalSpinner.stop();
+      if (!process.stdin.isTTY) return Promise.resolve('');
+      return clarificationFns.request(question);
+    };
+
     // Tool status callbacks — wired to React state in App.tsx
     const toolStatusFns: ToolStatusFns = {
       onStart: () => {},
@@ -176,6 +190,7 @@ const startChat = async (options: { provider?: string }) => {
     const todoStore = new TodoStore();
     const coreTools: Tool[] = [
       new ReadFileTool(),
+      new ReadFileWindowTool(),
       new WriteFileTool(),
       new ListDirectoryTool(),
       new RunShellCommandTool(),
@@ -190,6 +205,9 @@ const startChat = async (options: { provider?: string }) => {
       new EditFileTool(),
       new TodoWriteTool(todoStore),
       new TodoReadTool(todoStore),
+      new MemoryReadTool(),
+      new MemoryWriteTool(),
+      new AskUserClarificationTool(clarificationRequest),
     ];
 
     // -------------------------------------------------------------------
@@ -280,6 +298,7 @@ const startChat = async (options: { provider?: string }) => {
         spinnerFns,
         toolStatusFns,
         hitlFns,
+        clarificationFns,
         snapshotManager,
         showOnboarding: needsOnboarding(),
       }),

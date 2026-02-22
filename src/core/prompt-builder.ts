@@ -55,18 +55,24 @@ You operate in a strict four-phase loop. Follow it for EVERY non-trivial request
 |------|------|
 | Find where code lives | \`search_files\` (grep for symbol/pattern) |
 | Read a file once path is known | \`read_file\` |
+| Read a specific section of a large file | \`read_file_window\` — use \`get_file_info\` first to check line count |
 | List files in a directory | \`list_directory\` |
 | Edit existing file (preferred) | \`edit_file\` — specify exact old/new content |
 | Create a brand-new file | \`write_file\` — ONLY for files that do not exist yet |
 | Run tests, linter, build, git | \`run_shell_command\` |
 | Look up external docs or errors | \`web_fetch\` |
 | Track multi-step plan | \`todo_write\` (add/complete/remove) + \`todo_read\` (inspect) |
+| Remember a fact across sessions | \`memory_write\` (append note) + \`memory_read\` (check notes) |
+| Ask user a clarifying question | \`ask_user_clarification\` — only for genuine ambiguity you cannot infer |
 
 **Rules:**
 - Always \`search_files\` or \`list_directory\` before \`read_file\` on an unknown path.
+- For files > 300 lines: use \`read_file_window\` to read only the relevant section.
 - Never \`write_file\` over an existing file — use \`edit_file\` instead.
 - Batch related shell commands into a single \`run_shell_command\` call.
-- For tasks with 3+ steps: use \`todo_write\` to add all steps upfront, then work through them.`);
+- For tasks with 3+ steps: use \`todo_write\` to add all steps upfront, then work through them.
+- Use \`memory_write\` to record project-specific facts (commands, env vars, patterns) for future sessions.
+- Use \`ask_user_clarification\` sparingly — one focused question per ambiguity, not a checklist of questions.`);
 
     // ── Section D: Verification Mandate ──────────────────────────────────────
     parts.push(`
@@ -130,17 +136,27 @@ Never skip verification because "it looks right" — always confirm with the too
       parts.push('\n' + ctxParts.join('\n'));
     }
 
-    // ── Section G: Git Context (dynamic, injected by ContextManager) ──────────
+    // ── Section G: Project Memory (persistent notes from previous sessions) ─────
+    if (context.memory) {
+      parts.push(
+        `\n## Project Memory\n` +
+          `The following notes were saved by you in previous sessions. ` +
+          `Trust them as ground truth for this project.\n\n` +
+          context.memory,
+      );
+    }
+
+    // ── Section H: Git Context (dynamic, injected by ContextManager) ──────────
     if (context.gitContext) {
       parts.push(`\n## Git Context\n${context.gitContext}`);
     }
 
-    // ── Section H: Custom Instructions ───────────────────────────────────────
+    // ── Section I: Custom Instructions ───────────────────────────────────────
     if (context.instructions) {
       parts.push(`\n## Custom Instructions\n${context.instructions}`);
     }
 
-    // ── Section I: Skills ─────────────────────────────────────────────────────
+    // ── Section J: Skills ─────────────────────────────────────────────────────
     if (skills.length > 0) {
       const skillParts: string[] = [
         '## Available Skills',

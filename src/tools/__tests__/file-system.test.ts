@@ -8,6 +8,7 @@ import {
   ListDirectoryTool,
   MoveFileTool,
   ReadFileTool,
+  ReadFileWindowTool,
   WriteFileTool,
 } from '../file-system.js';
 import * as fs from 'fs/promises';
@@ -49,6 +50,53 @@ describe('file-system path validation', () => {
     it('does NOT block reads from .agent/ root (only sub-dirs are blocked)', async () => {
       (fs.readFile as any).mockResolvedValue('skill content');
       expect(await tool.execute({ path: '.agent/SKILLS.md' })).toBe('skill content');
+    });
+  });
+
+  describe('ReadFileWindowTool', () => {
+    const tool = new ReadFileWindowTool();
+
+    it('reads lines start_line to end_line (1-indexed)', async () => {
+      (fs.readFile as any).mockResolvedValue('line1\nline2\nline3\nline4\nline5\n');
+      const result = await tool.execute({ path: 'src/a.ts', start_line: 2, end_line: 4 });
+      expect(result).toContain('[Lines 2–4 of 6]');
+      expect(result).toContain('   2: line2');
+      expect(result).toContain('   3: line3');
+      expect(result).toContain('   4: line4');
+      expect(result).not.toContain('line1');
+      expect(result).not.toContain('line5');
+    });
+
+    it('reads to end of file when end_line is omitted', async () => {
+      (fs.readFile as any).mockResolvedValue('a\nb\nc\n');
+      const result = await tool.execute({ path: 'src/a.ts', start_line: 2 });
+      expect(result).toContain('b');
+      expect(result).toContain('c');
+    });
+
+    it('returns an error when start_line exceeds file length', async () => {
+      (fs.readFile as any).mockResolvedValue('only one line\n');
+      const result = await tool.execute({ path: 'src/a.ts', start_line: 999 });
+      expect(result).toContain('Error');
+      expect(result).toContain('999');
+    });
+
+    it('clamps end_line to file length', async () => {
+      (fs.readFile as any).mockResolvedValue('a\nb\nc\n');
+      const result = await tool.execute({ path: 'src/a.ts', start_line: 1, end_line: 500 });
+      expect(result).toContain('a');
+      expect(result).toContain('b');
+      expect(result).toContain('c');
+    });
+
+    it('blocks path traversal outside workspace', async () => {
+      await expect(tool.execute({ path: '../../etc/passwd', start_line: 1 })).rejects.toThrow(
+        'outside the workspace',
+      );
+    });
+
+    it('is safe (read-only)', () => {
+      expect(tool.isSafe).toBe(true);
     });
   });
 
