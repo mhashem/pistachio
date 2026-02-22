@@ -37,6 +37,9 @@ export class ContextManager {
 
     // Inject git context (non-fatal — gracefully absent for non-git workspaces)
     this.projectContext.gitContext = await this.loadGitContext(workspaceRoot);
+
+    // Load persistent project memory (non-fatal — absent on first run)
+    this.projectContext.memory = await this.loadMemory(workspaceRoot);
   }
 
   getProjectContext(): ProjectContext {
@@ -118,6 +121,16 @@ export class ContextManager {
       return lines.join('\n');
     } catch {
       // Not a git repo or git not available — silently skip
+      return undefined;
+    }
+  }
+
+  private async loadMemory(workspaceRoot: string): Promise<string | undefined> {
+    const memPath = path.join(workspaceRoot, '.agent', 'memory.md');
+    try {
+      const content = await fs.readFile(memPath, 'utf-8');
+      return content.trim() || undefined;
+    } catch {
       return undefined;
     }
   }

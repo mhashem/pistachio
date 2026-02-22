@@ -1,6 +1,6 @@
 {
   "name": "pistachio",
-  "version": "0.1.23",
+  "version": "0.1.25",
   "type": "module",
   "description": "",
   "main": "dist/cli.js",

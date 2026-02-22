@@ -2,6 +2,62 @@
 
 ---
 
+## v0.1.25 — Sprint 20: ask_user_clarification Tool
+
+**Date:** 2026-02-22
+
+### Summary
+
+Closes the last open item from TOOL_EXPANSION.md Section 4. The agent can now pause mid-turn to ask the user a freeform clarifying question and receive their typed answer as a tool result. Uses the same promise-bridge pattern as the existing HITL system, with a dedicated `asking` AppPhase and `ClarificationPrompt` Ink component.
+
+### What changed
+
+| Area | Change |
+|------|--------|
+| **`src/tools/clarification.ts`** | NEW `AskUserClarificationTool` (`ask_user_clarification`) — injects a `requestFn` callback; falls back gracefully when user provides no answer; `isSafe = true` |
+| **`src/ui/helpers.ts`** | Added `ClarificationFns` interface (mirrors `HitlFns` but resolves `string`) |
+| **`src/ui/ClarificationPrompt.tsx`** | NEW bordered Ink component — captures freeform text via `useInput`, submits on Enter, cancels on Esc |
+| **`src/ui/App.tsx`** | Added `asking` AppPhase; `SET_ASKING`/`RESOLVE_ASKING` actions; reducer cases; `clarificationFns` prop + `useEffect` bridge; renders `<ClarificationPrompt>` when phase = `asking` |
+| **`src/cli.ts`** | Added `clarificationFns` bridge object; `clarificationRequest` wrapper; registered `AskUserClarificationTool`; passed `clarificationFns` to App |
+| **`src/core/prompt-builder.ts`** | Added `ask_user_clarification` row and usage rule to Tool Selection Guide |
+| **`src/__tests__/ui-e2e.test.tsx`** | Added missing `clarificationFns` prop to satisfy updated `AppProps` |
+| **`src/tools/__tests__/clarification.test.ts`** | NEW — 7 tests covering name, safety, requestFn call, answer passthrough, empty/whitespace fallback, required param |
+
+### Test count
+
+315 tests / 24 suites — all green (+7 tests, +1 suite).
+
+---
+
+## v0.1.24 — Sprint 19: Precision Navigation & Persistent Memory
+
+**Date:** 2026-02-22
+
+### Summary
+
+Three high-impact gaps from TOOL_EXPANSION.md closed: agents can now read large files page-by-page without blowing the context window, save project-specific knowledge that survives across sessions, and the vestigial `patch_file` reference in the snapshot system is removed.
+
+### What changed
+
+| Area | Change |
+|------|--------|
+| **`src/tools/file-system.ts`** | NEW `ReadFileWindowTool` (`read_file_window`) — reads a line range with 4-digit line-number prefix and `[Lines N–M of Total]` header; blocks path traversal; `isSafe = true` |
+| **`src/tools/memory.ts`** | NEW `MemoryReadTool` + `MemoryWriteTool` — reads/appends to `.agent/memory.md`; dated entries; gracefully absent on first run; `isSafe = true` |
+| **`src/types/agent.ts`** | Added `memory?: string` field to `ProjectContext` |
+| **`src/core/context-manager.ts`** | Added `loadMemory()` — loads `.agent/memory.md` at startup into `context.memory` (non-fatal) |
+| **`src/core/prompt-builder.ts`** | NEW `## Project Memory` section (Section G) — shown when `context.memory` present; Tool Selection Guide updated with `read_file_window` row, `memory_write`/`memory_read` row, and large-file guidance rule |
+| **`src/tools/ai-sdk-adapter.ts`** | Removed stale `'patch_file'` from `SNAPSHOT_TOOLS` set |
+| **`src/cli.ts`** | Registered `ReadFileWindowTool`, `MemoryReadTool`, `MemoryWriteTool` |
+| **`src/tools/__tests__/file-system.test.ts`** | Added 6 `ReadFileWindowTool` tests; updated imports |
+| **`src/tools/__tests__/memory.test.ts`** | NEW — 9 tests for read/write/create/trim/mkdir behaviour |
+| **`src/tools/__tests__/ai-sdk-adapter.test.ts`** | Replaced `patch_file` snapshot test with `edit_file` equivalent |
+
+### Test count
+
+306 tests / 23 suites — all green (+14 tests).
+
+---
+
 ## v0.1.23 — Sprint 18: Loop Correctness & Efficiency
 
 **Date:** 2026-02-21

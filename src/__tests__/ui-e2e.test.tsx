@@ -45,15 +45,17 @@ describe('UI E2E (App Integration)', () => {
     const spinnerFns = { start: vi.fn(), stop: vi.fn() };
     const toolStatusFns = { onStart: vi.fn(), onEnd: vi.fn() };
     const hitlFns = { request: vi.fn().mockResolvedValue(true) };
+    const clarificationFns = { request: vi.fn().mockResolvedValue('') };
 
     const { lastFrame, stdin } = render(
-      <App 
-        agent={agent} 
-        providerName="mock" 
-        envVarCount={0} 
-        spinnerFns={spinnerFns} 
-        toolStatusFns={toolStatusFns} 
-        hitlFns={hitlFns} 
+      <App
+        agent={agent}
+        providerName="mock"
+        envVarCount={0}
+        spinnerFns={spinnerFns}
+        toolStatusFns={toolStatusFns}
+        hitlFns={hitlFns}
+        clarificationFns={clarificationFns}
       />
     );
 

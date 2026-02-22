@@ -53,6 +53,59 @@ export class ReadFileTool implements Tool {
   }
 }
 
+export class ReadFileWindowTool implements Tool {
+  name = 'read_file_window';
+  description =
+    'Read a specific line range from a file. Use get_file_info first to check the total line count, ' +
+    'then page through only the section you need. Lines are 1-indexed. ' +
+    'Output includes a header showing the range and line numbers prefixed to each line.';
+  isSafe = true;
+  parameters = {
+    type: 'object',
+    properties: {
+      path: { type: 'string', description: 'Path to the file to read.' },
+      start_line: {
+        type: 'number',
+        description: 'First line to read (1-indexed, inclusive).',
+      },
+      end_line: {
+        type: 'number',
+        description: 'Last line to read (1-indexed, inclusive). Omit to read to end of file.',
+      },
+    },
+    required: ['path', 'start_line'],
+  };
+
+  async execute({
+    path: filePath,
+    start_line,
+    end_line,
+  }: {
+    path: string;
+    start_line: number;
+    end_line?: number;
+  }): Promise<string> {
+    const validatedPath = validatePath(filePath);
+    const content = await fs.readFile(validatedPath, 'utf-8');
+    const lines = content.split('\n');
+    const total = lines.length;
+
+    const startIdx = Math.max(0, start_line - 1);
+    const endIdx = end_line !== undefined ? Math.min(end_line, total) : total;
+
+    if (startIdx >= total) {
+      return `Error: start_line ${start_line} exceeds file length (${total} lines).`;
+    }
+
+    const slice = lines.slice(startIdx, endIdx);
+    const header = `[Lines ${startIdx + 1}–${endIdx} of ${total}]`;
+    const numbered = slice
+      .map((l, i) => `${String(startIdx + i + 1).padStart(4, ' ')}: ${l}`)
+      .join('\n');
+    return `${header}\n${numbered}`;
+  }
+}
+
 export class WriteFileTool implements Tool {
   name = 'write_file';
   description =

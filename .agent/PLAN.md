@@ -2,7 +2,7 @@
 
 Updated at the end of every sprint to reflect reality, not aspirations.
 
-**Current version:** `0.1.23` · **Patch increments each sprint**
+**Current version:** `0.1.24` · **Patch increments each sprint**
 
 ---
 
@@ -989,3 +989,17 @@ export class EditFileTool implements Tool {
 | 8 | **Prompt-builder todo guide** — Add `todo_write`/`todo_read` to Tool Selection Guide          | Medium   | ✅      |
 
 **Stats:** 292 tests passing (38 new: 17 output-parser + 21 todo)
+
+---
+
+## 📝 Sprint 19 — Precision Navigation & Persistent Memory ✅ DONE
+
+| # | Item                                                                                         | Priority | Status |
+|---|----------------------------------------------------------------------------------------------|----------|--------|
+| 1 | **`read_file_window`** — line-range reading with line-number prefix; no token waste on large files | High | ✅ |
+| 2 | **`memory_read` + `memory_write`** — persistent `.agent/memory.md` notes across sessions    | High     | ✅      |
+| 3 | **Memory auto-loaded** — `context.memory` populated at startup; shown in `## Project Memory` prompt section | High | ✅ |
+| 4 | **Fix `patch_file` in SNAPSHOT_TOOLS** — removed stale entry from ai-sdk-adapter.ts         | Low      | ✅      |
+| 5 | **Prompt-builder updates** — `read_file_window` and memory tools in Tool Selection Guide; large-file rule | Medium | ✅ |
+
+**Stats:** 306 tests passing (14 new: 6 read_file_window + 9 memory)

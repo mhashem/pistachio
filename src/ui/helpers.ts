@@ -187,3 +187,11 @@ export interface ToolStatusFns {
 export interface HitlFns {
   request: (toolName: string, message?: string) => Promise<boolean>;
 }
+
+/**
+ * Callback interface for agent-initiated clarification prompts.
+ * Wired from cli.ts (clarificationRequest) → App.tsx (ClarificationPrompt component).
+ */
+export interface ClarificationFns {
+  request: (question: string) => Promise<string>;
+}

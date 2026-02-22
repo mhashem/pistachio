@@ -37,7 +37,6 @@ function truncateToolOutput(raw: unknown, toolName: string): string {
 /** Tools that modify files — snapshot capture happens before these execute. */
 const SNAPSHOT_TOOLS = new Set([
   'write_file',
-  'patch_file',
   'delete_file',
   'move_file',
   'edit_file',

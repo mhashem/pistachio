@@ -13,6 +13,7 @@ import {
   formatErrorMessage,
   type HistoryEntry,
   type HitlFns,
+  type ClarificationFns,
   isAuthError,
   logError,
   type ToolStatusEntry,
@@ -20,6 +21,7 @@ import {
 } from './helpers.js';
 import { InputPrompt } from './InputPrompt.js';
 import { HitlConfirm } from './HitlConfirm.js';
+import { ClarificationPrompt } from './ClarificationPrompt.js';
 import { Onboarding } from './Onboarding.js';
 import { AgentCoreV2, COMPACTION_WARN_PCT } from '../core/agent.js';
 import type { SpinnerFns } from '../tools/ai-sdk-adapter.js';
@@ -64,6 +66,7 @@ type AppPhase =
   | { type: 'idle' }
   | { type: 'running'; startTime: number; cancelled: boolean }
   | { type: 'hitl'; toolName: string; message?: string; resolve: (ok: boolean) => void }
+  | { type: 'asking'; question: string; resolve: (answer: string) => void }
   | { type: 'error'; message: string; isAuth: boolean };
 
 interface AppState {
@@ -95,6 +98,8 @@ type Action =
   | { type: 'TOGGLE_LIVE_REASONING' }
   | { type: 'SET_HITL'; toolName: string; message?: string; resolve: (ok: boolean) => void }
   | { type: 'RESOLVE_HITL' }
+  | { type: 'SET_ASKING'; question: string; resolve: (answer: string) => void }
+  | { type: 'RESOLVE_ASKING' }
   | { type: 'SET_ERROR'; message: string; isAuth: boolean }
   | { type: 'CLEAR_ERROR' }
   | { type: 'TOGGLE_TASK_TRACKER' }
@@ -189,6 +194,18 @@ function reducer(state: AppState, action: Action): AppState {
         phase: { type: 'running', startTime: Date.now(), cancelled: false },
         spinnerText: 'Thinking...',
       };
+    case 'SET_ASKING':
+      return {
+        ...state,
+        phase: { type: 'asking', question: action.question, resolve: action.resolve },
+        spinnerText: null,
+      };
+    case 'RESOLVE_ASKING':
+      return {
+        ...state,
+        phase: { type: 'running', startTime: Date.now(), cancelled: false },
+        spinnerText: 'Thinking...',
+      };
     case 'SET_ERROR':
       return {
         ...state,
@@ -234,6 +251,7 @@ interface AppProps {
   spinnerFns: SpinnerFns;
   toolStatusFns: ToolStatusFns;
   hitlFns: HitlFns;
+  clarificationFns: ClarificationFns;
   snapshotManager?: SnapshotManager;
   showOnboarding?: boolean;
 }
@@ -265,6 +283,7 @@ export const App: React.FC<AppProps> = ({
   spinnerFns,
   toolStatusFns,
   hitlFns,
+  clarificationFns,
   snapshotManager,
   showOnboarding,
 }) => {
@@ -322,6 +341,15 @@ export const App: React.FC<AppProps> = ({
       });
     };
   }, [hitlFns]);
+
+  // Wire clarificationFns to dispatch — shows ClarificationPrompt component
+  useEffect(() => {
+    clarificationFns.request = (question: string): Promise<string> => {
+      return new Promise<string>((resolve) => {
+        dispatch({ type: 'SET_ASKING', question, resolve });
+      });
+    };
+  }, [clarificationFns]);
 
   // Wire toolStatusFns to dispatch + static items
   useEffect(() => {
@@ -859,6 +887,16 @@ export const App: React.FC<AppProps> = ({
             if (allowAll) dispatch({ type: 'SET_AUTO_APPROVE' });
             (state.phase as any).resolve(confirmed);
             dispatch({ type: 'RESOLVE_HITL' });
+          }}
+        />
+      )}
+
+      {state.phase.type === 'asking' && (
+        <ClarificationPrompt
+          question={state.phase.question}
+          onAnswer={(answer) => {
+            (state.phase as any).resolve(answer);
+            dispatch({ type: 'RESOLVE_ASKING' });
           }}
         />
       )}
