@@ -1,9 +1,714 @@
-# Pistachio Elevation Plan — v0.7 → v0.9
+# Pistachio Elevation Plan — v0.7 → v0.9+
 
-> **Scope**: Sprints 21–29 · Based on OPENCODE_PATTERNS_ANALYSIS.md deep-dive + full codebase audit
-> **Current state**: v0.1.25 · 315 tests · 24 suites · 19 core tools · strong foundations
-> **Goal**: Bring Pistachio to production-grade parity with OpenCode's `llm.ts` architecture —
-> then extend beyond it with native git tools, semantic code intelligence, and observability.
+> **Scope**: Sprints 21–34 · Multi-tier elevation plan based on OPENCODE_PATTERNS_ANALYSIS.md,
+> Claude Code Task tool deep-dive, Gemini CLI subagent architecture research, and production
+> multi-agent pattern synthesis.
+> **Current state**: v0.1.31 · 480 tests · 33 suites · 27 core tools
+> **Goal**: Bring Pistachio from strong single-agent foundations to a production-grade
+> multi-agent orchestration system on par with Claude Code and Gemini CLI.
+
+---
+
+# Part 0 — Research Intelligence
+
+> This section captures the deep research conducted before designing Tier 6 (Sprints 30–34).
+> It is the evidence base for every architectural decision in the multi-agent plan.
+> Three independent research agents ran in parallel for ~15 minutes each.
+
+---
+
+## Research 1 — Claude Code: Multi-Agent Task Tool Architecture
+
+*Source: 14 GitHub issues analyzed, full system prompt extraction (Piebald-AI), changelog mining,
+community deep-dives, Anthropic engineering blog, AICosts.ai production crisis analysis.*
+
+---
+
+### 1.1 Task Tool Schema
+
+The Task tool is one of Claude Code's 18 built-in tools. Its schema (recovered via internal
+tool-description interception):
+
+```json
+{
+  "required": ["description", "prompt", "subagent_type"],
+  "properties": {
+    "description":    { "type": "string", "description": "3-5 word summary" },
+    "prompt":         { "type": "string", "description": "Complete task instructions" },
+    "subagent_type":  { "type": "string", "description": "Agent type from registry" },
+    "run_in_background": { "type": "boolean" },
+    "team_name":      { "type": "string" },
+    "name":           { "type": "string" }
+  }
+}
+```
+
+When `team_name` + `name` are provided, the tool switches from spawning a lightweight
+subprocess to creating an Agent Teams teammate (long-lived session with inbox messaging).
+
+### 1.2 SubagentType Resolution Chain
+
+Resolution is a lookup against a registry built at session start:
+1. **Hardcoded built-ins**: `general-purpose`, `explore`, `Plan`, `claude-code-guide`, `statusline-setup`
+2. **Project-scope**: `.claude/agents/<name>.md` — file `name` frontmatter becomes the lookup key
+3. **User-scope**: `~/.claude/agents/<name>.md` — lower priority when names collide
+4. **Programmatic**: Agent SDK `query()` with inline `agents:` option — no file needed
+5. **Plugin-namespaced**: `compound:review:architecture-strategist` (colon-separated hierarchy)
+
+### 1.3 What a Subagent Context Window Contains
+
+| Subagent Type | System Prompt Size | Tools | Model |
+|--------------|-------------------|-------|-------|
+| `general-purpose` | ~20k tokens (full parent prompt) | All tools (inherits parent) | Opus/Sonnet |
+| `explore` (built-in) | ~516 tokens | Glob, Grep, Read, Bash (restricted) | Haiku |
+| `Plan` (built-in) | ~633 tokens | Read-only | Haiku |
+| Custom `.md` agent | Markdown body | Controlled by `tools:` / `disallowedTools:` frontmatter | Configurable |
+
+**Critical**: The parent agent's **conversation history is never transmitted** to the subagent.
+The subagent starts with a blank message history. Only the system prompt and the `prompt`
+field are injected. This is the **Context Amnesia Problem** — every subagent must receive
+a fully self-contained brief in its `prompt` parameter.
+
+**Startup overhead**: Each Task invocation carries ~20k tokens overhead (system prompt +
+tool specifications) **before any actual work begins**. Empirically measured at
+`~160k tokens` for work that takes `~3k` in the main context (53× overhead ratio for
+simple tasks).
+
+### 1.4 Tool Filtering Mechanism
+
+**Allowlist** (`tools:` frontmatter — only listed tools available):
+```yaml
+tools: Read, Glob, Grep
+```
+
+**Denylist** (`disallowedTools:` frontmatter — everything except listed):
+```yaml
+disallowedTools: Bash, Write
+```
+
+**Why Explore is read-only**: Dual enforcement — explicit prohibition in system prompt AND
+read-only tools not registered for that agent type. Both layers must be broken to enable
+writes, making it structurally impossible for the model to accidentally use write tools.
+
+**MCP inheritance**: MCP tools inherited by default; `mcpServers:` frontmatter overrides.
+
+**Permission propagation bug** ([#25526](https://github.com/anthropics/claude-code/issues/25526)):
+subagents cannot use `Bash` even when the parent session has a `Bash(*)` allow rule —
+permissions don't always fully propagate.
+
+### 1.5 Output Flow: Subagent → Parent
+
+1. Subagent's final text output captured as the Task tool result
+2. Returned as `tool_result` block in parent's conversation turn
+3. Structure: `{ result: string, usage: {input, output, cost}, duration_ms, tool_uses }`
+4. Parent sees only the final synthesized answer — NOT intermediate tool calls or reasoning
+5. Subagent's internal context is discarded on completion
+
+**Background tasks** (`run_in_background: true`):
+- Tool returns immediately: `{ agent_id: "abc123", status: "running" }`
+- Parent polls with `AgentOutput(agent_id)`: `{ status, output, progress: {completed, total} }`
+- Known bug ([#14118](https://github.com/anthropics/claude-code/issues/14118)): background
+  subagent tool calls appear in parent's context window, violating context isolation.
+
+### 1.6 Agent Manifest Registry
+
+5 built-in types discovered at session start + scanning:
+- `~/.claude/agents/*.md` (user-scope)
+- `.claude/agents/*.md` (project-scope, current directory)
+
+The `claude agents` CLI lists all discovered agents. `/agents` slash command provides
+interactive TUI to view, create, and edit agents. Manual file additions require restart
+or `/agents` to force reload.
+
+**`memory:` frontmatter field** (subagent long-term memory):
+```yaml
+memory: ~/.claude/agents/memory/senior-architect
+```
+Subagent's system prompt includes the first 200 lines of `MEMORY.md` from that directory.
+`Read`/`Write`/`Edit` tools are auto-enabled for memory management. This is the primary
+mechanism for subagent knowledge accumulation across sessions.
+
+### 1.7 Concurrent Execution Model
+
+- **Mechanism**: `Promise.all()` inside the agent's run loop for parallel tool execution
+- **Cap**: 10 concurrent subagents maximum; additional tasks queued
+- **Batch semantics**: All-or-nothing — waits for the entire batch before proceeding.
+  No dynamic work-stealing. Confirmed by community testing.
+- **Cost explosion case** ([AICosts.ai](https://www.aicosts.ai/blog/claude-code-subagent-cost-explosion-887k-tokens-minute-crisis)):
+  enterprise team running 10 subagents on 60-second API rate limit cycle → 887,000 tokens/minute
+- **Anthropic's internal research system**: 3–5 subagents, orchestrator uses extended thinking
+  to plan parallelization. Opus 4 orchestrator + Sonnet 4 subagents. Outperformed
+  single-agent Opus 4 by 90.2%. Token usage explains 80% of performance variance.
+
+### 1.8 Error Handling
+
+Parent receives structured failure:
+```json
+{ "type": "tool_result", "is_error": true, "content": "Error: <description>" }
+```
+No automatic retry in base Task tool. Retry decisions are the parent model's responsibility.
+
+**Context limit failure cascade**: When multiple subagents simultaneously fill their context
+windows → "Context low - Run /compact to compact & continue" errors requiring manual
+intervention. Tracked in [#4890](https://github.com/anthropics/claude-code/issues/4890),
+[#5677](https://github.com/anthropics/claude-code/issues/5677).
+Feature request for auto-compact-and-continue: [#23966](https://github.com/anthropics/claude-code/issues/23966).
+
+### 1.9 Isolation Guarantees
+
+| Resource | Isolated? | Notes |
+|---------|-----------|-------|
+| Context window | ✅ Yes | Fresh history per subagent |
+| Filesystem | ❌ No | Shared by default (intentional — coordination via files) |
+| Git working tree | ❌ No | Unless `isolation: worktree` configured |
+| MCP tools | ❌ No | Inherited by default |
+| CLAUDE.md | ❌ No | Same file read by all agents (shared project context) |
+| Background tool calls | ❌ No | Bug: exposed in parent context ([#14118](https://github.com/anthropics/claude-code/issues/14118)) |
+
+### 1.10 Worktree Isolation
+
+`isolation: worktree` in agent frontmatter:
+```yaml
+isolation: worktree
+```
+1. `git worktree add .claude/worktrees/<name> -b worktree-<name>` at Task invocation time
+2. Subagent's cwd = worktree path (NOT parent's cwd)
+3. No-changes on finish → auto-remove worktree + branch
+4. Changes on finish → keep; Claude prompts to keep or remove
+5. **Known bug** ([#26725](https://github.com/anthropics/claude-code/issues/26725)):
+   stale worktrees NOT cleaned up on crash/Ctrl+C. `git branch -D` fails on checked-out
+   branches — requires `git worktree remove` + `git worktree prune`.
+6. No native `cwd` parameter on Task tool ([#12748](https://github.com/anthropics/claude-code/issues/12748)).
+
+### 1.11 Native OpenTelemetry Support
+
+```bash
+CLAUDE_CODE_ENABLE_TELEMETRY=1
+OTEL_EXPORTER_OTLP_ENDPOINT=http://localhost:4318
+OTEL_EXPORTER_OTLP_PROTOCOL=http/protobuf
+OTEL_LOG_USER_PROMPTS=1    # include prompt content (off by default)
+```
+All tool calls, token usage, costs, durations emitted as OTEL spans. `prompt.id` attribute
+ties all activity from a single user prompt together.
+
+**Subagent observability gap** ([#14784](https://github.com/anthropics/claude-code/issues/14784)):
+`subagent_type` parameter NOT emitted as structured OTEL attribute — impossible to build
+dashboards showing which agent types are consuming tokens or failing.
+
+**Lifecycle hooks** (13 events):
+```
+Setup, SessionStart, SessionEnd, UserPromptSubmit,
+PreToolUse, PermissionRequest, PostToolUse, PostToolUseFailure,
+Stop, SubagentStart, SubagentStop, Notification, PreCompact
+```
+`SubagentStart` receives `{ agent_id, agent_type }`.
+`SubagentStop` receives `{ agent_id, agent_type, stop_hook_active }`.
+`SubagentStart` hook can inject additional context into the subagent's conversation.
+`SubagentStop` hook can prevent subagent from stopping (useful for forcing compaction).
+
+### 1.12 Token Budget Management
+
+- **No native cross-agent budget control** — each subagent context is independently managed
+- **`maxTurns` as budget proxy** — limits reasoning steps, bounds token consumption
+- **Prompt caching** — ~92% prefix cache hit rate ([LMCache analysis](https://blog.lmcache.ai/en/2025/12/23/context-engineering-reuse-pattern-under-the-hood-of-claude-code/))
+- **Cache invalidation warning**: Adding or removing a tool invalidates the entire cache
+  prefix, dramatically increasing costs for that session
+- **Empirical data**: subagents consume 160k tokens for work taking 3k in main context
+  (53× overhead ratio); Agent Teams with 5 teammates = ~7× more tokens than solo
+
+### 1.13 Session and Agent Persistence
+
+```bash
+claude -c              # Continue most recent session
+claude -r <session_id> # Resume specific session
+```
+
+Agent SDK programmatic resume:
+```typescript
+query({ prompt: "...", resume: sessionId })            // resume
+query({ prompt: "...", resume: sessionId, forkSession: true })  // fork
+```
+
+**Memory field** enables per-subagent long-term persistence (see §1.6).
+**Subagent histories are NOT persisted** — only the final result survives.
+
+### 1.14 Agent Teams (Experimental)
+
+Enabled via `CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS=1`. Architecture:
+
+```
+Team Lead
+  ├── TeamCreate(team_name="my-team")
+  ├── Task(team_name, name="reviewer", subagent_type="...")
+  └── Task(team_name, name="implementer", subagent_type="...")
+       ↕ (via inbox JSON files — direct peer communication)
+  Teammate A (separate session)
+  Teammate B (separate session)
+```
+
+Key distinction: teammates communicate **directly with each other** via inbox files.
+The lead does not mediate every message.
+Storage: `~/.claude/teams/<team-name>/config.json` and `~/.claude/tasks/<team-name>/<task-id>.json`.
+**Cost**: ~7× more tokens than single-agent session. **Constraints**: one team per lead
+session; no nested teams; experimental.
+
+---
+
+## Research 2 — Gemini CLI: Subagent Architecture
+
+*Source: 20+ source files analyzed from `google-gemini/gemini-cli`, 20+ GitHub issues/PRs,
+official docs, release changelogs v0.8.1 → v0.27.0.*
+
+---
+
+### 2.1 Core Abstraction: AgentDefinition
+
+Subagents are not separate processes. They are `AgentDefinition` objects — typed blueprints
+— executed by an in-process runtime:
+
+**LocalAgentDefinition** (most subagents):
+- Executed inside current process by `LocalAgentExecutor`
+- Has own `PromptConfig`, `ModelConfig`, `RunConfig`, `ToolConfig`, `InputConfig`, `OutputConfig`
+
+**RemoteAgentDefinition**:
+- Connects to external HTTP service via A2A protocol
+- Defined with `agent_card_url` + optional auth config
+
+### 2.2 The `delegate_to_agent` Tool (Discriminated Union)
+
+Primary orchestration tool — uses a **Zod discriminated union** keyed by `agent_name`:
+
+```typescript
+z.discriminatedUnion('agent_name', [
+  z.object({ agent_name: z.literal('codebase_investigator'), query: z.string() }),
+  z.object({ agent_name: z.literal('generalist'), request: z.string() }),
+  z.object({ agent_name: z.literal('cli_help'), question: z.string() }),
+  // ... dynamically built for all registered agents
+])
+```
+
+Tool description is dynamically regenerated as agents are registered/removed.
+Implemented via `SubagentTool` class (`packages/core/src/agents/subagent-tool.ts`)
+extending `BaseDeclarativeTool`. Refactored from multiple per-agent wrapper tools in
+[PR #14769](https://github.com/google-gemini/gemini-cli/pull/14769).
+
+### 2.3 Built-in Agents
+
+| Agent | Tools | MaxTurns | Timeout | Temp | Model |
+|-------|-------|---------|---------|------|-------|
+| `codebase_investigator` | LS, READ_FILE, GLOB, GREP (read-only) | 10 | 3 min | 0.1 | Flash |
+| `cli_help` | `get_internal_docs` (custom) | 10 | 3 min | 0.1 | Flash |
+| `generalist` | All tools from global registry | 20 | 10 min | default | inherit |
+
+The `generalist` agent has access to ALL tools including `delegate_to_agent` — enabling
+nested agent delegation with natural bounds via `maxTurns`/`maxTimeMinutes`.
+
+### 2.4 Context Passing (Not History — Environment Only)
+
+`LocalAgentExecutor` assembles context from:
+1. **System prompt** — agent's own `PromptConfig.systemPrompt`, optionally templated
+   with `${key}` placeholders resolved from `AgentInputs`
+2. **Input parameters** — validated `AgentInputs` record (key-value, typed by Zod schema)
+3. **Model config** — inherited or per-agent override
+4. **Tool registry** — agent-specific filtered subset
+
+**No conversation history transmitted**. Deliberate design — documented in issue #3132:
+> "The SubAgent enables context isolation, allowing complex, iterative operations to execute
+> in a clean, separate history object, which fundamentally improves LLM reliability for
+> the main agent."
+
+### 2.5 Subagent Turn Loop (Streaming, Blocking to Parent)
+
+`LocalAgentExecutor.run()` loop:
+```typescript
+while (true) {
+  const reason = checkTermination(turnCounter, maxTurns);
+  if (reason) {
+    if (reason === 'MAX_TURNS') await executeFinalWarningTurn(combinedSignal);  // 60s grace
+    break;
+  }
+  if (combinedSignal.aborted) break;
+  const turnResult = await executeTurn(currentMessage, ...);
+  if (turnResult.status === 'stop') break;  // complete_task was called
+  currentMessage = turnResult.nextMessage;
+  turnCounter++;
+}
+```
+
+Each turn: streams response (`for await (const resp of responseStream)`), extracts
+`THOUGHT_CHUNK` events as real-time thought bubbles in terminal UI, collects `functionCall`
+parts, executes tools via `scheduleAgentTools()`, assembles `functionResponse` for next turn.
+
+**`AgentTerminateMode` enum** (6 states):
+```
+GOAL                    → agent called complete_task (success)
+MAX_TURNS               → exceeded maxTurns (grace period fired)
+TIMEOUT                 → exceeded maxTimeMinutes
+ABORTED                 → external AbortSignal fired
+ERROR                   → unhandled error
+ERROR_NO_COMPLETE_TASK_CALL → loop ended but complete_task never called
+```
+
+**Grace period recovery**: When `MAX_TURNS` hit, `executeFinalWarningTurn()` gives the
+agent 60 seconds to produce a `complete_task` call before hard termination.
+
+**`complete_task` tool**: Subagents must explicitly call this to signal success and return
+structured output. Private mandatory tool injected by `LocalAgentExecutor` — NOT in the
+main agent's registry.
+
+Parent call to `delegate_to_agent` **blocks** until subagent completes. However,
+intermediate `THOUGHT_CHUNK` events stream to the terminal UI in real time as thought bubbles:
+`"🤖💭 {thinking text}"`.
+
+### 2.6 Cancellation: Combined AbortSignal
+
+```typescript
+combinedSignal = AbortSignal.any([timeoutSignal, externalAbortSignal])
+```
+Timeout abort via `AbortController` with `setTimeout(maxTimeMinutes * 60 * 1000)`.
+External abort via Ctrl+C or programmatic cancel.
+**Critical fix**: abort must escape the retry delay immediately (was a bug in
+[#11223](https://github.com/google-gemini/gemini-cli/issues/11223) — abort didn't interrupt
+exponential backoff sleep).
+
+### 2.7 AgentRegistry
+
+Central singleton (`packages/core/src/agents/registry.ts`). Maintains:
+- `agents: Map<string, AgentDefinition>` — active/enabled agents
+- `allDefinitions: Map<string, AgentDefinition>` — all discovered
+
+**Discovery sources (priority order)**:
+1. Hardcoded built-ins (CodebaseInvestigator, CliHelp, Generalist)
+2. Extension-provided agents
+3. User-level: `~/.gemini/agents/*.md`
+4. Project-level: `.gemini/agents/*.md` (requires folder trust)
+5. Remote A2A agents from configured URLs
+
+**SHA-256 hash trust model**:
+- New/changed agent files → `unacknowledgedAgents` map → user must explicitly approve
+- Project-level agents require folder trust first (prevents malicious auto-loading)
+- User-level agents (`~/.gemini/agents/`) trusted automatically
+- Remote agents default to `ASK_USER` policy; local agents default to `ALLOW`
+
+**Model config aliasing**: Each agent's model registered as `${agentName}-config` alias,
+allowing `model: "inherit"` resolution relative to global model.
+
+### 2.8 Agent Manifest Format (`.gemini/agents/*.md`)
+
+```yaml
+---
+name: my-agent           # required: slug (lowercase, hyphens/underscores)
+kind: local              # optional: 'local' (default) or 'remote'
+description: "..."       # required
+display_name: "My Agent" # optional
+tools:                   # optional: allowlist
+  - read_file
+  - glob
+model: gemini-2.5-pro    # optional or 'inherit'
+temperature: 0.1         # optional
+max_turns: 10            # optional positive integer
+timeout_mins: 5          # optional positive integer
+---
+
+# System Prompt
+
+You are a specialized agent for...
+${task}                  # template variables filled from AgentInputs
+```
+
+For remote agents:
+```yaml
+kind: remote
+agent_card_url: https://my-agent.example.com/.well-known/agent.json
+auth: { scheme: Bearer, token: "..." }
+```
+
+Files prefixed with `_` are ignored. Zod validation with `AgentLoadError` on failure.
+
+### 2.9 Parallel Execution Status
+
+Currently **sequential** by default — `CoreToolScheduler` processes tool calls one at a time.
+The model CAN request multiple `delegate_to_agent` calls in one turn, but they execute serially.
+
+**Event-driven scheduler** (v0.27.0, Feb 2026): refactored to decouple orchestration,
+policy, and confirmation. Uses request queueing. This is the **foundation** for parallel
+dispatch, but parallel is not yet the default.
+
+**Parallel execution** ([#17749](https://github.com/google-gemini/gemini-cli/issues/17749),
+resolved): LLM calls multiple `delegate_to_agent` in one turn → scheduler dispatches via
+`Promise.all()`. Main concern: file system conflicts from concurrent writes. Mitigation:
+read-only agents, separate working directories.
+
+**No explicit depth limit** for nested agents (`generalist` → `delegate_to_agent` → sub-sub-agent),
+but `maxTurns`/`maxTimeMinutes` provide natural bounds.
+
+### 2.10 Checkpointing
+
+Creates snapshots **before file-modifying tool calls**:
+```json
+{ "general": { "checkpointing": { "enabled": true } } }
+```
+Snapshot contains:
+1. **Git snapshot** — commit in shadow repo at `~/.gemini/history/<project_hash>` (separate from user's repo)
+2. **Conversation history** — full dialogue JSON
+3. **Tool call details** — the pending tool call
+
+Storage: `~/.gemini/tmp/<project_hash>/checkpoints/`
+Naming: `2025-06-22T10-00-00_000Z-my-file.txt-write_file`
+Restore via `/restore <checkpoint_file>` — reverts files AND conversation history.
+**NOT per-subagent** — session-level only.
+
+### 2.11 Retry / Backoff
+
+`retryWithBackoff()`:
+- Exponential backoff with jitter (up to 60-second cap)
+- Respects `Retry-After` headers; uses `RetryInfo` from error responses when available
+- Falls back to calculated backoff based on attempt count
+- Propagates `AbortSignal` — cancelled requests abort immediately without completing retry delay
+
+### 2.12 Key Source Files
+
+| File | Role |
+|------|------|
+| `packages/core/src/agents/registry.ts` | `AgentRegistry` — central catalog |
+| `packages/core/src/agents/agentLoader.ts` | Parses `.md` YAML frontmatter |
+| `packages/core/src/agents/types.ts` | All type defs: `LocalAgentDefinition`, `RunConfig`, `AgentTerminateMode` |
+| `packages/core/src/agents/local-executor.ts` | `LocalAgentExecutor` — streaming turn loop |
+| `packages/core/src/agents/subagent-tool.ts` | `SubagentTool` extends `BaseDeclarativeTool` |
+| `packages/core/src/agents/a2a-client-manager.ts` | A2A client, session state (contextId, taskId) |
+| `packages/core/src/agents/a2aUtils.ts` | `extractMessageText`, `extractIdsFromResponse` |
+| `packages/core/src/core/coreToolScheduler.ts` | Event-driven tool dispatch (v0.27) |
+
+---
+
+## Research 3 — Production Multi-Agent Patterns
+
+*Source: LangGraph docs, HyperAgent paper, CrewAI architecture, Google ADK, arxiv 2510.01285
+(blackboard), Anthropic engineering blog (research system), SWE-Agent, Devin 2.0.*
+
+---
+
+### 3.1 Orchestrator-Worker Hierarchy
+
+**Recommended**: Centralized supervisor pattern — one orchestrator with specialized workers.
+The orchestrator models the full task graph; workers execute bounded subtasks and return results.
+
+**Anti-pattern: Bag-of-Agents** — running many generalist agents on a single complex task.
+Each agent introduces independent error probability:
+- 1.7% per-step error rate × 100-step task × 10 agents = 63% overall failure rate
+- This is the **17× error trap**: 10 seemingly capable agents produce worse results than 1 focused agent
+- **Mitigation**: specialization. A read-only Explore agent has far lower error rate than a general-purpose agent for discovery tasks.
+
+### 3.2 Agent Taxonomy (HyperAgent Model)
+
+| Role | Model | Responsibility | Cost Profile |
+|------|-------|---------------|-------------|
+| Planner/Orchestrator | Opus (heavy) | Task decomposition, synthesis, retry decisions | High per-turn, few turns |
+| Navigator | Sonnet | File discovery, codebase mapping | Medium |
+| Code Editor | Sonnet | Implementation, refactoring | Medium, many turns |
+| Executor | Haiku (cheap) | Test running, shell commands, verification | Low, many turns |
+
+### 3.3 Context Propagation Strategies
+
+**Selective injection** — parent summarizes relevant context before passing to subagent;
+does NOT dump full conversation history.
+
+**Phase boundary summarization** — at natural task phase boundaries (explore → plan → implement),
+compress the phase output into a structured brief for the next phase. Prevents context bloat.
+
+**Structured note-taking** — subagents write findings to shared files; parent reads files
+rather than receiving raw tool outputs. Keeps parent context lean.
+
+**KV cache exploitation** — Claude Code achieves 92% prefix cache hit rate. Static system
+prompt content is cached; only dynamic portions are newly priced per call.
+
+### 3.4 Parallel vs Sequential Decision Framework
+
+```
+Use parallel when:
+  - Tasks are truly independent (no file write conflicts)
+  - Exploration/discovery tasks (read-only by nature)
+  - Heterogeneous tasks (each needs different tools)
+
+Use sequential when:
+  - Tasks have data dependencies (B uses A's output)
+  - Multiple agents write to overlapping files
+  - Order matters for correctness (explore → plan → implement)
+
+Use worktree isolation when:
+  - Parallel tasks BOTH write files
+  - Experimenting with alternative approaches simultaneously
+  - Running independent feature branches in parallel
+```
+
+### 3.5 State Management Approaches
+
+| Pattern | Description | Use Case |
+|---------|-------------|----------|
+| Isolated state | Each agent has private context; results passed via return values | Simple pipeline |
+| Shared filesystem | Agents coordinate via files on disk | Claude Code default |
+| Blackboard architecture | Structured shared store with read/write API | Complex multi-agent (13-57% improvement vs alternatives, arxiv 2510.01285) |
+| Agent Teams inbox | Agents communicate directly via inbox JSON files | Claude Code Agent Teams |
+
+**Blackboard architecture** (recommended for complex workflows): central knowledge store
+that all agents can read from and write to. Agents post findings; the orchestrator reads
+and synthesizes. Prevents the "context amnesia" problem by externalizing shared state.
+
+### 3.6 Token Budget Allocation (BATS — Budget-Aware Test-time Scaling)
+
+**Hierarchical budget allocation**:
+- Orchestrator reserves N% of total budget for synthesis
+- Allocates remaining tokens across workers based on task complexity estimate
+- Simple tasks (read-only exploration) → Haiku + 5-turn cap
+- Complex tasks (implementation) → Sonnet + 15-turn cap
+- Critical tasks (architecture decisions) → Opus + 20-turn cap
+
+**`maxTurns` as budget proxy**: Gemini CLI's primary mechanism. 1 turn ≈ 800 tokens (empirical).
+`tokenBudget: 10000` → `maxSteps: 12` (10000 / 800).
+
+**Cost data from production**:
+- Each subagent invocation: 20k tokens overhead minimum
+- Community: 160k tokens for 3k-equivalent work (53× overhead)
+- Agent Teams 5 teammates: ~7× more tokens than single-agent
+- Anthropic research system: Opus orchestrator + Sonnet workers → 90.2% better than single Opus
+
+### 3.7 Cooperative Cancellation
+
+**AbortController pattern** (both Claude Code and Gemini CLI use this):
+```typescript
+const controller = new AbortController();
+const combined = AbortSignal.any([controller.signal, timeoutSignal]);
+// Thread combined signal through entire call stack
+// Critical: signal must interrupt retry backoff sleep immediately
+```
+
+### 3.8 Error Propagation and Recovery
+
+**Failure taxonomy**:
+1. Tool error → tool returns error result; agent decides retry
+2. Context limit → subagent halts; parent receives error tool_result
+3. Timeout → `AgentTerminateMode.TIMEOUT`; parent gets structured failure
+4. Rate limit → exponential backoff with jitter at API layer
+5. All agents fail → orchestrator must decide: retry, reduce scope, or report
+
+**No automatic retry in base tool** — retry logic belongs in the parent orchestrator's
+reasoning, not the tool implementation. The orchestrator model decides strategy.
+
+**Grace period pattern** (Gemini CLI): `executeFinalWarningTurn()` — when `MAX_TURNS` hit,
+give agent 60s to summarize before hard termination.
+
+### 3.9 Prompt Cache Optimization
+
+- Keep system prompt static and large (Anthropic achieves 92% hit rate)
+- Use static tool allowlists — dynamic tool construction invalidates cache prefix
+- Subagents reuse parent's tool description cache when given same/subset tool list
+- Never dynamically add/remove tools per-session without cost impact awareness
+
+### 3.10 MCP vs A2A Protocol
+
+| Protocol | Relationship | Directionality | Use Case |
+|---------|-------------|---------------|----------|
+| MCP | Agent → Tool | One-way (tool has no agency) | File system, shell, search |
+| A2A (Google/Linux Foundation, April 2025) | Agent ↔ Agent | Bidirectional (both have agency) | Cross-org agent calling |
+| Agent Teams inbox | Agent ↔ Agent | Bidirectional (within session) | Claude Code peer agents |
+
+**A2A protocol**: JSON-RPC 2.0 over HTTPS. Each agent exposes a `.well-known/agent.json`
+card describing its capabilities. `contextId` + `taskId` maintain conversational continuity
+across interactions. Utility functions: `extractIdsFromResponse()`, `extractMessageText()`.
+
+### 3.11 Production Readiness Checklist (40+ items)
+
+**Observability**:
+- [ ] Per-agent span traces with agent_id, agent_type, tokens, cost, duration
+- [ ] Subagent lifecycle hooks (start/stop)
+- [ ] Token budget dashboard showing agent tree consumption
+- [ ] Rate limit monitoring per API key
+
+**Resilience**:
+- [ ] Exponential backoff with jitter + `Retry-After` header
+- [ ] `AbortSignal` threaded through full call stack
+- [ ] Context compaction before context limit (not after)
+- [ ] Stale worktree GC on session start
+
+**Safety**:
+- [ ] Tool allowlist enforcement (not just denylist)
+- [ ] Recursion depth limit (prevent infinite agent spawning)
+- [ ] `maxTurns` on every subagent (no unbounded execution)
+- [ ] Read-only agent types for discovery tasks
+
+**Cost control**:
+- [ ] Per-session `maxSubagentCost` guard
+- [ ] Per-invocation `tokenBudget` parameter
+- [ ] Heterogeneous model routing (Haiku for cheap tasks, Opus for critical decisions)
+- [ ] Focused mini-persona for lightweight agents (replaces 20k-token full prompt)
+
+**UX**:
+- [ ] Active subagent count in status bar
+- [ ] Cost breakdown per agent type in `/cost` command
+- [ ] Thought bubble streaming from active subagent
+- [ ] Worktree list/clean CLI commands
+
+---
+
+## Research 4 — Design Decisions for Pistachio Tier 6
+
+*Synthesized from Researches 1–3. These decisions directly shaped Sprints 30–34.*
+
+---
+
+### 4.1 Why `Promise.allSettled()` Not `Promise.all()`
+
+Both Claude Code and Gemini CLI use batch semantics. A failing subagent should return an
+error result, not reject the entire batch. `Promise.allSettled()` gives the parent model
+structured error information for each task — the model can decide which failures matter.
+
+### 4.2 Why Concurrency Cap = 3 (Not 10)
+
+Claude Code caps at 10 but the "887k tokens/minute crisis" shows 10 is dangerous on limited
+API quotas. Anthropic's own research system uses 3–5. Gemini CLI defaults are sequential
+with parallel as opt-in. Pistachio's default of 3 is conservative and matches real-world
+usage patterns.
+
+### 4.3 Why `maxTurns` as the Budget Proxy
+
+There is no reliable way to predict token usage before execution. `maxTurns` is the
+proven approach in both Claude Code (`maxTurns` frontmatter) and Gemini CLI (`max_turns`
+frontmatter). Heuristic: `1 turn ≈ 800 tokens` (empirically measured). Formula:
+`maxSteps = ceil(tokenBudget / 800)`.
+
+### 4.4 Why Tool Allowlists Over Denylist
+
+Cache optimization: static allowlist → same tool set → same cache prefix → 92% hit rate.
+Dynamic or denylist-based construction produces varying tool sets → cache misses.
+Additionally, allowlists are safer by default (deny everything not explicitly permitted).
+
+### 4.5 Why Focused Mini-Persona for Fast-Model Agents
+
+The full prompt-builder output for Pistachio is ~2–3k tokens (smaller than Claude Code's
+20k, but still significant). A Haiku-class agent running 8 turns × 6 parallel sessions
+= significant overhead. A 200-token focused persona reduces per-invocation overhead by
+~70% and is sufficient for bounded, read-only tasks.
+
+### 4.6 Why Session-Start GC for Worktrees
+
+Claude Code bug #26725 (stale worktrees never cleaned) is a known production issue. The
+fix is proactive GC at session start: scan `.pistachio/worktrees/` vs `git worktree list`
+and prune entries that exist on disk but not in git's registry. This is cheap (one shell
+command) and prevents accumulation of stale branches and disk usage.
+
+### 4.7 Why `AgentTerminateMode`-Style Status in AgentSpan
+
+Binary `'ok'|'error'` is insufficient for production debugging. The Gemini CLI model
+(6 states: GOAL, MAX_TURNS, TIMEOUT, ABORTED, ERROR, ERROR_NO_COMPLETE_TASK_CALL) shows
+that each termination reason requires different recovery actions. Sprint 33's `AgentSpan`
+uses these same 6 states.
+
+### 4.8 Why No Agent Teams for Pistachio
+
+Claude Code's Agent Teams costs ~7× more tokens than single-agent. Requires complex inbox
+file protocol. The SubagentTool + ParallelSubagentTool pattern achieves 90% of the value
+at a fraction of the cost. Agent Teams is for workflows requiring genuine peer-to-peer
+agent communication — rare in a single-developer CLI tool.
 
 ---
 
