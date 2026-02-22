@@ -1,0 +1,133 @@
+@import 'tailwindcss';
+@import 'tw-animate-css';
+
+@custom-variant dark (&:is(.dark *));
+
+:root {
+  --background: #0d1117;
+  --foreground: #c9d1d9;
+  --card: #161b22;
+  --card-foreground: #c9d1d9;
+  --popover: #161b22;
+  --popover-foreground: #c9d1d9;
+  --primary: #22c55e;
+  --primary-foreground: #000000;
+  --secondary: #1e293b;
+  --secondary-foreground: #e5e7eb;
+  --muted: #1e293b;
+  --muted-foreground: #6e7681;
+  --accent: #1e293b;
+  --accent-foreground: #e5e7eb;
+  --destructive: #f85149;
+  --destructive-foreground: #ffa198;
+  --border: #30363d;
+  --input: #30363d;
+  --ring: #58a6ff;
+  --chart-1: #22c55e;
+  --chart-2: #f85149;
+  --chart-3: #e3b341;
+  --chart-4: #58a6ff;
+  --chart-5: #c9d1d9;
+  --radius: 0.375rem;
+
+  /* Pistachio CLI tokens */
+  --terminal-bg: #0d1117;
+  --terminal-text: #c9d1d9;
+  --terminal-dim: #6e7681;
+  --terminal-bold: #ffffff;
+  --terminal-success: #22c55e;
+  --terminal-error: #f85149;
+  --terminal-warning: #e3b341;
+  --terminal-info: #58a6ff;
+  --diff-removed-bg: #3d1117;
+  --diff-removed-text: #ffa198;
+  --diff-added-bg: #1a3a1a;
+  --diff-added-text: #7ee787;
+  --diff-border: #22c55e;
+  --badge-run-bg: #22c55e;
+  --badge-run-text: #000000;
+  --badge-resume-bg: #1e293b;
+  --badge-resume-border: #374151;
+  --badge-resume-text: #e5e7eb;
+
+  --sidebar: #161b22;
+  --sidebar-foreground: #c9d1d9;
+  --sidebar-primary: #22c55e;
+  --sidebar-primary-foreground: #000000;
+  --sidebar-accent: #1e293b;
+  --sidebar-accent-foreground: #e5e7eb;
+  --sidebar-border: #30363d;
+  --sidebar-ring: #58a6ff;
+}
+
+/* Single dark theme - terminal only */
+
+@theme inline {
+  --font-sans: 'Geist', 'Geist Fallback';
+  --font-mono: 'Geist Mono', 'Geist Mono Fallback';
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --color-card: var(--card);
+  --color-card-foreground: var(--card-foreground);
+  --color-popover: var(--popover);
+  --color-popover-foreground: var(--popover-foreground);
+  --color-primary: var(--primary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-secondary: var(--secondary);
+  --color-secondary-foreground: var(--secondary-foreground);
+  --color-muted: var(--muted);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-accent: var(--accent);
+  --color-accent-foreground: var(--accent-foreground);
+  --color-destructive: var(--destructive);
+  --color-destructive-foreground: var(--destructive-foreground);
+  --color-border: var(--border);
+  --color-input: var(--input);
+  --color-ring: var(--ring);
+  --color-chart-1: var(--chart-1);
+  --color-chart-2: var(--chart-2);
+  --color-chart-3: var(--chart-3);
+  --color-chart-4: var(--chart-4);
+  --color-chart-5: var(--chart-5);
+  --radius-sm: calc(var(--radius) - 4px);
+  --radius-md: calc(var(--radius) - 2px);
+  --radius-lg: var(--radius);
+  --radius-xl: calc(var(--radius) + 4px);
+  --color-sidebar: var(--sidebar);
+  --color-sidebar-foreground: var(--sidebar-foreground);
+  --color-sidebar-primary: var(--sidebar-primary);
+  --color-sidebar-primary-foreground: var(--sidebar-primary-foreground);
+  --color-sidebar-accent: var(--sidebar-accent);
+  --color-sidebar-accent-foreground: var(--sidebar-accent-foreground);
+  --color-sidebar-border: var(--sidebar-border);
+  --color-sidebar-ring: var(--sidebar-ring);
+
+  /* Pistachio CLI semantic tokens */
+  --color-terminal-bg: var(--terminal-bg);
+  --color-terminal-text: var(--terminal-text);
+  --color-terminal-dim: var(--terminal-dim);
+  --color-terminal-bold: var(--terminal-bold);
+  --color-terminal-success: var(--terminal-success);
+  --color-terminal-error: var(--terminal-error);
+  --color-terminal-warning: var(--terminal-warning);
+  --color-terminal-info: var(--terminal-info);
+  --color-diff-removed-bg: var(--diff-removed-bg);
+  --color-diff-removed-text: var(--diff-removed-text);
+  --color-diff-added-bg: var(--diff-added-bg);
+  --color-diff-added-text: var(--diff-added-text);
+  --color-diff-border: var(--diff-border);
+  --color-badge-run-bg: var(--badge-run-bg);
+  --color-badge-run-text: var(--badge-run-text);
+  --color-badge-resume-bg: var(--badge-resume-bg);
+  --color-badge-resume-border: var(--badge-resume-border);
+  --color-badge-resume-text: var(--badge-resume-text);
+}
+
+@layer base {
+  * {
+    @apply border-border outline-ring/50;
+  }
+  body {
+    @apply bg-background text-foreground;
+  }
+}
