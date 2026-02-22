@@ -80,6 +80,8 @@ interface AppState {
   liveReasoningExpanded: boolean;  // collapsed/expanded state of the live reasoning block
   showTaskTracker: boolean;        // toggled by ctrl+t during running phase
   autoApprove: boolean;            // set by "Yes, allow all" in HITL dialog
+  /** Cumulative session cost string, e.g. "~$0.0042". Empty when unknown. */
+  sessionCostStr: string;
 }
 
 type Action =
@@ -87,7 +89,7 @@ type Action =
   | { type: 'FINISH_ONBOARDING' }
   | { type: 'START_RUN' }
   | { type: 'STREAM_CHUNK'; chunk: string }
-  | { type: 'FINISH_RUN'; response: string }
+  | { type: 'FINISH_RUN'; response: string; sessionCostStr?: string }
   | { type: 'CANCEL_RUN' }
   | { type: 'ADD_USER_MESSAGE'; content: string }
   | { type: 'SET_SPINNER'; text: string | null }
@@ -138,6 +140,7 @@ function reducer(state: AppState, action: Action): AppState {
         thoughts: [],
         liveReasoning: '',
         liveReasoningExpanded: false,
+        sessionCostStr: action.sessionCostStr ?? state.sessionCostStr,
       };
     }
     case 'CANCEL_RUN':
@@ -238,6 +241,7 @@ const initialState: AppState = {
   liveReasoningExpanded: false,
   showTaskTracker: false,
   autoApprove: false,
+  sessionCostStr: '',
 };
 
 // ---------------------------------------------------------------------------
@@ -267,6 +271,8 @@ interface StaticItem {
   envVarCount?: number;
   toolStatus?: ToolStatusEntry;
   elapsed?: string;
+  /** Estimated cost of this turn, e.g. "~$0.0042". Absent when unknown. */
+  cost?: string;
   files?: string[];
 }
 
@@ -629,6 +635,12 @@ export const App: React.FC<AppProps> = ({
 
       const elapsed = ((Date.now() - startTime) / 1000).toFixed(1);
 
+      // Sprint 28: capture cost estimates from the session singleton
+      const lastCostNum = agent.getLastTurnCost();
+      const sessionCostNum = agent.getSessionCost();
+      const turnCostStr = lastCostNum > 0 ? `~$${lastCostNum.toFixed(4)}` : undefined;
+      const sessionCostStr = sessionCostNum > 0 ? `~$${sessionCostNum.toFixed(4)}` : '';
+
       // Freeze live reasoning to a static thought item before FINISH_RUN clears it
       const frozenReasoning = liveReasoningRef.current;
       liveReasoningRef.current = '';
@@ -692,12 +704,13 @@ export const App: React.FC<AppProps> = ({
             id: `timing-${turnId}`,
             type: 'timing',
             elapsed,
+            cost: turnCostStr,
           },
           ...usageItems,
         ]);
       }
 
-      dispatch({ type: 'FINISH_RUN', response: fullResponse });
+      dispatch({ type: 'FINISH_RUN', response: fullResponse, sessionCostStr });
     },
     [agent, isStreaming, state.history, state.phase, exit, snapshotManager],
   );
@@ -774,7 +787,7 @@ export const App: React.FC<AppProps> = ({
           if (item.type === 'timing')
             return (
               <Text key={item.id} dimColor>
-                {'  ' + theme.icons.clock + ' ' + item.elapsed + 's'}
+                {'  ' + theme.icons.clock + ' ' + item.elapsed + 's' + (item.cost ? '  ·  ' + item.cost : '')}
               </Text>
             );
           if (item.type === 'thought') {
@@ -906,6 +919,7 @@ export const App: React.FC<AppProps> = ({
         providerName={providerName}
         usagePct={agent.getTokenUsagePct()}
         phase={state.phase.type}
+        sessionCost={state.sessionCostStr || undefined}
       />
 
       {state.phase.type === 'idle' && (

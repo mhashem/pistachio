@@ -29,3 +29,11 @@ export const logger = winston.createLogger({
     }),
   ],
 });
+
+/**
+ * Injects a session ID into all subsequent log entries.
+ * Call once from cli.ts after the session ID is known (Sprint 28).
+ */
+export function setLoggerSession(sessionId: string): void {
+  logger.defaultMeta = { ...((logger as any).defaultMeta ?? {}), sessionId };
+}

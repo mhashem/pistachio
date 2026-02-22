@@ -7,6 +7,35 @@ import * as path from 'path';
 export class RepoMapGenerator {
   constructor(private parser: ICodeParser) {}
 
+  /**
+   * Parse workspace files and return structured FileMap data.
+   * Used by code-intel tools (get_symbol_definition, find_references)
+   * to search symbols without formatting overhead.
+   */
+  async parseFiles(workspaceRoot: string, files: string[]): Promise<FileMap[]> {
+    const fileMaps: FileMap[] = [];
+    const graph: Record<string, string[]> = {};
+
+    for (const file of files) {
+      try {
+        const fullPath = path.isAbsolute(file) ? file : path.join(workspaceRoot, file);
+        const content = await import('fs/promises').then((fs) => fs.readFile(fullPath, 'utf-8'));
+        const symbols = await this.parser.parse(file, content);
+        fileMaps.push({
+          path: path.relative(workspaceRoot, fullPath),
+          symbols,
+          rank: 0,
+        });
+        graph[file] = this.extractImports(content);
+      } catch {
+        // Skip unreadable files
+      }
+    }
+
+    this.rankFiles(fileMaps, graph);
+    return fileMaps;
+  }
+
   async generate(
     workspaceRoot: string,
     files: string[],

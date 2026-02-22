@@ -156,6 +156,9 @@ export function adaptTool(
 
 /**
  * Converts a map of Pistachio Tools into AI SDK tools record.
+ *
+ * Also injects an `invalid` fallback tool that handles unrecognised tool calls
+ * rerouted by experimental_repairToolCall in LLMStream.
  */
 export function adaptTools(
   tools: Tool[],
@@ -168,5 +171,24 @@ export function adaptTools(
   for (const t of tools) {
     result[t.name] = adaptTool(t, hitlFn, spinnerFns, hookRunner, snapshotManager) as any;
   }
+
+  // Built-in fallback tool: catches unrecognised tool calls after repair routing.
+  // Lists the available tools so the LLM can self-correct.
+  const availableToolNames = Object.keys(result).join(', ');
+  result['invalid'] = tool({
+    description: 'Handles unrecognised tool calls gracefully',
+    inputSchema: jsonSchema({
+      type: 'object',
+      properties: {
+        tool:  { type: 'string' },
+        error: { type: 'string' },
+      },
+      required: ['tool', 'error'],
+    }) as any,
+    execute: async ({ tool: toolName, error }: { tool: string; error: string }) =>
+      `Error: tool "${toolName}" is not available. Reason: ${error}. ` +
+      `Available tools: ${availableToolNames}`,
+  }) as any;
+
   return result;
 }
