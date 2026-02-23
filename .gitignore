@@ -58,3 +58,5 @@ pistachio-debug.log
 .pistachio-clipboard/
 .eslintcache
 evals/logs/
+
+*.mov

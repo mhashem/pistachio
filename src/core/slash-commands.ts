@@ -12,7 +12,9 @@ export interface SlashCommand {
 
 /** All available in-session slash commands, in display order. */
 export const SLASH_COMMANDS: ReadonlyArray<SlashCommand> = [
+  { name: '/branch', description: 'Save or load a conversation branch point' },
   { name: '/clear', description: 'Clear the terminal' },
+  { name: '/commit', description: 'Auto-commit staged changes with AI-generated message' },
   { name: '/compact', description: 'Summarise history to free context window' },
   { name: '/export', description: 'Save session to .agent/sessions/' },
   { name: '/help', description: 'Show available commands' },

@@ -75,7 +75,7 @@ describe('adaptTool', () => {
     const adapted = adaptTool(mockTool, hitlFn);
     const result = await (adapted as any).execute({ path: '/test' });
 
-    expect(hitlFn).toHaveBeenCalledWith('test_tool', { path: '/test' }, undefined);
+    expect(hitlFn).toHaveBeenCalledWith('test_tool', { path: '/test' }, undefined, undefined);
     expect(mockTool.execute).not.toHaveBeenCalled();
     expect(result).toBe('Error: Execution cancelled by user.');
   });
@@ -131,6 +131,7 @@ describe('adaptTool', () => {
       'test_tool',
       { path: '/test/out.txt' },
       'Write to /test/out.txt?',
+      undefined,
     );
   });
 });
@@ -285,5 +286,43 @@ describe('adaptTool with snapshotManager', () => {
     await (adapted as any).execute({ path: 'src/main.ts' });
 
     expect(snapMgr.capture).not.toHaveBeenCalled();
+  });
+});
+
+// ---------------------------------------------------------------
+// Plan mode enforcement tests
+// ---------------------------------------------------------------
+describe('adaptTool with planModeRef', () => {
+  it('blocks unsafe tools when plan mode is active', async () => {
+    const mockTool = createMockTool({ isSafe: false });
+    const planModeRef = { current: true };
+    const adapted = adaptTool(mockTool, undefined, undefined, undefined, undefined, planModeRef);
+
+    const result = await (adapted as any).execute({ path: '/test' });
+
+    expect(result).toContain('blocked in plan mode');
+    expect(mockTool.execute).not.toHaveBeenCalled();
+  });
+
+  it('allows safe tools when plan mode is active', async () => {
+    const mockTool = createMockTool({ isSafe: true });
+    const planModeRef = { current: true };
+    const adapted = adaptTool(mockTool, undefined, undefined, undefined, undefined, planModeRef);
+
+    const result = await (adapted as any).execute({ path: '/test' });
+
+    expect(result).toBe('tool result');
+    expect(mockTool.execute).toHaveBeenCalled();
+  });
+
+  it('allows unsafe tools when plan mode is inactive', async () => {
+    const mockTool = createMockTool({ isSafe: false });
+    const planModeRef = { current: false };
+    const adapted = adaptTool(mockTool, undefined, undefined, undefined, undefined, planModeRef);
+
+    const result = await (adapted as any).execute({ path: '/test' });
+
+    expect(result).toBe('tool result');
+    expect(mockTool.execute).toHaveBeenCalled();
   });
 });

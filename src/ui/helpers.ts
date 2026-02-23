@@ -10,7 +10,7 @@ import { logger } from '../core/logger.js';
 // ---------------------------------------------------------------------------
 // Version (shared with cli.ts)
 // ---------------------------------------------------------------------------
-export const VERSION = '1.0.0';
+export const VERSION = '1.1.0';
 
 // ---------------------------------------------------------------------------
 // @file and @url mention expansion
@@ -182,6 +182,8 @@ export interface ToolStatusEntry {
 export interface ToolStatusFns {
   onStart: (name: string, args?: any) => void;
   onEnd: (name: string, success: boolean, errorMessage?: string, output?: string, extra?: Record<string, any>) => void;
+  /** Populated by the tool wrapper when a test command fails; cleared on next successful test. */
+  lastTestFailure?: string;
 }
 
 /**
@@ -189,7 +191,7 @@ export interface ToolStatusFns {
  * Wired from cli.ts (hitlConfirm) → App.tsx (HitlConfirm component).
  */
 export interface HitlFns {
-  request: (toolName: string, message?: string) => Promise<boolean>;
+  request: (toolName: string, message?: string, diffPreview?: string) => Promise<boolean>;
 }
 
 /**
