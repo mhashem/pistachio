@@ -12,6 +12,12 @@ import { UpdateBlock } from './UpdateBlock.js';
 import { ReadBlock } from './ReadBlock.js';
 import { GenericToolBlock } from './GenericToolBlock.js';
 import { AgentMessage } from './AgentMessage.js';
+import { SessionTimer } from './SessionTimer.js';
+import { UserInputBadge } from './UserInputBadge.js';
+import { CookingSpinner } from './CookingSpinner.js';
+import { StreamingChecklist } from './StreamingChecklist.js';
+import { FileReadProgress } from './FileReadProgress.js';
+import { parseTasks } from './toolHelpers.js';
 import {
   expandMentions,
   formatErrorMessage,
@@ -90,6 +96,14 @@ interface AppState {
   sessionCostStr: string;
   /** Sprint 35: Plan mode — read-only exploration */
   planMode: boolean;
+  /** Token counts from last completed stream — available after stream ends. */
+  lastInputTokens?: number;
+  lastOutputTokens?: number;
+  /** Session-level start time (set on first user message). */
+  sessionStartMs: number;
+  /** File read progress tracking during agent execution. */
+  readFileCount: number;
+  currentReadFile: string;
 }
 
 type Action =
@@ -114,7 +128,9 @@ type Action =
   | { type: 'CLEAR_ERROR' }
   | { type: 'TOGGLE_TASK_TRACKER' }
   | { type: 'SET_AUTO_APPROVE' }
-  | { type: 'TOGGLE_PLAN_MODE' };
+  | { type: 'TOGGLE_PLAN_MODE' }
+  | { type: 'SET_TOKENS'; inputTokens: number; outputTokens: number }
+  | { type: 'SET_READ_PROGRESS'; count: number; file: string };
 
 function reducer(state: AppState, action: Action): AppState {
   switch (action.type) {
@@ -132,6 +148,11 @@ function reducer(state: AppState, action: Action): AppState {
         thoughts: [],
         liveReasoning: '',
         liveReasoningExpanded: false,
+        lastInputTokens: undefined,
+        lastOutputTokens: undefined,
+        readFileCount: 0,
+        currentReadFile: '',
+        sessionStartMs: state.sessionStartMs || Date.now(),
       };
     case 'STREAM_CHUNK':
       return { ...state, streamChunks: [...state.streamChunks, action.chunk] };
@@ -237,6 +258,10 @@ function reducer(state: AppState, action: Action): AppState {
       return { ...state, autoApprove: true };
     case 'TOGGLE_PLAN_MODE':
       return { ...state, planMode: !state.planMode };
+    case 'SET_TOKENS':
+      return { ...state, lastInputTokens: action.inputTokens, lastOutputTokens: action.outputTokens };
+    case 'SET_READ_PROGRESS':
+      return { ...state, readFileCount: action.count, currentReadFile: action.file };
     default:
       return state;
   }
@@ -255,6 +280,11 @@ const initialState: AppState = {
   autoApprove: false,
   sessionCostStr: '',
   planMode: false,
+  lastInputTokens: undefined,
+  lastOutputTokens: undefined,
+  sessionStartMs: 0,
+  readFileCount: 0,
+  currentReadFile: '',
 };
 
 // ---------------------------------------------------------------------------
@@ -281,15 +311,19 @@ interface AppProps {
 // ---------------------------------------------------------------------------
 interface StaticItem {
   id: string;
-  type: 'banner' | 'user' | 'assistant' | 'tool' | 'timing' | 'loaded' | 'thought';
+  type: 'banner' | 'user' | 'user-badge' | 'assistant' | 'tool' | 'timing' | 'loaded' | 'thought';
   content?: string;
   providerName?: string;
   envVarCount?: number;
   toolStatus?: ToolStatusEntry;
   elapsed?: string;
+  /** Turn elapsed time in milliseconds — used by SessionTimer. */
+  elapsedMs?: number;
   /** Estimated cost of this turn, e.g. "~$0.0042". Absent when unknown. */
   cost?: string;
   files?: string[];
+  /** User input text for user-badge items. */
+  text?: string;
 }
 
 // getArgSummary and getToolLabel are imported from ./toolHelpers.js
@@ -395,10 +429,17 @@ export const App: React.FC<AppProps> = ({
     };
   }, [clarificationFns]);
 
+  // Track file reads for FileReadProgress
+  const readFileCountRef = useRef(0);
+
   // Wire toolStatusFns to dispatch + static items
   useEffect(() => {
     toolStatusFns.onStart = (name: string, args?: any) => {
       dispatch({ type: 'TOOL_STATUS', entry: { name, args, status: 'running' } });
+      if (name === 'read_file') {
+        readFileCountRef.current++;
+        dispatch({ type: 'SET_READ_PROGRESS', count: readFileCountRef.current, file: args?.path ?? '' });
+      }
     };
     toolStatusFns.onEnd = (name: string, success: boolean, errorMessage?: string, output?: string, extra?: Record<string, any>) => {
       const entry: ToolStatusEntry = success
@@ -422,6 +463,13 @@ export const App: React.FC<AppProps> = ({
     agent.onReasoning = (chunk: string) => {
       liveReasoningRef.current += chunk;
       dispatch({ type: 'APPEND_REASONING', chunk });
+    };
+  }, [agent]);
+
+  // Wire onTokens — updates state with final token counts after stream completes
+  useEffect(() => {
+    agent.onTokens = (inputTokens: number, outputTokens: number) => {
+      dispatch({ type: 'SET_TOKENS', inputTokens, outputTokens });
     };
   }, [agent]);
 
@@ -748,14 +796,8 @@ export const App: React.FC<AppProps> = ({
             ...prev,
             {
               id: `user-${turnId}`,
-              type: 'user',
-              content:
-                '\n' +
-                chalk.dim('  ' + '─'.repeat(Math.max((process.stdout.columns || 80) - 4, 20))) +
-                '\n' +
-                chalk.green.bold(`  ${theme.icons.user} `) +
-                trimmed +
-                '\n',
+              type: 'user-badge',
+              text: trimmed,
             },
           ]);
           dispatch({ type: 'START_RUN' });
@@ -815,17 +857,12 @@ export const App: React.FC<AppProps> = ({
         ...prev,
         {
           id: `user-${turnId}`,
-          type: 'user',
-          content:
-            '\n' +
-            chalk.dim('  ' + '─'.repeat(Math.max((process.stdout.columns || 80) - 4, 20))) +
-            '\n' +
-            chalk.green.bold(`  ${theme.icons.user} `) +
-            trimmed +
-            '\n',
+          type: 'user-badge',
+          text: trimmed,
         },
       ]);
 
+      readFileCountRef.current = 0;
       dispatch({ type: 'START_RUN' });
 
       // Start a new snapshot turn so file captures are grouped
@@ -936,6 +973,7 @@ export const App: React.FC<AppProps> = ({
             id: `timing-${turnId}`,
             type: 'timing',
             elapsed,
+            elapsedMs: Date.now() - startTime,
             cost: turnCostStr,
           },
           ...usageItems,
@@ -1008,6 +1046,8 @@ export const App: React.FC<AppProps> = ({
               </Box>
             );
           if (item.type === 'user') return <Text key={item.id}>{item.content}</Text>;
+          if (item.type === 'user-badge')
+            return <UserInputBadge key={item.id} text={item.text!} />;
           if (item.type === 'assistant')
             return (
               <AgentMessage key={item.id}>
@@ -1016,9 +1056,11 @@ export const App: React.FC<AppProps> = ({
             );
           if (item.type === 'timing')
             return (
-              <Text key={item.id} dimColor>
-                {'  ' + theme.icons.clock + ' ' + item.elapsed + 's' + (item.cost ? '  ·  ' + item.cost : '')}
-              </Text>
+              <SessionTimer
+                key={item.id}
+                elapsedMs={item.elapsedMs ?? parseFloat(item.elapsed ?? '0') * 1000}
+                cost={item.cost}
+              />
             );
           if (item.type === 'thought') {
             const firstLine =
@@ -1069,7 +1111,12 @@ export const App: React.FC<AppProps> = ({
       )}
 
       {state.phase.type === 'running' && state.streamChunks.length === 0 && (
-        <Box flexDirection="column">
+        <CookingSpinner
+          elapsedMs={Date.now() - state.phase.startTime}
+          thinkingDurationMs={state.liveReasoning ? Date.now() - state.phase.startTime : undefined}
+          inputTokens={state.lastInputTokens}
+          outputTokens={state.lastOutputTokens}
+        >
           {state.toolStatuses
             .filter((t) => t.status === 'running')
             .map((t, i) => (
@@ -1077,13 +1124,14 @@ export const App: React.FC<AppProps> = ({
                 <Spinner label={`${t.name}   ${chalk.dim(getArgSummary(t))}`} />
               </Box>
             ))}
-          {state.toolStatuses.filter((t) => t.status === 'running').length === 0 &&
-            state.spinnerText && (
-              <Box>
-                <Spinner label={state.spinnerText} />
-              </Box>
-            )}
-        </Box>
+          {state.readFileCount > 0 && (
+            <FileReadProgress
+              fileCount={state.readFileCount}
+              currentFile={state.currentReadFile}
+            />
+          )}
+          <StreamingChecklist items={parseTasks(state.streamChunks)} />
+        </CookingSpinner>
       )}
 
       {state.phase.type === 'running' && state.streamChunks.length > 0 && (
@@ -1152,11 +1200,16 @@ export const App: React.FC<AppProps> = ({
         phase={state.phase.type}
         sessionCost={state.sessionCostStr || undefined}
         planMode={state.planMode}
+        autoApprove={state.autoApprove}
       />
 
-      {state.phase.type === 'idle' && (
+      {(state.phase.type === 'idle' || state.phase.type === 'running') && (
         <Box borderStyle="round" borderColor={theme.colors.border} paddingX={1} width="100%">
-          <InputPrompt onSubmit={handleSubmit} extraCommands={customCommands} />
+          <InputPrompt
+            onSubmit={handleSubmit}
+            extraCommands={customCommands}
+            dimmed={state.phase.type === 'running'}
+          />
         </Box>
       )}
     </Box>

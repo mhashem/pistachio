@@ -10,6 +10,8 @@ interface StatusBarProps {
   sessionCost?: string;
   /** Whether plan mode is active (read-only exploration). */
   planMode?: boolean;
+  /** Whether auto-approve is enabled (accept all edits). */
+  autoApprove?: boolean;
 }
 
 /**
@@ -25,6 +27,7 @@ export const StatusBar: React.FC<StatusBarProps> = ({
   phase,
   sessionCost,
   planMode,
+  autoApprove,
 }) => {
   const pct = Math.round(usagePct * 100);
   const ctxColor =
@@ -33,12 +36,13 @@ export const StatusBar: React.FC<StatusBarProps> = ({
     undefined;
 
   const hints =
-    phase === 'running' ? 'ctrl+c ×2 cancel  ·  T thinking  ·  ctrl+t tasks' :
+    phase === 'running' ? 'esc to interrupt  ·  T thinking  ·  ctrl+t tasks' :
     phase === 'hitl'    ? '↑↓ navigate  ·  1/2/3 select  ·  Esc cancel' :
                           'ctrl+c quit  ·  /help commands';
 
   return (
     <Box marginTop={1}>
+      {autoApprove && <Text color="green" bold>{'►► accept edits on  '}</Text>}
       {planMode && <Text color="yellow" bold>{' [PLAN] '}</Text>}
       <Text dimColor>{`  ${modelName}  ·  ${providerName}  ·  `}</Text>
       <Text color={ctxColor} dimColor={!ctxColor}>{`${pct}% ctx`}</Text>

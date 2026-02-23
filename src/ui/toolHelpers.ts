@@ -94,6 +94,49 @@ export const parseDiffSummary = (output: string): { added: number; removed: numb
   return { added, removed };
 };
 
+// ---------------------------------------------------------------------------
+// StreamingChecklist task parsing
+// ---------------------------------------------------------------------------
+
+export interface ParsedTask {
+  text: string;
+  status: 'pending' | 'in_progress' | 'done';
+}
+
+/**
+ * Parses task items from streamed text chunks.
+ * Detects markdown checklist patterns: `- [ ] text`, `- [x] text`, `- text`, and numbered `1. text`.
+ */
+export const parseTasks = (chunks: string[]): ParsedTask[] => {
+  const joined = chunks.join('');
+  const lines = joined.split('\n');
+  const tasks: ParsedTask[] = [];
+
+  for (const line of lines) {
+    const trimmed = line.trim();
+    // - [x] Done item
+    const doneMatch = trimmed.match(/^[-*]\s+\[x\]\s+(.+)/i);
+    if (doneMatch) {
+      tasks.push({ text: doneMatch[1], status: 'done' });
+      continue;
+    }
+    // - [ ] Pending item
+    const pendingMatch = trimmed.match(/^[-*]\s+\[\s?\]\s+(.+)/);
+    if (pendingMatch) {
+      tasks.push({ text: pendingMatch[1], status: 'pending' });
+      continue;
+    }
+    // Numbered: 1. text (treat as pending)
+    const numberedMatch = trimmed.match(/^\d+\.\s+(.+)/);
+    if (numberedMatch && !trimmed.match(/^\d+\.\d/)) {
+      tasks.push({ text: numberedMatch[1], status: 'pending' });
+      continue;
+    }
+  }
+
+  return tasks;
+};
+
 /** Verb-phrase label for a tool — used in spinner text and task tracker. */
 export const getToolLabel = (ts: ToolStatusEntry): string => {
   const { name, args } = ts;

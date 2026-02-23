@@ -14,9 +14,11 @@ interface InputPromptProps {
   onSubmit: (text: string) => void;
   /** Additional slash commands (e.g. custom commands from .agent/commands/). */
   extraCommands?: ReadonlyArray<SlashCommand>;
+  /** When true, renders the prompt in dim color (visible but inactive during execution). */
+  dimmed?: boolean;
 }
 
-export const InputPrompt: React.FC<InputPromptProps> = ({ onSubmit, extraCommands = [] }) => {
+export const InputPrompt: React.FC<InputPromptProps> = ({ onSubmit, extraCommands = [], dimmed }) => {
   const [editor] = useState(() => new LineEditor());
   // We mirror editor state in React to trigger re-renders
   const [editorState, setEditorState] = useState({
@@ -233,7 +235,7 @@ export const InputPrompt: React.FC<InputPromptProps> = ({ onSubmit, extraCommand
 
         return (
           <Text key={`line-${i}`}>
-            <Text color="green" bold>
+            <Text color="green" bold dimColor={dimmed}>
               {i === 0 ? '❯ ' : '  '}
             </Text>
             {isCursorRow ? (
