@@ -2,7 +2,7 @@
 
 Updated at the end of every sprint to reflect reality, not aspirations.
 
-**Current version:** `0.2.1` · **Patch increments each sprint**
+**Current version:** `0.2.2` · **Patch increments each sprint**
 
 ---
 
@@ -1072,3 +1072,21 @@ export class EditFileTool implements Tool {
 | 7 | **Documentation** — CHANGE_LOG, FEATURES, PLAN updated | ✅ |
 
 **Stats:** 510 tests passing, 0 regressions
+
+## 📝 Sprint 43 — Streaming UX Components ✅ DONE
+
+| # | Item | Status |
+|---|------|--------|
+| 1 | **`<SessionTimer>`** — `* Brewed for Xm Ys` turn separator replacing `◷ Xs` timing | ✅ |
+| 2 | **`<UserInputBadge>`** — Inverse-highlighted pill with green dot prefix for user input | ✅ |
+| 3 | **`<CookingSpinner>`** — Color-cycling asterisk spinner with live metrics (elapsed, tokens, thinking) | ✅ |
+| 4 | **`<StreamingChecklist>`** — Incremental `□/■/✓` task list parsed from streamed markdown | ✅ |
+| 5 | **`<FileReadProgress>`** — `● Reading N file(s)…` with live file counter | ✅ |
+| 6 | **Token plumbing** — `StreamMeta.inputTokens/outputTokens` → `agent.onTokens` → App state | ✅ |
+| 7 | **InputPrompt dimmed** — Visible during execution with dim chevron and cursor | ✅ |
+| 8 | **StatusBar updates** — `autoApprove` indicator, `esc to interrupt` hints | ✅ |
+| 9 | **Theme expansion** — `spinnerCycle`, `brew/pending/done/arrowUp/arrowDown` icons | ✅ |
+| 10 | **Tests** — 20 new tests across 5 test files | ✅ |
+| 11 | **Documentation** — CHANGE_LOG, FEATURES, PLAN updated | ✅ |
+
+**Stats:** 530 tests passing, 0 regressions

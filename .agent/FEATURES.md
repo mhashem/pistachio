@@ -3,7 +3,7 @@
 Single source of truth for **what is currently implemented and shipped**.
 Updated at the end of every sprint.
 
-*Version: 0.2.1 · Last Updated: 2026-02-23 (Sprint 42 — Competitive Feature Parity)*
+*Version: 0.2.2 · Last Updated: 2026-02-23 (Sprint 43 — Streaming UX Components)*
 
 ---
 
@@ -38,7 +38,12 @@ Updated at the end of every sprint.
 | **Atomic UI primitives**       | `<TreeConnector>` (`└` indentation), `<BadgeChip>` (variant-colored inline chips), `<KeyboardHint>` (dimmed shortcut text), `<CollapsibleRegion>` (`+N lines` overflow) |
 | **`<AgentMessage>`**           | StatusDot + agent label message wrapper; used for assistant messages in `App.tsx`                                                                              |
 | **Inline diff viewer**         | `<DiffViewer>` — unified diff: line numbers, `bgRed` removed / `bgGreen` added lines, green left border                                                     |
-| **Status bar**                 | `<StatusBar>` — sticky bar: model · provider · X% ctx (yellow ≥70%, red ≥90%) · contextual keyboard hints                                                  |
+| **`<SessionTimer>`**           | Turn separator: `* Brewed for Xm Ys · ~$0.00` — replaces raw `◷ Xs` timing line                                                                             |
+| **`<UserInputBadge>`**         | User prompt as inverse-highlighted pill with green `●` prefix — replaces `❯ text` rendering                                                                  |
+| **`<CookingSpinner>`**         | Color-cycling `*` (red→green→yellow→magenta at 500ms) with `Cooking…` label and live metrics: elapsed, tokens, thinking duration; replaces `@inkjs/ui Spinner` |
+| **`<StreamingChecklist>`**     | Incremental `□/■/✓` task list parsed from streamed markdown; rendered as children of CookingSpinner                                                           |
+| **`<FileReadProgress>`**       | `● Reading N file(s)…` with live counter and current file path under CookingSpinner                                                                           |
+| **Status bar**                 | `<StatusBar>` — sticky bar: model · provider · X% ctx (yellow ≥70%, red ≥90%) · `►► accept edits on` when autoApprove; contextual keyboard hints             |
 | **Live task tracker**          | `<TaskTracker>` — ■/✓/✘ checklist of current-turn tool calls; ctrl+t toggle; uses theme icons                                                               |
 | **Status dot**                 | `<StatusDot>` — `●` indicator with `variant` prop (success/error/warning/info); backward-compatible `color` prop                                              |
 | **`useReducer` state machine** | `AppPhase`: `onboarding` → `idle` → `running` → `hitl` → `error`; single source of truth                                                                     |

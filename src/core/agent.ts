@@ -49,6 +49,8 @@ export class AgentCoreV2 {
    * Use this to show a warning in the UI ("Agent hit the step limit — it may be looping").
    */
   public onMaxStepsReached?: () => void;
+  /** Fires after stream completes with final token counts. */
+  public onTokens?: (inputTokens: number, outputTokens: number) => void;
   private messages: ModelMessage[] = [];
   private systemPrompt: string;
   private tokenManager: TokenManager = new TokenManager();
@@ -142,7 +144,12 @@ export class AgentCoreV2 {
       turn,
       onReasoning: this.onReasoning,
       onMaxStepsReached: this.onMaxStepsReached,
-      onComplete: (meta) => { streamMeta = meta; },
+      onComplete: (meta) => {
+        streamMeta = meta;
+        if (meta.inputTokens !== undefined && meta.outputTokens !== undefined) {
+          this.onTokens?.(meta.inputTokens, meta.outputTokens);
+        }
+      },
       hooks: this.llmHooks,
     })) {
       fullContent += chunk;

@@ -2,6 +2,46 @@
 
 ---
 
+## v0.2.2 — Sprint 43: Streaming UX Components
+
+**Date:** 2026-02-23
+
+### Summary
+
+Implements 6 new streaming UX components and 3 component updates from the UI study analysis. Replaces the static spinner with a color-cycling CookingSpinner with live metrics, renders user input as highlighted inverse badge pills, adds turn-separator timer (`* Brewed for Xm Ys`), incremental streaming task checklists, file-read progress counters, and makes the input prompt visible (dimmed) during execution.
+
+### What changed
+
+| Area | Change |
+|------|--------|
+| **`src/ui/theme.ts`** | Added `dotAgent`, `timerLabel` colors; `brew`, `pending`, `done`, `arrowUp`, `arrowDown` icons; `spinnerCycle` color rotation array |
+| **`src/ui/SessionTimer.tsx`** | NEW — `* Brewed for Xm Ys` turn separator with optional cost display |
+| **`src/ui/UserInputBadge.tsx`** | NEW — User prompt as inverse-highlighted pill with green dot prefix |
+| **`src/ui/CookingSpinner.tsx`** | NEW — Color-cycling asterisk spinner (`red→green→yellow→magenta` at 500ms) with live elapsed time, token counts, and thinking duration metrics |
+| **`src/ui/StreamingChecklist.tsx`** | NEW — Incremental `□/■/✓` task list with tree connector, rendered under CookingSpinner |
+| **`src/ui/FileReadProgress.tsx`** | NEW — `● Reading N file(s)…` with live counter and current file path |
+| **`src/ui/App.tsx`** | Added `lastInputTokens/lastOutputTokens`, `sessionStartMs`, `readFileCount/currentReadFile` state; `SET_TOKENS`, `SET_READ_PROGRESS` actions; replaced Spinner with CookingSpinner; user messages now use `user-badge` type; timing uses `SessionTimer`; InputPrompt visible during running phase (dimmed); wired `agent.onTokens` and file-read tracking |
+| **`src/ui/InputPrompt.tsx`** | Added `dimmed` prop — renders chevron and cursor in dim color during execution |
+| **`src/ui/StatusBar.tsx`** | Added `autoApprove` prop (`►► accept edits on` prefix); updated running hints to `esc to interrupt` |
+| **`src/ui/helpers.ts`** | VERSION bump to 0.2.2 |
+| **`src/ui/toolHelpers.ts`** | Added `parseTasks()` helper — extracts markdown checklist patterns from streamed text |
+| **`src/tools/ai-sdk-adapter.ts`** | Extended `SpinnerFns` with optional `setTokens` callback |
+| **`src/core/llm-stream.ts`** | Added `inputTokens`/`outputTokens` to `StreamMeta` |
+| **`src/core/agent.ts`** | Added `onTokens` callback — fires after stream completes with token counts |
+| **`package.json`** | Version bump to 0.2.2 |
+
+### New tests
+
+| Test File | Tests |
+|-----------|-------|
+| `SessionTimer.test.tsx` | 4 tests — seconds formatting, minutes+seconds, cost display, cost omission |
+| `UserInputBadge.test.tsx` | 2 tests — text rendering, green dot prefix |
+| `CookingSpinner.test.tsx` | 5 tests — elapsed, tokens, thinking, children slot, brew icon |
+| `StreamingChecklist.test.tsx` | 5 tests — empty, tree connector, pending/done/in-progress icons, multi-item |
+| `FileReadProgress.test.tsx` | 4 tests — singular/plural, current file, green dot |
+
+---
+
 ## v0.2.1 — Sprint 42: Competitive Feature Parity
 
 **Date:** 2026-02-23

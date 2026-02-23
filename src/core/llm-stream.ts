@@ -57,6 +57,9 @@ export interface StreamMeta {
   /** True when the exact same set of tool calls was seen twice in a single turn. */
   loopDetected: boolean;
   stepCount: number;
+  /** Token counts — available after stream/generate completes. */
+  inputTokens?: number;
+  outputTokens?: number;
 }
 
 /** Return value of LLMStream.generate(). */
@@ -506,6 +509,8 @@ export namespace LLMStream {
       finishReason,
       loopDetected,
       stepCount,
+      inputTokens: streamUsage?.inputTokens,
+      outputTokens: streamUsage?.outputTokens,
     };
 
     input.onComplete?.(meta);

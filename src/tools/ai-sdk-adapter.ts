@@ -16,6 +16,7 @@ export type HitlFn = (toolName: string, args: unknown, message?: string, diffPre
 export interface SpinnerFns {
   stop: () => void;
   start: (text: string) => void;
+  setTokens?: (input: number, output: number) => void;
 }
 
 /**

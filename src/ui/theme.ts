@@ -12,6 +12,8 @@ export const theme = {
     border: 'gray' as const,      // input box border
     info: 'blue' as const,        // informational status
     diffBorder: 'green' as const, // diff viewer border
+    dotAgent: 'blue' as const,    // blue dot for agent narrative messages
+    timerLabel: 'gray' as const,  // "Brewed for" text
     // dimColor is a JSX prop, not a color string
   },
   icons: {
@@ -28,5 +30,11 @@ export const theme = {
     open: '○',         // open/pending status
     inProgress: '■',   // in-progress status
     selector: '›',     // list selector
+    brew: '*',         // spinner/timer prefix asterisk
+    pending: '□',     // U+25A1 hollow square — unchecked task
+    done: '✓',        // checked task
+    arrowUp: '↑',     // input tokens
+    arrowDown: '↓',   // output tokens
   },
+  spinnerCycle: ['red', 'green', 'yellow', 'magenta'] as const,
 } as const;
