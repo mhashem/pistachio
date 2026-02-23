@@ -1,15 +1,22 @@
 import { createGoogleGenerativeAI } from '@ai-sdk/google';
 import type { LanguageModel } from 'ai';
+import { OAuth2TokenManager, type OAuth2Config } from './oauth2-token-manager.js';
+
+export type { OAuth2Config } from './oauth2-token-manager.js';
 
 export interface GeminiModelOptions {
-  apiKey: string;
+  apiKey?: string;
   model?: string;
   baseURL?: string;
+  /** Complete URL override — bypasses SDK URL construction entirely. */
+  fullUrl?: string;
   customFetch?: typeof globalThis.fetch;
   /** Authentication mode: 'apiKey' sends x-goog-api-key header, 'bearer' sends Authorization: Bearer header. */
   authMode?: 'apiKey' | 'bearer';
   /** Additional headers to pass to the provider (merged with auth headers). */
   headers?: Record<string, string>;
+  /** OAuth2 client_credentials config — enables automatic token refresh. */
+  oauth2?: OAuth2Config;
 }
 
 export function createGeminiModel(options: GeminiModelOptions): LanguageModel {
@@ -17,20 +24,41 @@ export function createGeminiModel(options: GeminiModelOptions): LanguageModel {
     apiKey,
     model = 'gemini-2.5-flash',
     baseURL,
+    fullUrl,
     customFetch,
     authMode = 'apiKey',
     headers,
+    oauth2,
   } = options;
 
   const providerOptions: Parameters<typeof createGoogleGenerativeAI>[0] = {};
 
-  if (authMode === 'bearer') {
-    // Bearer token auth — used by enterprise Apigee proxies and Vertex AI.
-    //
-    // The @ai-sdk/google SDK ALWAYS sends x-goog-api-key on every request.
-    // We must: (1) pass a dummy apiKey so the SDK doesn't throw at init,
-    // and (2) use a custom fetch wrapper to strip x-goog-api-key from
-    // outgoing requests so only the Authorization header is sent.
+  if (oauth2) {
+    // ── OAuth2 client_credentials flow ──────────────────────────────────
+    const tokenManager = new OAuth2TokenManager(oauth2, customFetch);
+
+    // SDK requires apiKey at init — use a dummy value
+    providerOptions.apiKey = 'OAUTH2_AUTH';
+    if (headers) {
+      providerOptions.headers = { ...headers };
+    }
+
+    const baseFetch = customFetch ?? globalThis.fetch;
+    providerOptions.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      const token = await tokenManager.getToken();
+
+      // Build clean headers: strip dummy x-goog-api-key, set Bearer
+      const h = new Headers(init?.headers);
+      h.delete('x-goog-api-key');
+      h.set('Authorization', `Bearer ${token}`);
+
+      // If fullUrl is set, replace the SDK-constructed URL entirely
+      const url = fullUrl ?? input;
+
+      return baseFetch(url, { ...init, headers: h });
+    }) as typeof globalThis.fetch;
+  } else if (authMode === 'bearer') {
+    // ── Static bearer token (backward compat) ───────────────────────────
     providerOptions.apiKey = 'BEARER_AUTH';
     providerOptions.headers = {
       ...headers,
@@ -46,7 +74,7 @@ export function createGeminiModel(options: GeminiModelOptions): LanguageModel {
       return baseFetch(input, init);
     }) as typeof globalThis.fetch;
   } else {
-    // Default: API key auth via x-goog-api-key header (handled by the SDK).
+    // ── Default: API key auth ───────────────────────────────────────────
     providerOptions.apiKey = apiKey;
     if (headers) {
       providerOptions.headers = headers;

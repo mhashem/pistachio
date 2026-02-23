@@ -1,8 +1,8 @@
 /**
  * Comprehensive Gemini provider tests.
  *
- * Covers: authentication modes, headers, baseURL, model selection,
- * custom fetch, all supported model IDs, and edge cases.
+ * Covers: authentication modes, headers, baseURL, fullUrl, model selection,
+ * custom fetch, OAuth2 integration, and edge cases.
  */
 import { describe, expect, it, vi, beforeEach } from 'vitest';
 import { createGeminiModel } from '../gemini.js';
@@ -13,6 +13,20 @@ vi.mock('@ai-sdk/google', () => ({
   createGoogleGenerativeAI: vi
     .fn()
     .mockReturnValue(vi.fn().mockReturnValue({ modelId: 'mock-gemini-model' })),
+}));
+
+// Mock OAuth2TokenManager — vi.hoisted ensures these are available inside the hoisted vi.mock factory
+const { mockGetToken, mockInvalidate, MockOAuth2TokenManager } = vi.hoisted(() => {
+  const mockGetToken = vi.fn().mockResolvedValue('oauth2-access-token');
+  const mockInvalidate = vi.fn();
+  const MockOAuth2TokenManager = vi.fn().mockImplementation(function () {
+    return { getToken: mockGetToken, invalidate: mockInvalidate };
+  });
+  return { mockGetToken, mockInvalidate, MockOAuth2TokenManager };
+});
+
+vi.mock('../oauth2-token-manager.js', () => ({
+  OAuth2TokenManager: MockOAuth2TokenManager,
 }));
 
 /** Helper to get the provider options passed to createGoogleGenerativeAI. */
@@ -31,6 +45,8 @@ describe('Gemini Provider', () => {
     vi.mocked(createGoogleGenerativeAI).mockReturnValue(
       vi.fn().mockReturnValue({ modelId: 'mock-gemini-model' }) as any,
     );
+    MockOAuth2TokenManager.mockClear();
+    mockGetToken.mockClear();
   });
 
   // ── Authentication ──────────────────────────────────────────────────────
@@ -133,6 +149,117 @@ describe('Gemini Provider', () => {
       const opts = getProviderOptions();
       expect(opts.apiKey).toBe('key');
       expect(opts.headers).toEqual({ 'X-Custom': 'value' });
+    });
+  });
+
+  // ── OAuth2 ──────────────────────────────────────────────────────────────
+
+  describe('OAuth2 client_credentials auth', () => {
+    const oauth2Config = {
+      tokenUrl: 'https://auth.corp.com/oauth2/token',
+      clientId: 'client-123',
+      clientSecret: 'secret-456',
+    };
+
+    it('creates OAuth2TokenManager with config', () => {
+      createGeminiModel({ oauth2: oauth2Config });
+      expect(MockOAuth2TokenManager).toHaveBeenCalledWith(oauth2Config, undefined);
+    });
+
+    it('passes customFetch to OAuth2TokenManager', () => {
+      const customFetch = vi.fn();
+      createGeminiModel({ oauth2: oauth2Config, customFetch: customFetch as any });
+      expect(MockOAuth2TokenManager).toHaveBeenCalledWith(oauth2Config, customFetch);
+    });
+
+    it('sets dummy apiKey OAUTH2_AUTH for SDK init', () => {
+      createGeminiModel({ oauth2: oauth2Config });
+      const opts = getProviderOptions();
+      expect(opts.apiKey).toBe('OAUTH2_AUTH');
+    });
+
+    it('installs custom fetch that swaps auth headers', async () => {
+      const mockFetch = vi.fn().mockResolvedValue(new Response('ok'));
+      vi.stubGlobal('fetch', mockFetch);
+
+      createGeminiModel({ oauth2: oauth2Config });
+      const opts = getProviderOptions();
+
+      await opts.fetch!('https://generativelanguage.googleapis.com/v1beta/models/gemini:generate', {
+        headers: {
+          'x-goog-api-key': 'OAUTH2_AUTH',
+          'Content-Type': 'application/json',
+        },
+      } as any);
+
+      const calledInit = mockFetch.mock.calls[0][1];
+      const sentHeaders = new Headers(calledInit.headers);
+      expect(sentHeaders.has('x-goog-api-key')).toBe(false);
+      expect(sentHeaders.get('Authorization')).toBe('Bearer oauth2-access-token');
+      expect(sentHeaders.get('Content-Type')).toBe('application/json');
+
+      vi.unstubAllGlobals();
+    });
+
+    it('does not require apiKey when oauth2 is set', () => {
+      // Should not throw — apiKey is optional with OAuth2
+      const model = createGeminiModel({ oauth2: oauth2Config });
+      expect(model).toBeDefined();
+    });
+
+    it('merges custom headers with OAuth2', () => {
+      createGeminiModel({
+        oauth2: oauth2Config,
+        headers: { 'X-Tenant': 'corp' },
+      });
+      const opts = getProviderOptions();
+      expect(opts.headers).toEqual({ 'X-Tenant': 'corp' });
+    });
+  });
+
+  // ── Full URL override ──────────────────────────────────────────────────
+
+  describe('fullUrl override', () => {
+    const oauth2Config = {
+      tokenUrl: 'https://auth.corp.com/oauth2/token',
+      clientId: 'client-123',
+      clientSecret: 'secret-456',
+    };
+
+    it('replaces SDK-constructed URL when fullUrl + oauth2 set', async () => {
+      const mockFetch = vi.fn().mockResolvedValue(new Response('ok'));
+      vi.stubGlobal('fetch', mockFetch);
+
+      createGeminiModel({
+        oauth2: oauth2Config,
+        fullUrl: 'https://proxy.corp.com/gemini/generateContent',
+      });
+      const opts = getProviderOptions();
+
+      await opts.fetch!(
+        'https://generativelanguage.googleapis.com/v1beta/models/gemini:generate',
+        { headers: { 'x-goog-api-key': 'OAUTH2_AUTH' } } as any,
+      );
+
+      // First arg should be the fullUrl, not the SDK URL
+      expect(mockFetch.mock.calls[0][0]).toBe('https://proxy.corp.com/gemini/generateContent');
+
+      vi.unstubAllGlobals();
+    });
+
+    it('preserves SDK URL when no fullUrl set with oauth2', async () => {
+      const mockFetch = vi.fn().mockResolvedValue(new Response('ok'));
+      vi.stubGlobal('fetch', mockFetch);
+
+      createGeminiModel({ oauth2: oauth2Config });
+      const opts = getProviderOptions();
+
+      const sdkUrl = 'https://generativelanguage.googleapis.com/v1beta/models/gemini:generate';
+      await opts.fetch!(sdkUrl, { headers: { 'x-goog-api-key': 'OAUTH2_AUTH' } } as any);
+
+      expect(mockFetch.mock.calls[0][0]).toBe(sdkUrl);
+
+      vi.unstubAllGlobals();
     });
   });
 

@@ -162,6 +162,26 @@ export GEMINI_BEARER_TOKEN=your_token
 
 When using bearer mode, Pistachio omits the `x-goog-api-key` header to prevent dual-header conflicts with proxies.
 
+**OAuth2 Client Credentials** — automatic token fetching and refresh (enterprise Apigee proxies):
+
+```bash
+export GEMINI_OAUTH2_TOKEN_URL=https://proxy.corp.com/oauth2/token
+export GEMINI_OAUTH2_CLIENT_ID=your_client_id
+export GEMINI_OAUTH2_CLIENT_SECRET=your_client_secret
+```
+
+When OAuth2 is configured, Pistachio automatically fetches tokens, caches them, and refreshes before expiry. No API key is needed.
+
+### Full URL Override
+
+Enterprise proxies may use a single endpoint URL that doesn't follow the standard Gemini API path structure. Use `GEMINI_FULL_URL` to bypass SDK URL construction entirely:
+
+```bash
+export GEMINI_FULL_URL=https://proxy.corp.com/path/to/generateContent
+```
+
+This replaces the SDK-constructed URL on every request while keeping all message format conversion and response parsing.
+
 ### Safety Settings
 
 Configure Gemini's content safety filters:
@@ -196,7 +216,7 @@ pistachio config set geminiStructuredOutputs false
 
 ### Streaming vs Blocking
 
-Streaming (SSE) is enabled by default. Enterprise proxies that block streaming can use blocking mode:
+Blocking mode is the default (enterprise-friendly). Enable streaming for direct API access:
 
 ```bash
 # Via config (persistent)
@@ -208,13 +228,24 @@ export LLM_RESPONSE=blocking
 
 ### Enterprise Proxy Example (.env)
 
+**With OAuth2 (recommended for enterprise):**
+
 ```env
-GEMINI_API_KEY=your_api_key
+GEMINI_OAUTH2_TOKEN_URL=https://proxy.corp.example.com/oauth2/token
+GEMINI_OAUTH2_CLIENT_ID=your_client_id
+GEMINI_OAUTH2_CLIENT_SECRET=your_client_secret
+GEMINI_FULL_URL=https://proxy.corp.example.com/gemini/generateContent
 GEMINI_MODEL=gemini-2.5-flash
-GEMINI_HOST=https://proxy.corp.example.com/v1/models
+NODE_EXTRA_CA_CERTS=./your-ca-cert.pem
+```
+
+**With static bearer token:**
+
+```env
 GEMINI_AUTH_MODE=bearer
 GEMINI_BEARER_TOKEN=your_bearer_token
-LLM_RESPONSE=blocking
+GEMINI_HOST=https://proxy.corp.example.com/v1/models
+GEMINI_MODEL=gemini-2.5-flash
 NODE_EXTRA_CA_CERTS=./your-ca-cert.pem
 ```
 
@@ -273,7 +304,7 @@ All configuration is persisted via `pistachio config set <key> <value>`.
 | `apiKey` | string | — | API key for the configured provider |
 | `model` | string | `gemini-2.5-flash` | Model name |
 | `maxSteps` | number | `25` | Maximum agent tool-use steps per turn |
-| `streaming` | boolean | `true` | Use streaming (SSE) responses |
+| `streaming` | boolean | `false` | Use streaming (SSE) responses |
 | `theme` | string | `dark` | UI theme (`dark`, `light`) |
 | `autoConfirmTools` | boolean | `false` | Skip HITL confirmation for tool use |
 | `allowInsecureTLS` | boolean | `false` | Allow self-signed TLS certificates |
@@ -283,6 +314,8 @@ All configuration is persisted via `pistachio config set <key> <value>`.
 | `geminiSafetySettings` | array | `[]` | Gemini safety filter overrides |
 | `geminiThinkingConfig` | object | `{}` | Gemini thinking/reasoning config |
 | `geminiStructuredOutputs` | boolean | `true` | Enable Gemini structured JSON output |
+| `geminiOAuth2` | object | — | OAuth2 client_credentials config (`tokenUrl`, `clientId`, `clientSecret`) |
+| `geminiFullUrl` | string | — | Complete URL override for Gemini (bypasses SDK URL construction) |
 | `modelOverrides` | object | `{}` | Per-model LLM parameter overrides |
 | `sandbox` | object | disabled | OS-level sandboxing for shell commands |
 

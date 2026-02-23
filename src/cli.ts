@@ -180,11 +180,41 @@ const startChat = async (options: ChatOptions) => {
             | 'bearer')
         : undefined;
 
+    // Resolve Gemini OAuth2 config (env vars → config store fallback)
+    const geminiOAuth2 =
+      providerName === 'gemini'
+        ? (() => {
+            const tokenUrl =
+              process.env.GEMINI_OAUTH2_TOKEN_URL ?? config.get('geminiOAuth2')?.tokenUrl;
+            const clientId =
+              process.env.GEMINI_OAUTH2_CLIENT_ID ?? config.get('geminiOAuth2')?.clientId;
+            const clientSecret =
+              process.env.GEMINI_OAUTH2_CLIENT_SECRET ?? config.get('geminiOAuth2')?.clientSecret;
+            if (tokenUrl && clientId && clientSecret) {
+              return { tokenUrl, clientId, clientSecret };
+            }
+            return undefined;
+          })()
+        : undefined;
+
+    // Resolve Gemini full URL override
+    const geminiFullUrl =
+      providerName === 'gemini'
+        ? (process.env.GEMINI_FULL_URL ?? config.get('geminiFullUrl') ?? undefined)
+        : undefined;
+
     // Resolve API key (all providers except mock/ollama-without-key)
     let apiKey: string | undefined;
     if (providerName !== 'mock') {
-      // For Gemini bearer mode, check GEMINI_BEARER_TOKEN first
-      if (providerName === 'gemini' && geminiAuthMode === 'bearer') {
+      // OAuth2 configured — API key is not required
+      if (providerName === 'gemini' && geminiOAuth2) {
+        // Still try to resolve an API key (backward compat), but don't require it
+        const envKeys = ENV_KEY_MAP[providerName as string] ?? [];
+        apiKey =
+          config.get('apiKey') ||
+          envKeys.reduce<string | undefined>((found, key) => found || process.env[key], undefined);
+      } else if (providerName === 'gemini' && geminiAuthMode === 'bearer') {
+        // For Gemini bearer mode, check GEMINI_BEARER_TOKEN first
         apiKey =
           process.env.GEMINI_BEARER_TOKEN ||
           config.get('apiKey') ||
@@ -222,7 +252,12 @@ const startChat = async (options: ChatOptions) => {
 
     const geminiOptions =
       providerName === 'gemini'
-        ? { baseURL: process.env.GEMINI_HOST, authMode: geminiAuthMode }
+        ? {
+            baseURL: process.env.GEMINI_HOST,
+            authMode: geminiAuthMode,
+            oauth2: geminiOAuth2,
+            fullUrl: geminiFullUrl,
+          }
         : undefined;
 
     // Ollama-specific: host configuration
@@ -231,8 +266,9 @@ const startChat = async (options: ChatOptions) => {
 
     if (providerName === 'gemini') {
       const host = process.env.GEMINI_HOST;
+      const authMethod = geminiOAuth2 ? 'oauth2' : geminiAuthMode;
       logger.debug(
-        `Gemini: model=${modelName} host=${host ?? 'default'} authMode=${geminiAuthMode}`,
+        `Gemini: model=${modelName} host=${host ?? 'default'} auth=${authMethod}${geminiFullUrl ? ` fullUrl=${geminiFullUrl}` : ''}`,
       );
     } else if (providerName === 'ollama') {
       logger.debug(`Ollama: model=${modelName} host=${host}`);

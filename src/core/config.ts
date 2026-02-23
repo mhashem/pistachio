@@ -50,6 +50,14 @@ interface ConfigSchema {
   };
   /** Whether to enable structured JSON output for Gemini. Default: true. */
   geminiStructuredOutputs: boolean;
+  /** OAuth2 client_credentials config for Gemini enterprise proxy authentication. */
+  geminiOAuth2?: {
+    tokenUrl: string;
+    clientId: string;
+    clientSecret: string;
+  };
+  /** Complete URL override for Gemini — bypasses SDK URL construction (e.g. Apigee proxy). */
+  geminiFullUrl?: string;
 }
 
 const schema: any = {
@@ -116,7 +124,7 @@ const schema: any = {
   },
   streaming: {
     type: 'boolean',
-    default: true,
+    default: false,
   },
   geminiSafetySettings: {
     type: 'array',
@@ -141,6 +149,17 @@ const schema: any = {
   geminiStructuredOutputs: {
     type: 'boolean',
     default: true,
+  },
+  geminiOAuth2: {
+    type: 'object',
+    properties: {
+      tokenUrl: { type: 'string' },
+      clientId: { type: 'string' },
+      clientSecret: { type: 'string' },
+    },
+  },
+  geminiFullUrl: {
+    type: 'string',
   },
 };
 

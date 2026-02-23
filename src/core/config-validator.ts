@@ -38,26 +38,91 @@ export function validateConfig(): ConfigIssue[] {
     });
   }
 
+  // Gemini OAuth2 validation
+  const geminiOAuth2 = config.get('geminiOAuth2');
+  const hasOAuth2Env =
+    !!process.env.GEMINI_OAUTH2_TOKEN_URL ||
+    !!process.env.GEMINI_OAUTH2_CLIENT_ID ||
+    !!process.env.GEMINI_OAUTH2_CLIENT_SECRET;
+  const hasOAuth2Config = !!(geminiOAuth2?.tokenUrl || geminiOAuth2?.clientId || geminiOAuth2?.clientSecret);
+
+  if (hasOAuth2Env || hasOAuth2Config) {
+    // Check all 3 fields are present (env vars take precedence over config)
+    const tokenUrl = process.env.GEMINI_OAUTH2_TOKEN_URL ?? geminiOAuth2?.tokenUrl;
+    const clientId = process.env.GEMINI_OAUTH2_CLIENT_ID ?? geminiOAuth2?.clientId;
+    const clientSecret = process.env.GEMINI_OAUTH2_CLIENT_SECRET ?? geminiOAuth2?.clientSecret;
+
+    if (!tokenUrl || !clientId || !clientSecret) {
+      const missing = [
+        !tokenUrl && 'tokenUrl (GEMINI_OAUTH2_TOKEN_URL)',
+        !clientId && 'clientId (GEMINI_OAUTH2_CLIENT_ID)',
+        !clientSecret && 'clientSecret (GEMINI_OAUTH2_CLIENT_SECRET)',
+      ].filter(Boolean);
+      issues.push({
+        key: 'geminiOAuth2',
+        level: 'error',
+        message: `Incomplete OAuth2 config — missing: ${missing.join(', ')}. All 3 fields are required.`,
+      });
+    } else {
+      try {
+        new URL(tokenUrl);
+      } catch {
+        issues.push({
+          key: 'geminiOAuth2',
+          level: 'error',
+          message: `Invalid OAuth2 token URL: "${tokenUrl}". Must be a valid URL.`,
+        });
+      }
+    }
+  }
+
+  // Gemini full URL validation
+  const geminiFullUrl = process.env.GEMINI_FULL_URL ?? config.get('geminiFullUrl');
+  if (geminiFullUrl) {
+    try {
+      new URL(geminiFullUrl);
+    } catch {
+      issues.push({
+        key: 'geminiFullUrl',
+        level: 'error',
+        message: `Invalid geminiFullUrl: "${geminiFullUrl}". Must be a valid URL.`,
+      });
+    }
+  }
+
+  // Determine if Gemini has a complete OAuth2 config (for skipping API key warning)
+  const hasCompleteOAuth2 = (() => {
+    const tokenUrl = process.env.GEMINI_OAUTH2_TOKEN_URL ?? geminiOAuth2?.tokenUrl;
+    const clientId = process.env.GEMINI_OAUTH2_CLIENT_ID ?? geminiOAuth2?.clientId;
+    const clientSecret = process.env.GEMINI_OAUTH2_CLIENT_SECRET ?? geminiOAuth2?.clientSecret;
+    return !!(tokenUrl && clientId && clientSecret);
+  })();
+
   // API key validation (only for cloud providers)
   const apiKey = config.get('apiKey');
   if (provider && ['gemini', 'openai', 'claude', 'anthropic'].includes(provider.toLowerCase())) {
-    // Check env vars for provider-specific keys
-    const envKeys: Record<string, string[]> = {
-      gemini: ['GEMINI_API_KEY', 'GOOGLE_GENERATIVE_AI_API_KEY', 'GOOGLE_API_KEY'],
-      openai: ['OPENAI_API_KEY'],
-      claude: ['ANTHROPIC_API_KEY'],
-      anthropic: ['ANTHROPIC_API_KEY'],
-    };
+    // Skip API key warning for Gemini when OAuth2 is fully configured
+    if (provider.toLowerCase() === 'gemini' && hasCompleteOAuth2) {
+      // OAuth2 handles auth — no API key needed
+    } else {
+      // Check env vars for provider-specific keys
+      const envKeys: Record<string, string[]> = {
+        gemini: ['GEMINI_API_KEY', 'GOOGLE_GENERATIVE_AI_API_KEY', 'GOOGLE_API_KEY'],
+        openai: ['OPENAI_API_KEY'],
+        claude: ['ANTHROPIC_API_KEY'],
+        anthropic: ['ANTHROPIC_API_KEY'],
+      };
 
-    const providerEnvKeys = envKeys[provider.toLowerCase()] ?? [];
-    const hasEnvKey = providerEnvKeys.some((k) => process.env[k]);
+      const providerEnvKeys = envKeys[provider.toLowerCase()] ?? [];
+      const hasEnvKey = providerEnvKeys.some((k) => process.env[k]);
 
-    if (!apiKey && !hasEnvKey) {
-      issues.push({
-        key: 'apiKey',
-        level: 'warning',
-        message: `No API key found for ${provider}. Set via: pistachio config set apiKey <key> or environment variable (${providerEnvKeys.join(' / ')}).`,
-      });
+      if (!apiKey && !hasEnvKey) {
+        issues.push({
+          key: 'apiKey',
+          level: 'warning',
+          message: `No API key found for ${provider}. Set via: pistachio config set apiKey <key> or environment variable (${providerEnvKeys.join(' / ')}).`,
+        });
+      }
     }
   }
 
