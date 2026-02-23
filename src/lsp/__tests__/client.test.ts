@@ -4,7 +4,7 @@
  * Tests the LspClient class without spawning a real language server.
  * Focuses on the JSON-RPC protocol handling and message parsing.
  */
-import { describe, it, expect, vi } from 'vitest';
+import { describe, it, expect } from 'vitest';
 import { LspClient, SEVERITY_LABELS } from '../client.js';
 import type { LanguageServerConfig } from '../detector.js';
 

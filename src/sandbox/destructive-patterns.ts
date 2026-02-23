@@ -8,10 +8,7 @@
  * This catches dangerous commands hidden in chains like `echo ok && rm -rf /`.
  */
 
-import {
-  extractAllCommandsSync,
-  type ExtractedCommand,
-} from './bash-parser.js';
+import { extractAllCommandsSync } from './bash-parser.js';
 
 export interface DestructiveMatch {
   pattern: string;

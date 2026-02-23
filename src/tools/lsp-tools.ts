@@ -45,9 +45,7 @@ function formatDiagnostic(d: Diagnostic): string {
 function formatHoverContents(contents: Hover['contents']): string {
   if (typeof contents === 'string') return contents;
   if (Array.isArray(contents)) {
-    return contents
-      .map((c) => (typeof c === 'string' ? c : c.value))
-      .join('\n\n');
+    return contents.map((c) => (typeof c === 'string' ? c : c.value)).join('\n\n');
   }
   return contents.value;
 }
@@ -159,7 +157,15 @@ export class LspHoverTool implements Tool {
     private lspRef: LspClientRef,
   ) {}
 
-  async execute({ path: filePath, line, character }: { path: string; line: number; character: number }): Promise<string> {
+  async execute({
+    path: filePath,
+    line,
+    character,
+  }: {
+    path: string;
+    line: number;
+    character: number;
+  }): Promise<string> {
     const client = this.lspRef.current;
     if (!client || !client.isRunning) {
       return 'No language server is running.';
@@ -221,7 +227,15 @@ export class LspDefinitionTool implements Tool {
     private lspRef: LspClientRef,
   ) {}
 
-  async execute({ path: filePath, line, character }: { path: string; line: number; character: number }): Promise<string> {
+  async execute({
+    path: filePath,
+    line,
+    character,
+  }: {
+    path: string;
+    line: number;
+    character: number;
+  }): Promise<string> {
     const client = this.lspRef.current;
     if (!client || !client.isRunning) {
       return 'No language server is running. Use `get_symbol_definition` as a fallback.';

@@ -25,6 +25,31 @@ interface ConfigSchema {
   >;
   /** OS-level sandboxing and destructive command detection. */
   sandbox: SandboxConfigSchema;
+  /** Gemini authentication mode: 'apiKey' (default) or 'bearer' for enterprise Apigee proxies. */
+  geminiAuthMode: 'apiKey' | 'bearer';
+  /** Whether to use streaming (SSE) responses. Set to false for enterprise proxies that block streaming. */
+  streaming: boolean;
+  /**
+   * Gemini safety settings — controls content filtering thresholds.
+   * Array of { category, threshold } objects matching the Gemini API spec.
+   */
+  geminiSafetySettings: Array<{
+    category: string;
+    threshold: string;
+  }>;
+  /**
+   * Gemini thinking/reasoning configuration for models that support extended thinking.
+   * - thinkingBudget: Max tokens allocated for thinking (Gemini 2.5 models)
+   * - thinkingLevel: Preset level ('minimal' | 'low' | 'medium' | 'high') (Gemini 3.x models)
+   * - includeThoughts: Whether to return reasoning summaries in the response
+   */
+  geminiThinkingConfig: {
+    thinkingBudget?: number;
+    thinkingLevel?: 'minimal' | 'low' | 'medium' | 'high';
+    includeThoughts?: boolean;
+  };
+  /** Whether to enable structured JSON output for Gemini. Default: true. */
+  geminiStructuredOutputs: boolean;
 }
 
 const schema: any = {
@@ -33,7 +58,7 @@ const schema: any = {
   },
   model: {
     type: 'string',
-    default: 'gemini-1.5-pro',
+    default: 'gemini-2.5-flash',
   },
   provider: {
     type: 'string',
@@ -83,6 +108,39 @@ const schema: any = {
       additionalWritePaths: { type: 'array', default: [], items: { type: 'string' } },
       destructivePatterns: { type: 'array', default: [], items: { type: 'string' } },
     },
+  },
+  geminiAuthMode: {
+    type: 'string',
+    enum: ['apiKey', 'bearer'],
+    default: 'apiKey',
+  },
+  streaming: {
+    type: 'boolean',
+    default: true,
+  },
+  geminiSafetySettings: {
+    type: 'array',
+    default: [],
+    items: {
+      type: 'object',
+      properties: {
+        category: { type: 'string' },
+        threshold: { type: 'string' },
+      },
+    },
+  },
+  geminiThinkingConfig: {
+    type: 'object',
+    default: {},
+    properties: {
+      thinkingBudget: { type: 'number' },
+      thinkingLevel: { type: 'string', enum: ['minimal', 'low', 'medium', 'high'] },
+      includeThoughts: { type: 'boolean' },
+    },
+  },
+  geminiStructuredOutputs: {
+    type: 'boolean',
+    default: true,
   },
 };
 

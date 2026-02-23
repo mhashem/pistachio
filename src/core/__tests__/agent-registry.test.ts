@@ -1,6 +1,6 @@
 import { describe, expect, it, vi, beforeEach } from 'vitest';
 import { AgentRegistry } from '../agent-registry.js';
-import { BUILD_PROFILE, EXPLORE_PROFILE, type AgentProfile } from '../agent-profiles.js';
+import { type AgentProfile } from '../agent-profiles.js';
 
 vi.mock('../logger.js', () => ({
   logger: {

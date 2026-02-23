@@ -43,7 +43,7 @@ export function validateConfig(): ConfigIssue[] {
   if (provider && ['gemini', 'openai', 'claude', 'anthropic'].includes(provider.toLowerCase())) {
     // Check env vars for provider-specific keys
     const envKeys: Record<string, string[]> = {
-      gemini: ['GOOGLE_API_KEY', 'GEMINI_API_KEY'],
+      gemini: ['GEMINI_API_KEY', 'GOOGLE_GENERATIVE_AI_API_KEY', 'GOOGLE_API_KEY'],
       openai: ['OPENAI_API_KEY'],
       claude: ['ANTHROPIC_API_KEY'],
       anthropic: ['ANTHROPIC_API_KEY'],
@@ -115,6 +115,34 @@ export function validateConfig(): ConfigIssue[] {
         message: `Invalid ollamaHost URL: "${ollamaHost}". Must be a valid URL.`,
       });
     }
+  }
+
+  // Gemini auth mode validation
+  const geminiAuthMode = config.get('geminiAuthMode');
+  if (geminiAuthMode && !['apiKey', 'bearer'].includes(geminiAuthMode)) {
+    issues.push({
+      key: 'geminiAuthMode',
+      level: 'error',
+      message: `Invalid geminiAuthMode "${geminiAuthMode}". Must be "apiKey" or "bearer".`,
+    });
+  }
+  if (provider === 'gemini' && geminiAuthMode === 'bearer') {
+    const hasBearerToken =
+      !!process.env.GEMINI_BEARER_TOKEN || !!apiKey;
+    if (!hasBearerToken) {
+      issues.push({
+        key: 'geminiAuthMode',
+        level: 'warning',
+        message:
+          'Gemini bearer auth enabled but no token found. Set GEMINI_BEARER_TOKEN env var or apiKey in config.',
+      });
+    }
+  }
+
+  // Streaming mode validation
+  const streaming = config.get('streaming');
+  if (streaming === false) {
+    logger.info('Config: streaming disabled — using blocking API calls.');
   }
 
   // Sandbox validation

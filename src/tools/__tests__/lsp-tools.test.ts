@@ -3,7 +3,7 @@
  *
  * Tests the LSP-powered tools with a mock LspClient.
  */
-import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { describe, it, expect, vi } from 'vitest';
 import * as os from 'os';
 import * as path from 'path';
 import * as fs from 'fs/promises';
@@ -14,7 +14,7 @@ import {
   LspReferencesTool,
   type LspClientRef,
 } from '../lsp-tools.js';
-import type { Diagnostic, Hover, Location, Position, LspClient } from '../../lsp/client.js';
+import type { Diagnostic, Hover, Location, LspClient } from '../../lsp/client.js';
 
 // ── Mock LSP Client ──────────────────────────────────────────────────────────
 
@@ -143,10 +143,7 @@ describe('LspHoverTool', () => {
     expect(result).toContain('const x: number');
 
     // Verify position conversion (1-based → 0-based)
-    expect(client.hover).toHaveBeenCalledWith(
-      expect.any(String),
-      { line: 0, character: 6 },
-    );
+    expect(client.hover).toHaveBeenCalledWith(expect.any(String), { line: 0, character: 6 });
 
     await fs.rm(tmpDir, { recursive: true });
   });
@@ -346,11 +343,7 @@ describe('LspReferencesTool', () => {
     await fs.writeFile(tmpFile, 'const x = 1;\n');
 
     await tool.execute({ path: tmpFile, line: 1, character: 7, include_declaration: false });
-    expect(client.references).toHaveBeenCalledWith(
-      expect.any(String),
-      expect.any(Object),
-      false,
-    );
+    expect(client.references).toHaveBeenCalledWith(expect.any(String), expect.any(Object), false);
 
     await fs.rm(tmpDir, { recursive: true });
   });

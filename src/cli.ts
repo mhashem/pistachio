@@ -113,10 +113,10 @@ async function readStdin(): Promise<string> {
 // First-run onboarding check
 // ---------------------------------------------------------------------------
 
-const ENV_KEY_MAP: Record<string, string> = {
-  gemini: 'GEMINI_API_KEY',
-  openai: 'OPENAI_API_KEY',
-  claude: 'ANTHROPIC_API_KEY',
+const ENV_KEY_MAP: Record<string, string[]> = {
+  gemini: ['GEMINI_API_KEY', 'GOOGLE_GENERATIVE_AI_API_KEY', 'GOOGLE_API_KEY'],
+  openai: ['OPENAI_API_KEY'],
+  claude: ['ANTHROPIC_API_KEY'],
 };
 
 // ---------------------------------------------------------------------------
@@ -175,11 +175,17 @@ const startChat = async (options: ChatOptions) => {
     // Resolve API key (all providers except mock)
     let apiKey: string | undefined;
     if (providerName !== 'mock') {
-      const envKey = ENV_KEY_MAP[providerName as string];
-      apiKey = config.get('apiKey') || (envKey ? process.env[envKey] : undefined);
+      const envKeys = ENV_KEY_MAP[providerName as string] ?? [];
+      apiKey = config.get('apiKey') || envKeys.reduce<string | undefined>(
+        (found, key) => found || process.env[key],
+        undefined,
+      );
       if (!apiKey) {
         console.error(chalk.red(`${figures.cross} API key not set for "${providerName}".`));
         console.log(chalk.dim('  Run: pistachio config set apiKey <your-key>'));
+        if (envKeys.length > 0) {
+          console.log(chalk.dim(`  Or set env: ${envKeys.join(' or ')}`));
+        }
         process.exit(1);
       }
     }
@@ -187,14 +193,31 @@ const startChat = async (options: ChatOptions) => {
     // Resolve model name (Gemini checks env override)
     const modelName =
       providerName === 'gemini'
-        ? (process.env.GEMINI_MODEL ?? config.get('model') ?? 'gemini-1.5-pro')
+        ? (process.env.GEMINI_MODEL ?? config.get('model') ?? 'gemini-2.5-flash')
         : providerName === 'ollama'
           ? (process.env.OLLAMA_MODEL ?? config.get('model') ?? 'llama3.2')
           : (config.get('model') ?? undefined);
 
-    // Gemini-specific: custom endpoint support
+    // Gemini-specific: custom endpoint + auth mode support
+    const geminiAuthMode =
+      providerName === 'gemini'
+        ? ((process.env.GEMINI_AUTH_MODE ?? config.get('geminiAuthMode') ?? 'apiKey') as
+            | 'apiKey'
+            | 'bearer')
+        : undefined;
+
+    // When using bearer auth, prefer GEMINI_BEARER_TOKEN env var over GEMINI_API_KEY
+    if (providerName === 'gemini' && geminiAuthMode === 'bearer') {
+      const bearerToken = process.env.GEMINI_BEARER_TOKEN;
+      if (bearerToken) {
+        apiKey = bearerToken;
+      }
+    }
+
     const geminiOptions =
-      providerName === 'gemini' ? { baseURL: process.env.GEMINI_HOST } : undefined;
+      providerName === 'gemini'
+        ? { baseURL: process.env.GEMINI_HOST, authMode: geminiAuthMode }
+        : undefined;
 
     // Ollama-specific: host configuration
     const host =
@@ -202,7 +225,9 @@ const startChat = async (options: ChatOptions) => {
 
     if (providerName === 'gemini') {
       const host = process.env.GEMINI_HOST;
-      logger.debug(`Gemini: model=${modelName} host=${host ?? 'default'}`);
+      logger.debug(
+        `Gemini: model=${modelName} host=${host ?? 'default'} authMode=${geminiAuthMode}`,
+      );
     } else if (providerName === 'ollama') {
       logger.debug(`Ollama: model=${modelName} host=${host}`);
     }
@@ -346,7 +371,9 @@ const startChat = async (options: ChatOptions) => {
     const profileRef: { current: AgentProfile | undefined } = { current: BUILD_PROFILE };
 
     // S48: Plan session ref — shared between plan tools and UI
-    const planSessionRef: { current: import('./core/plan-session.js').PlanSession | null } = { current: null };
+    const planSessionRef: { current: import('./core/plan-session.js').PlanSession | null } = {
+      current: null,
+    };
 
     // -------------------------------------------------------------------
     // Sandbox configuration
@@ -548,7 +575,9 @@ const startChat = async (options: ChatOptions) => {
       logger.info(`SQLite session created: ${sessionId}`);
 
       // S46: Wire sessionStore and parentSessionId to SubagentTool
-      const subagentTool = coreTools.find((t) => t.name === 'task_agent') as SubagentTool | undefined;
+      const subagentTool = coreTools.find((t) => t.name === 'task_agent') as
+        | SubagentTool
+        | undefined;
       if (subagentTool) {
         subagentTool.sessionStore = sessionStore;
         subagentTool.parentSessionId = sessionId;
@@ -814,7 +843,9 @@ program
     });
 
     const handle = server.listen(port);
-    console.log(chalk.green(`${figures.tick} Pistachio server listening on http://localhost:${handle.port}`));
+    console.log(
+      chalk.green(`${figures.tick} Pistachio server listening on http://localhost:${handle.port}`),
+    );
     console.log(chalk.dim('  Press Ctrl+C to stop'));
 
     process.on('SIGINT', () => {

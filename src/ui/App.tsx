@@ -44,6 +44,7 @@ import chalk from 'chalk';
 import figures from 'figures';
 import TerminalRenderer from 'marked-terminal';
 import { marked } from 'marked';
+import { config } from '../core/config.js';
 
 // ---------------------------------------------------------------------------
 // marked setup
@@ -373,7 +374,7 @@ export const App: React.FC<AppProps> = ({
   const { exit } = useApp();
   const [state, dispatch] = useReducer(reducer, initialState);
   const ctrlCCount = useRef(0);
-  const isStreaming = process.env.LLM_RESPONSE !== 'blocking';
+  const isStreaming = config.get('streaming') ?? (process.env.LLM_RESPONSE !== 'blocking');
   const [staticItems, setStaticItems] = React.useState<StaticItem[]>([
     { id: 'banner', type: 'banner', providerName, envVarCount },
   ]);

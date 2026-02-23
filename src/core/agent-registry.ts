@@ -5,7 +5,7 @@
  * Loaded once at startup and queried by name throughout the session.
  */
 
-import { readFileSync, existsSync } from 'fs';
+import { readFileSync, existsSync, readdirSync } from 'fs';
 import * as path from 'path';
 import { BUILT_IN_PROFILES, type AgentProfile, type ToolAccess } from './agent-profiles.js';
 import { logger } from './logger.js';
@@ -72,7 +72,6 @@ export class AgentRegistry {
 
     try {
       // Synchronous directory read (startup only)
-      const { readdirSync } = require('fs');
       const files: string[] = readdirSync(agentsDir).filter((f: string) => f.endsWith('.json'));
 
       for (const file of files) {

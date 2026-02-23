@@ -340,10 +340,7 @@ export class SessionStore {
    * Truncates to 60 chars.
    */
   static generateTitle(firstUserMessage: string): string {
-    const cleaned = firstUserMessage
-      .replace(/\n/g, ' ')
-      .replace(/\s+/g, ' ')
-      .trim();
+    const cleaned = firstUserMessage.replace(/\n/g, ' ').replace(/\s+/g, ' ').trim();
     if (cleaned.length <= 60) return cleaned;
     return cleaned.slice(0, 57) + '...';
   }

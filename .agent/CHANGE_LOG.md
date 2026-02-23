@@ -2,6 +2,81 @@
 
 ---
 
+## v0.2.14 — Sprint 53: Gemini First-Class Support
+
+**Date:** 2026-02-23
+
+### Summary
+
+Elevates Gemini from a basic provider to a **first-class citizen** — verified against the official Gemini API docs, AI SDK provider docs, and `@ai-sdk/google@3.0.30` type definitions. Adds **Bearer token authentication** for enterprise Apigee proxies, **config-driven streaming toggle** for environments that block SSE, **Gemini provider options passthrough** (safety settings, thinking config, structured outputs), **Gemini-specific error parsing** with category classification, updated **default model** to `gemini-2.5-flash`, expanded **pricing** for all Gemini 2.5/3.x models, and **77 new tests** covering every code path.
+
+### What changed
+
+| Area | Change |
+|------|--------|
+| **`src/core/config.ts`** | Default model → `gemini-2.5-flash`. New fields: `geminiAuthMode` (`apiKey`\|`bearer`), `streaming` (boolean), `geminiSafetySettings` (array), `geminiThinkingConfig` (object), `geminiStructuredOutputs` (boolean) |
+| **`src/providers/ai-sdk/gemini.ts`** | Default model → `gemini-2.5-flash`. Extended `GeminiModelOptions` with `authMode` and `headers`. Bearer mode sends `Authorization: Bearer` header and omits `apiKey` to prevent dual-header conflict with Apigee proxies |
+| **`src/providers/ai-sdk/gemini-errors.ts`** | NEW — Gemini error parser: parses `GoogleErrorData` format (`{ error: { code, message, status } }`), classifies errors into categories (`auth`, `rate_limit`, `safety`, `proxy`, `server`, `invalid_request`, `unknown`), detects HTML proxy error pages, safety blocks, and embedded JSON in error messages |
+| **`src/providers/ai-sdk/index.ts`** | Passes `authMode` through model factory. Exports `parseGeminiError`, `formatGeminiError`, `ParsedGeminiError`, `GeminiErrorData` |
+| **`src/providers/transform.ts`** | `maxOutputTokens` supports Gemini 3.x models (8192). New `geminiGeneration()` helper to detect model generation from model ID |
+| **`src/core/config-pipeline.ts`** | NEW method: `getGeminiProviderOptions()` — loads `safetySettings`, `thinkingConfig`, `structuredOutputs` from config into a `providerOptions.google` block for generateText/streamText |
+| **`src/core/llm-stream.ts`** | `prepareCall()` resolves Gemini provider options and passes them as `providerOptions` to both `generateText()` and `streamText()`. `isRetryable()` checks Gemini error classification first. `withRetry()` logs structured Gemini error context on failure |
+| **`src/core/session.ts`** | Added pricing for `gemini-2.5-flash`, `gemini-2.5-flash-lite`, `gemini-2.5-pro`, `gemini-3-flash-preview`, `gemini-3-pro-preview`, `gemini-3.1-pro-preview`. Updated Google provider fallback to Flash-tier pricing |
+| **`src/cli.ts`** | `ENV_KEY_MAP` now supports arrays: Gemini checks `GEMINI_API_KEY`, `GOOGLE_GENERATIVE_AI_API_KEY`, `GOOGLE_API_KEY`. Added `GEMINI_BEARER_TOKEN` for bearer auth. Added `GEMINI_AUTH_MODE` env override. Default model → `gemini-2.5-flash`. Error message shows available env var names |
+| **`src/ui/App.tsx`** | Streaming toggle reads `config.get('streaming')` first, falls back to `LLM_RESPONSE` env var |
+| **`src/core/config-validator.ts`** | Validates `geminiAuthMode` (must be `apiKey` or `bearer`). Warns when bearer mode has no token. Logs info when streaming is disabled. Gemini env var list updated to include `GOOGLE_GENERATIVE_AI_API_KEY` |
+
+### Design decisions
+
+| Decision | Reasoning |
+|----------|-----------|
+| Bearer mode omits `apiKey` | Enterprise Apigee proxies reject requests with both `x-goog-api-key` and `Authorization` headers. Omitting `apiKey` ensures only the Bearer header is sent |
+| `GOOGLE_GENERATIVE_AI_API_KEY` env var support | This is the AI SDK's default env var (`@ai-sdk/google` reads it automatically). Supporting it ensures zero-config for users who already set this for other AI SDK projects |
+| Default model `gemini-2.5-flash` | Gemini 1.5 Pro is legacy. Gemini 2.5 Flash is the current-gen default recommended by Google's API docs, with better performance and lower cost |
+| providerOptions passthrough via ConfigPipeline | Gemini's `safetySettings`, `thinkingConfig`, and `structuredOutputs` are call-level options (not provider-level). They must flow through `generateText`/`streamText`. Adding `getGeminiProviderOptions()` to ConfigPipeline keeps the architecture clean — config → pipeline → LLM call |
+| Separate `gemini-errors.ts` module | Error parsing is complex (multiple data locations, HTML detection, safety blocks). Isolating it makes it testable and reusable without polluting the core LLM stream code |
+| `isRetryable` checks Gemini errors first | Gemini's `RESOURCE_EXHAUSTED` status is more reliable than raw HTTP 429 — the structured error data provides better retry signals than generic status codes |
+
+### New tests
+
+| File | Tests |
+|------|-------|
+| `src/providers/ai-sdk/__tests__/gemini.test.ts` | 24 tests — API key auth (3), bearer auth (4), custom headers (1), baseURL/proxy (3), custom fetch (2), model selection (10: default, 2.5-pro/flash, 2.0-flash, 1.5-pro/flash, 3.x-preview, flash-lite, arbitrary), return value (1) |
+| `src/providers/ai-sdk/__tests__/gemini-errors.test.ts` | 36 tests — Standard API errors (7: rate limit, auth, permission, invalid argument, not found, server 500, server 503), data extraction locations (4: data, responseBody, body, direct), JSON in messages (2: valid, malformed), HTML proxy errors (3: doctype, html tag, content-type), safety blocks (2), HTTP status fallback (6: 401, 403, 429, 500, 502, statusCode), non-Gemini errors (6: null, undefined, string, number, generic Error, empty object), null code handling (2), formatGeminiError (4) |
+| `src/core/__tests__/config-validator.test.ts` | 6 new tests — geminiAuthMode invalid value, valid values, bearer no token warning, bearer with env token, streaming true/false |
+
+**Test count: 77 new tests (66 new + 11 updated) · Total: 1694**
+
+### Files created
+
+- `src/providers/ai-sdk/gemini-errors.ts`
+- `src/providers/ai-sdk/__tests__/gemini.test.ts` (rewritten from 7 to 24 tests)
+- `src/providers/ai-sdk/__tests__/gemini-errors.test.ts`
+
+### Files modified
+
+- `src/core/config.ts`
+- `src/core/config-pipeline.ts`
+- `src/core/config-validator.ts`
+- `src/core/llm-stream.ts`
+- `src/core/session.ts`
+- `src/providers/ai-sdk/gemini.ts`
+- `src/providers/ai-sdk/index.ts`
+- `src/providers/transform.ts`
+- `src/cli.ts`
+- `src/ui/App.tsx`
+
+### Bugs fixed
+
+| Bug | Root cause | Fix |
+|-----|-----------|-----|
+| Default model `gemini-1.5-pro` is legacy/outdated | Hardcoded in 3 locations from initial implementation | Updated to `gemini-2.5-flash` in config.ts, gemini.ts, cli.ts |
+| `GOOGLE_GENERATIVE_AI_API_KEY` env var not recognized | `ENV_KEY_MAP` only had `GEMINI_API_KEY` | Changed `ENV_KEY_MAP` values from single string to arrays; Gemini checks 3 env vars |
+| No Gemini 2.5/3.x pricing | `session.ts` price table only had 1.5 and 2.0 models | Added 6 new model prices; updated Google provider fallback to Flash-tier |
+| Bearer auth sends dual headers on Apigee | Provider always passed `apiKey`, even when custom `Authorization` header was set | When `authMode=bearer`, omit `apiKey` from provider options entirely |
+
+---
+
 ## v0.2.13 — Sprint 51: LSP Integration
 
 **Date:** 2026-02-23

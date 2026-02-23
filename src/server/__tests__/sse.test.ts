@@ -1,7 +1,7 @@
 /**
  * S49 — SSE channel tests.
  */
-import { describe, it, expect, vi } from 'vitest';
+import { describe, it, expect } from 'vitest';
 import { SSEChannel } from '../sse.js';
 
 describe('SSEChannel', () => {

@@ -9,7 +9,7 @@ import { Message } from '../types/provider.js';
 import type { LLMHooks } from '../hooks/llm-hooks.js';
 import { session } from './session.js';
 import type { AgentProfile } from './agent-profiles.js';
-import type { SessionStore } from './session-store.js';
+import { SessionStore } from './session-store.js';
 
 const MAX_TOKENS = 100_000;
 /** Warn the user when token usage passes this fraction. */
@@ -479,7 +479,13 @@ export class AgentCoreV2 {
   /**
    * Persist a single legacy message to SQLite (fire-and-forget).
    */
-  private persistMessage(msg: { role: string; content: string; tool_calls?: any[]; tool_call_id?: string; name?: string }): void {
+  private persistMessage(msg: {
+    role: string;
+    content: string;
+    tool_calls?: any[];
+    tool_call_id?: string;
+    name?: string;
+  }): void {
     if (!this.sessionStore || !this.sessionId) return;
     try {
       this.sessionStore.addMessage(this.sessionId, msg);
@@ -511,8 +517,7 @@ export class AgentCoreV2 {
   private autoTitle(userInput: string): void {
     if (!this.sessionStore || !this.sessionId) return;
     try {
-      const { SessionStore: SS } = require('./session-store.js');
-      const title = SS.generateTitle(userInput);
+      const title = SessionStore.generateTitle(userInput);
       this.sessionStore.updateTitle(this.sessionId, title);
     } catch {
       // Non-critical

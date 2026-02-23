@@ -18,16 +18,8 @@
  * ```
  */
 
-import type {
-  ClientOptions,
-  ParsedSSEEvent,
-  SendOptions,
-} from './types.js';
-import type {
-  ApiResponse,
-  SessionInfo,
-  CreateSessionRequest,
-} from '../server/types.js';
+import type { ClientOptions, ParsedSSEEvent, SendOptions } from './types.js';
+import type { ApiResponse, SessionInfo, CreateSessionRequest } from '../server/types.js';
 
 export class PistachioClient {
   private baseUrl: string;
@@ -44,7 +36,10 @@ export class PistachioClient {
 
   /** Health check. */
   async health(): Promise<{ status: string; sessions: number; timestamp: string }> {
-    const res = await this.json<ApiResponse<{ status: string; sessions: number; timestamp: string }>>('/api/health');
+    const res =
+      await this.json<ApiResponse<{ status: string; sessions: number; timestamp: string }>>(
+        '/api/health',
+      );
     if (!res.ok || !res.data) {
       throw new PistachioError(res.error ?? 'Health check failed', 'HEALTH_FAILED');
     }
@@ -154,7 +149,9 @@ class SessionsAPI {
 
   /** Get a session by ID (includes messages). */
   async get(id: string): Promise<SessionInfo & { messages?: unknown[] }> {
-    const res = await this.client.json<ApiResponse<SessionInfo & { messages?: unknown[] }>>(`/api/sessions/${id}`);
+    const res = await this.client.json<ApiResponse<SessionInfo & { messages?: unknown[] }>>(
+      `/api/sessions/${id}`,
+    );
     if (!res.ok || !res.data) {
       throw new PistachioError(res.error ?? 'Session not found', 'NOT_FOUND');
     }
@@ -188,10 +185,10 @@ class SessionsAPI {
 
   /** Respond to a HITL approval request. */
   async respondHitl(id: string, hitlId: string, approved: boolean): Promise<void> {
-    const res = await this.client.json<ApiResponse>(
-      `/api/sessions/${id}/hitl`,
-      { method: 'POST', body: JSON.stringify({ hitlId, approved }) },
-    );
+    const res = await this.client.json<ApiResponse>(`/api/sessions/${id}/hitl`, {
+      method: 'POST',
+      body: JSON.stringify({ hitlId, approved }),
+    });
     if (!res.ok) {
       throw new PistachioError(res.error ?? 'HITL response failed', 'HITL_FAILED');
     }

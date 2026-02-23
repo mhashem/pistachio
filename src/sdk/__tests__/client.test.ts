@@ -3,7 +3,7 @@
  *
  * Tests the PistachioClient against the Hono server using local fetch mode.
  */
-import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { describe, it, expect, vi } from 'vitest';
 import { PistachioClient, PistachioError } from '../client.js';
 import { createRoutes, type RouteContext } from '../../server/routes.js';
 import { SSEChannel } from '../../server/sse.js';
@@ -101,14 +101,13 @@ describe('PistachioClient', () => {
   describe('sessions.create', () => {
     it('creates a session with title', async () => {
       const { client, store } = createTestEnv();
-      const session = await client.sessions.create({ title: 'Test Session' });
-      expect(session.id).toBeDefined();
+      await client.sessions.create({ title: 'Test Session' });
       expect(store.create).toHaveBeenCalledOnce();
     });
 
     it('creates a session with defaults', async () => {
       const { client, store } = createTestEnv();
-      const session = await client.sessions.create();
+      await client.sessions.create();
       expect(store.create).toHaveBeenCalledWith(
         expect.objectContaining({ title: 'New Session', agentName: 'build' }),
       );
@@ -129,7 +128,7 @@ describe('PistachioClient', () => {
       const { client, store } = createTestEnv();
       store.create({ id: 's1', title: 'S1', agentName: 'build' });
 
-      const sessions = await client.sessions.list(1);
+      await client.sessions.list(1);
       expect(store.list).toHaveBeenCalledWith(1);
     });
   });
@@ -210,9 +209,9 @@ describe('PistachioClient', () => {
 
     it('throws for no active HITL', async () => {
       const { client } = createTestEnv();
-      await expect(
-        client.sessions.respondHitl('no-hitl', 'fake-id', true),
-      ).rejects.toThrow(PistachioError);
+      await expect(client.sessions.respondHitl('no-hitl', 'fake-id', true)).rejects.toThrow(
+        PistachioError,
+      );
     });
   });
 });

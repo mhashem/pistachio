@@ -156,9 +156,7 @@ describe('SessionStore', () => {
       store.addMessage('msg-sess', {
         role: 'assistant',
         content: 'Let me read that file.',
-        tool_calls: [
-          { id: 'tc-1', name: 'read_file', arguments: { path: '/foo.ts' } },
-        ],
+        tool_calls: [{ id: 'tc-1', name: 'read_file', arguments: { path: '/foo.ts' } }],
       });
       const messages = store.getMessages('msg-sess');
       expect(messages).toHaveLength(1);
@@ -184,7 +182,11 @@ describe('SessionStore', () => {
       store.addMessages('msg-sess', [
         { role: 'user', content: 'Fix the bug' },
         { role: 'assistant', content: 'Sure, let me look.' },
-        { role: 'assistant', content: '', tool_calls: [{ id: 'tc-1', name: 'read_file', arguments: { path: '/bug.ts' } }] },
+        {
+          role: 'assistant',
+          content: '',
+          tool_calls: [{ id: 'tc-1', name: 'read_file', arguments: { path: '/bug.ts' } }],
+        },
         { role: 'tool', content: 'code here', tool_call_id: 'tc-1', name: 'read_file' },
       ]);
       const messages = store.getMessages('msg-sess');

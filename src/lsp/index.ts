@@ -14,5 +14,9 @@ export type {
   DiagnosticSeverity,
   SEVERITY_LABELS,
 } from './client.js';
-export { detectLanguageServers, detectPrimaryLanguageServer, getDetectionRules } from './detector.js';
+export {
+  detectLanguageServers,
+  detectPrimaryLanguageServer,
+  getDetectionRules,
+} from './detector.js';
 export type { LanguageServerConfig } from './detector.js';
