@@ -137,7 +137,7 @@ describe('Sessions CRUD', () => {
     const { app, store } = createTestApp();
     store.create({ id: 'test-del', title: 'Delete Me', agentName: 'build' });
 
-    const { status } = await fetchJSON(app, '/api/sessions/test-del', {
+    const { body, status } = await fetchJSON(app, '/api/sessions/test-del', {
       method: 'DELETE',
     });
     expect(status).toBe(200);
