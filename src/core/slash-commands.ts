@@ -21,6 +21,7 @@ export const SLASH_COMMANDS: ReadonlyArray<SlashCommand> = [
   { name: '/history', description: 'Show conversation history' },
   { name: '/plan', description: 'Toggle plan mode (read-only exploration)' },
   { name: '/redo', description: 'Redo previously undone file changes' },
+  { name: '/restore', description: 'Restore workspace to a previous git checkpoint' },
   { name: '/resume', description: 'Load a previous session' },
   { name: '/settings', description: 'Change provider, model, or preferences' },
   { name: '/undo', description: "Undo last turn's file changes" },

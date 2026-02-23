@@ -1,5 +1,6 @@
 import { spawn } from 'child_process';
 import { logger } from '../core/logger.js';
+import { buildSandboxArgs, DEFAULT_SANDBOX_CONFIG, type SandboxConfig } from '../sandbox/sandbox.js';
 
 /**
  * Persistent shell session that maintains cwd between commands.
@@ -8,9 +9,11 @@ import { logger } from '../core/logger.js';
  */
 export class ShellSession {
   private cwd: string;
+  private sandboxConfig: SandboxConfig;
 
-  constructor(initialCwd?: string) {
+  constructor(initialCwd?: string, sandboxConfig?: SandboxConfig) {
     this.cwd = initialCwd ?? process.cwd();
+    this.sandboxConfig = sandboxConfig ?? DEFAULT_SANDBOX_CONFIG;
   }
 
   getCwd(): string {
@@ -27,9 +30,10 @@ export class ShellSession {
       const marker = `__PISTACHIO_CWD_${Date.now()}__`;
       const wrappedCommand = `${command}\n__exit_code=$?\necho "${marker}$(pwd)"\nexit $__exit_code`;
 
-      const child = spawn('bash', ['-c', wrappedCommand], {
+      const { cmd, args, env } = buildSandboxArgs(this.sandboxConfig, this.cwd, wrappedCommand);
+      const child = spawn(cmd, args, {
         cwd: this.cwd,
-        env: { ...process.env },
+        env,
         stdio: ['pipe', 'pipe', 'pipe'],
       });
 

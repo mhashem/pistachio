@@ -3,7 +3,7 @@
 Single source of truth for **what is currently implemented and shipped**.
 Updated at the end of every sprint.
 
-*Version: 0.2.2 · Last Updated: 2026-02-23 (Sprint 43 — Streaming UX Components)*
+*Version: 0.2.2 · Last Updated: 2026-02-23 (Sprint 43b — Safety & Guardrails)*
 
 ---
 
@@ -75,7 +75,7 @@ Updated at the end of every sprint.
 
 ---
 
-## Phase 4: Safety & Security ✅
+## Phase 4: Safety & Security ✅ (Hardened in Sprint 43b)
 
 | Feature                | Detail                                                                                     |
 |------------------------|--------------------------------------------------------------------------------------------|
@@ -84,15 +84,21 @@ Updated at the end of every sprint.
 | Blocked internal paths | `.agent/logs/` and `.agent/sessions/` blocked from all FS tools to prevent read-loops      |
 | Tool iteration cap     | `stopWhen: stepCountIs(25)` in AI SDK `generateText`/`streamText`; output-aware loop detection (see below) |
 | Tool call ordering     | Handled internally by AI SDK — no manual message ordering needed                           |
+| **OS-level sandboxing** | `src/sandbox/sandbox.ts` — opt-in via `config.sandbox.enabled`; macOS Seatbelt (`sandbox-exec`) and Linux bubblewrap (`bwrap`); deny-default profiles allow project root read/write, system libs, optional network; `sanitizeEnv()` strips 14 sensitive env vars |
+| **Destructive command detection** | `src/sandbox/destructive-patterns.ts` — 19 built-in regex patterns (rm -rf, git reset --hard, git push --force, mkfs, fork bombs, curl\|sh, DROP TABLE); custom patterns via `config.sandbox.destructivePatterns`; severity levels (critical/warning); warnings injected into HITL messages |
+| **Prompt hardening** | System prompt Section B.5 — mandatory confirmation rules, deletion reasoning, safety nets (prefer edit over overwrite), shell command transparency |
+| **Auto git checkpoints** | `SnapshotManager.captureGitCheckpoint()` via `git stash create` before critical destructive shell commands; creates commit object without modifying working tree; caps at 20 checkpoints |
+| **`/restore` command** | Lists git checkpoints with turn index, time, SHA; `/restore <N>` restores workspace to checkpoint via `git checkout <sha> -- .` |
+| **Content overwrite threshold** | HITL warns when `write_file` removes >50% of lines in files with >5 lines |
 
 **Available tools:**
 
 | Tool                | Safe | Notes                                                              |
 |---------------------|------|--------------------------------------------------------------------|
 | `read_file`         | ✅    | sandboxed, `.agent/logs/` + `.agent/sessions/` blocked             |
-| `write_file`        | HITL | sandboxed; **creates missing parent directories** (BUG-013)        |
+| `write_file`        | HITL | sandboxed; overwrite threshold warning; **creates missing parent directories** (BUG-013) |
 | `list_directory`    | ✅    | sandboxed, blocked paths excluded                                  |
-| `run_shell_command` | HITL | confirm shows exact command                                        |
+| `run_shell_command` | HITL | confirm shows exact command; destructive pattern detection; auto git checkpoint before critical commands; optional OS-level sandbox |
 | `web_fetch`         | ✅    | https/http; 5 redirects; 50k truncation; 15s timeout               |
 | `search_files`      | ✅    | regex grep; `file:line:content`; .gitignore-aware; max 100 results |
 | `find_files`        | ✅    | glob discovery (`**/*.ts`); .gitignore-aware; max 500 results      |

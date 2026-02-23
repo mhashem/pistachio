@@ -5,8 +5,12 @@
 
 import * as fs from 'fs/promises';
 import * as path from 'path';
+import { execFile } from 'child_process';
+import { promisify } from 'util';
 import { logger } from '../core/logger.js';
-import type { Snapshot, SnapshotEntry } from './types.js';
+import type { Snapshot, SnapshotEntry, GitCheckpoint } from './types.js';
+
+const execFileAsync = promisify(execFile);
 
 const DEFAULT_MAX_SNAPSHOTS = 50;
 
@@ -24,6 +28,10 @@ export class SnapshotManager {
   private currentTurnPaths: Set<string> = new Set();
 
   private turnCounter = 0;
+
+  /** Git checkpoints captured before destructive operations. */
+  private checkpoints: GitCheckpoint[] = [];
+  private static readonly MAX_CHECKPOINTS = 20;
 
   constructor(workspaceRoot: string, maxSnapshots: number = DEFAULT_MAX_SNAPSHOTS) {
     this.workspaceRoot = workspaceRoot;
@@ -200,6 +208,63 @@ export class SnapshotManager {
 
   canRedo(): boolean {
     return this.redoStack.length > 0;
+  }
+
+  /**
+   * Capture a git checkpoint via `git stash create` — creates a commit object
+   * without modifying the working tree or polluting the stash list.
+   * Returns the SHA or null if nothing to stash (clean tree).
+   */
+  async captureGitCheckpoint(): Promise<string | null> {
+    try {
+      const { stdout } = await execFileAsync('git', ['stash', 'create'], {
+        cwd: this.workspaceRoot,
+      });
+      const sha = stdout.trim();
+      if (!sha) return null; // clean working tree — nothing to checkpoint
+
+      const checkpoint: GitCheckpoint = {
+        sha,
+        timestamp: Date.now(),
+        turnIndex: this.turnCounter,
+      };
+      this.checkpoints.push(checkpoint);
+
+      // Cap at MAX_CHECKPOINTS
+      while (this.checkpoints.length > SnapshotManager.MAX_CHECKPOINTS) {
+        this.checkpoints.shift();
+      }
+
+      logger.info(`Git checkpoint captured: ${sha.slice(0, 8)} (turn ${this.turnCounter})`);
+      return sha;
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : String(err);
+      logger.warn(`Git checkpoint failed: ${msg}`);
+      return null;
+    }
+  }
+
+  /** Returns a readonly view of all captured git checkpoints. */
+  getCheckpoints(): ReadonlyArray<GitCheckpoint> {
+    return this.checkpoints;
+  }
+
+  /**
+   * Restore workspace to a git checkpoint by SHA.
+   * Uses `git checkout <sha> -- .` to restore all files.
+   */
+  async restoreCheckpoint(sha: string): Promise<boolean> {
+    try {
+      await execFileAsync('git', ['checkout', sha, '--', '.'], {
+        cwd: this.workspaceRoot,
+      });
+      logger.info(`Restored git checkpoint: ${sha.slice(0, 8)}`);
+      return true;
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : String(err);
+      logger.error(`Failed to restore checkpoint ${sha.slice(0, 8)}: ${msg}`);
+      return false;
+    }
   }
 
   /** Finalize the current turn's snapshot and push to undo stack. */

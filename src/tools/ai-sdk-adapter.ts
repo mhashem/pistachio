@@ -4,6 +4,7 @@ import type { Tool } from '../types/tools.js';
 import type { HookRunner } from '../hooks/hook-runner.js';
 import type { SnapshotManager } from '../snapshots/snapshot-manager.js';
 import { logger } from '../core/logger.js';
+import { detectDestructivePatterns, formatDestructiveWarning } from '../sandbox/destructive-patterns.js';
 import * as fs from 'fs/promises';
 
 /**
@@ -51,6 +52,7 @@ export function adaptTool(
   hookRunner?: HookRunner,
   snapshotManager?: SnapshotManager,
   planModeRef?: { current: boolean },
+  destructivePatterns?: string[],
 ) {
   return tool({
     description: t.description,
@@ -68,7 +70,7 @@ export function adaptTool(
 
       // 2. HITL check for unsafe tools
       if (!t.isSafe && hitlFn) {
-        const msg = t.confirmMessage?.(args);
+        let msg = t.confirmMessage?.(args);
         logger.info(`[HITL] Requesting approval for: ${t.name}${msg ? ` — ${msg}` : ''}`);
 
         // Compute inline diff preview for file-modifying tools
@@ -89,11 +91,33 @@ export function adaptTool(
           } else if (t.name === 'write_file' && args.path && args.content !== undefined) {
             let existing = '';
             try { existing = await fs.readFile(args.path, 'utf-8'); } catch { /* new file */ }
+
+            // Content overwrite threshold — warn when >50% lines removed in files >5 lines
+            if (existing) {
+              const existingLines = existing.split('\n').length;
+              const newLines = String(args.content).split('\n').length;
+              const removedLines = Math.max(0, existingLines - newLines);
+              const overwritePct = (removedLines / existingLines) * 100;
+              if (overwritePct > 50 && existingLines > 5) {
+                const warning = `⚠️ LARGE OVERWRITE: ${Math.round(overwritePct)}% of lines removed (${existingLines} → ${newLines} lines)`;
+                msg = msg ? `${warning}\n${msg}` : warning;
+              }
+            }
+
             const { createPatch } = await import('diff');
             diffPreview = createPatch(args.path, existing, args.content, 'before', 'after', { context: 3 });
           }
         } catch {
           // Non-critical — proceed without diff preview
+        }
+
+        // Destructive command detection for shell commands
+        if (t.name === 'run_shell_command' && args.command) {
+          const destructiveMatches = detectDestructivePatterns(args.command, destructivePatterns);
+          if (destructiveMatches.length > 0) {
+            const warning = formatDestructiveWarning(destructiveMatches);
+            msg = msg ? `${warning}\n${msg}` : warning;
+          }
         }
 
         const confirmed = await hitlFn(t.name, args, msg, diffPreview);
@@ -149,6 +173,19 @@ export function adaptTool(
         } catch (err: unknown) {
           const msg = err instanceof Error ? err.message : String(err);
           logger.warn(`Snapshot capture failed for ${t.name}: ${msg}`);
+        }
+      }
+
+      // 4b. Auto-checkpoint before critical destructive shell commands
+      if (snapshotManager && t.name === 'run_shell_command' && args.command) {
+        const shellMatches = detectDestructivePatterns(args.command, destructivePatterns);
+        if (shellMatches.some((m) => m.severity === 'critical')) {
+          try {
+            await snapshotManager.captureGitCheckpoint();
+          } catch (err: unknown) {
+            const msg = err instanceof Error ? err.message : String(err);
+            logger.warn(`Auto git checkpoint failed: ${msg}`);
+          }
         }
       }
 
@@ -217,10 +254,11 @@ export function adaptTools(
   hookRunner?: HookRunner,
   snapshotManager?: SnapshotManager,
   planModeRef?: { current: boolean },
+  destructivePatterns?: string[],
 ): ToolSet {
   const result: ToolSet = {};
   for (const t of tools) {
-    result[t.name] = adaptTool(t, hitlFn, spinnerFns, hookRunner, snapshotManager, planModeRef) as any;
+    result[t.name] = adaptTool(t, hitlFn, spinnerFns, hookRunner, snapshotManager, planModeRef, destructivePatterns) as any;
   }
 
   // Built-in fallback tool: catches unrecognised tool calls after repair routing.

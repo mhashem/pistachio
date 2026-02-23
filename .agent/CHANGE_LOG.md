@@ -2,6 +2,52 @@
 
 ---
 
+## v0.2.2 — Sprint 43b: Safety & Guardrails
+
+**Date:** 2026-02-23
+
+### Summary
+
+Implements 6 defense-in-depth safety features: OS-level sandboxing (macOS Seatbelt / Linux bubblewrap), destructive command detection with enhanced HITL warnings, prompt hardening with mandatory safety rules, auto git checkpoints before critical operations, a `/restore` command to recover from destructive changes, and content overwrite threshold warnings for large file rewrites.
+
+### What changed
+
+| Area | Change |
+|------|--------|
+| **`src/sandbox/destructive-patterns.ts`** | NEW — 19 built-in regex patterns detecting `rm -rf`, `git reset --hard`, `git push --force`, `mkfs`, fork bombs, `curl \| sh`, `DROP TABLE`, etc. Exports `detectDestructivePatterns()` and `formatDestructiveWarning()`. Supports custom user patterns via config |
+| **`src/sandbox/sandbox.ts`** | NEW — OS-level sandboxing: `buildSeatbeltProfile()` generates macOS SBPL (deny-default, allow project root read/write, system libs, optional network); `buildBwrapArgs()` for Linux bubblewrap; `buildSandboxArgs()` returns spawn args for sandboxed or unsandboxed execution; `isSandboxAvailable()` detects runtime; `sanitizeEnv()` strips 14 sensitive env vars (GITHUB_TOKEN, AWS_SECRET_ACCESS_KEY, OPENAI_API_KEY, etc.) |
+| **`src/tools/ai-sdk-adapter.ts`** | Destructive pattern detection enhances HITL messages for `run_shell_command`; content overwrite threshold warns when `write_file` removes >50% lines in files >5 lines; auto git checkpoint via `captureGitCheckpoint()` before critical destructive commands; `destructivePatterns` parameter threaded through `adaptTool()`/`adaptTools()` |
+| **`src/core/prompt-builder.ts`** | New Section B.5 "Safety & Guardrails" — mandatory confirmation rules, deletion reasoning requirements, safety net guidelines (prefer edit over overwrite, never force-push without instruction), shell command transparency rules |
+| **`src/snapshots/types.ts`** | Added `GitCheckpoint` interface (`sha`, `timestamp`, `turnIndex`) |
+| **`src/snapshots/snapshot-manager.ts`** | Added `captureGitCheckpoint()` using `git stash create` (creates commit object without modifying working tree or stash list); `getCheckpoints()` returns readonly array; `restoreCheckpoint(sha)` uses `git checkout <sha> -- .`; caps at 20 checkpoints |
+| **`src/core/slash-commands.ts`** | Added `/restore` command to registry |
+| **`src/ui/App.tsx`** | Implemented `/restore` handler: no args lists checkpoints with turn index, time, SHA; `/restore <N>` restores by index with success/failure feedback; added to `/help` output |
+| **`src/tools/shell-session.ts`** | Accepts optional `SandboxConfig`; uses `buildSandboxArgs()` for spawn — when enabled, commands run inside `sandbox-exec` (macOS) or `bwrap` (Linux) with sanitized environment |
+| **`src/core/config.ts`** | Added `sandbox` config section: `enabled` (default false), `allowNetwork`, `additionalReadPaths`, `additionalWritePaths`, `destructivePatterns` |
+| **`src/cli.ts`** | Version bumped to 0.2.2; wires `sandboxConfig` to `ShellSession` and `adaptTools`; logs sandbox status and runtime availability at startup |
+
+### New tests
+
+| Test File | Tests |
+|-----------|-------|
+| `src/sandbox/__tests__/destructive-patterns.test.ts` | 18 tests — built-in patterns (rm -rf, git reset --hard, git push --force, chmod 777, curl\|sh, DROP TABLE), safe commands, custom patterns, invalid regex, multi-match, format output |
+| `src/sandbox/__tests__/sandbox.test.ts` | 15 tests — env sanitization (immutability, secret stripping, preservation), Seatbelt profile (deny-default, workspace paths, network toggle, additional paths), bwrap args (network isolation), buildSandboxArgs (disabled/enabled env handling), defaults |
+
+### Design decisions
+
+| Decision | Rationale |
+|----------|-----------|
+| Sandbox opt-in (`enabled: false`) | `sandbox-exec` is deprecated on macOS; `bwrap` not universally installed — users deliberately harden |
+| `git stash create` for checkpoints | Creates commit object without modifying working tree or polluting stash list |
+| Hardcoded built-in patterns | Cannot be disabled; custom patterns additive via `config.sandbox.destructivePatterns` |
+| Overwrite threshold: >50% AND >5 lines | Prevents false positives on tiny files (e.g. overwriting a 3-line config) |
+
+### Bugs fixed
+
+None — greenfield features.
+
+---
+
 ## v0.2.2 — Sprint 43: Streaming UX Components
 
 **Date:** 2026-02-23

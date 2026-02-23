@@ -15,3 +15,10 @@ export interface Snapshot {
   entries: SnapshotEntry[];
   timestamp: number;
 }
+
+/** A git checkpoint created via `git stash create` before destructive operations. */
+export interface GitCheckpoint {
+  sha: string;             // commit object SHA from git stash create
+  timestamp: number;
+  turnIndex: number;
+}
