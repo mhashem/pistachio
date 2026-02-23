@@ -25,26 +25,39 @@ export function createGeminiModel(options: GeminiModelOptions): LanguageModel {
   const providerOptions: Parameters<typeof createGoogleGenerativeAI>[0] = {};
 
   if (authMode === 'bearer') {
-    // Bearer token auth — used by enterprise Apigee proxies.
-    // Omit apiKey to prevent the SDK from sending the x-goog-api-key header.
+    // Bearer token auth — used by enterprise Apigee proxies and Vertex AI.
+    //
+    // The @ai-sdk/google SDK ALWAYS sends x-goog-api-key on every request.
+    // We must: (1) pass a dummy apiKey so the SDK doesn't throw at init,
+    // and (2) use a custom fetch wrapper to strip x-goog-api-key from
+    // outgoing requests so only the Authorization header is sent.
+    providerOptions.apiKey = 'BEARER_AUTH';
     providerOptions.headers = {
       ...headers,
       Authorization: `Bearer ${apiKey}`,
     };
+    const baseFetch = customFetch ?? globalThis.fetch;
+    providerOptions.fetch = ((input: RequestInfo | URL, init?: RequestInit) => {
+      if (init?.headers) {
+        const h = new Headers(init.headers);
+        h.delete('x-goog-api-key');
+        return baseFetch(input, { ...init, headers: h });
+      }
+      return baseFetch(input, init);
+    }) as typeof globalThis.fetch;
   } else {
     // Default: API key auth via x-goog-api-key header (handled by the SDK).
     providerOptions.apiKey = apiKey;
     if (headers) {
       providerOptions.headers = headers;
     }
+    if (customFetch) {
+      providerOptions.fetch = customFetch;
+    }
   }
 
   if (baseURL) {
     providerOptions.baseURL = baseURL;
-  }
-
-  if (customFetch) {
-    providerOptions.fetch = customFetch;
   }
 
   const provider = createGoogleGenerativeAI(providerOptions);

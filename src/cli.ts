@@ -172,20 +172,43 @@ const startChat = async (options: ChatOptions) => {
 
     const providerName = options.provider ?? config.get('provider');
 
-    // Resolve API key (all providers except mock)
+    // Resolve Gemini auth mode early — needed for API key resolution
+    const geminiAuthMode =
+      providerName === 'gemini'
+        ? ((process.env.GEMINI_AUTH_MODE ?? config.get('geminiAuthMode') ?? 'apiKey') as
+            | 'apiKey'
+            | 'bearer')
+        : undefined;
+
+    // Resolve API key (all providers except mock/ollama-without-key)
     let apiKey: string | undefined;
     if (providerName !== 'mock') {
-      const envKeys = ENV_KEY_MAP[providerName as string] ?? [];
-      apiKey =
-        config.get('apiKey') ||
-        envKeys.reduce<string | undefined>((found, key) => found || process.env[key], undefined);
-      if (!apiKey) {
-        console.error(chalk.red(`${figures.cross} API key not set for "${providerName}".`));
-        console.log(chalk.dim('  Run: pistachio config set apiKey <your-key>'));
-        if (envKeys.length > 0) {
-          console.log(chalk.dim(`  Or set env: ${envKeys.join(' or ')}`));
+      // For Gemini bearer mode, check GEMINI_BEARER_TOKEN first
+      if (providerName === 'gemini' && geminiAuthMode === 'bearer') {
+        apiKey =
+          process.env.GEMINI_BEARER_TOKEN ||
+          config.get('apiKey') ||
+          ['GEMINI_API_KEY', 'GOOGLE_GENERATIVE_AI_API_KEY', 'GOOGLE_API_KEY']
+            .reduce<string | undefined>((found, key) => found || process.env[key], undefined);
+        if (!apiKey) {
+          console.error(chalk.red(`${figures.cross} Bearer token not set for Gemini.`));
+          console.log(chalk.dim('  Set env: GEMINI_BEARER_TOKEN=<token>'));
+          console.log(chalk.dim('  Generate with: gcloud auth print-access-token'));
+          process.exit(1);
         }
-        process.exit(1);
+      } else {
+        const envKeys = ENV_KEY_MAP[providerName as string] ?? [];
+        apiKey =
+          config.get('apiKey') ||
+          envKeys.reduce<string | undefined>((found, key) => found || process.env[key], undefined);
+        if (!apiKey) {
+          console.error(chalk.red(`${figures.cross} API key not set for "${providerName}".`));
+          console.log(chalk.dim('  Run: pistachio config set apiKey <your-key>'));
+          if (envKeys.length > 0) {
+            console.log(chalk.dim(`  Or set env: ${envKeys.join(' or ')}`));
+          }
+          process.exit(1);
+        }
       }
     }
 
@@ -196,22 +219,6 @@ const startChat = async (options: ChatOptions) => {
         : providerName === 'ollama'
           ? (process.env.OLLAMA_MODEL ?? config.get('model') ?? 'llama3.2')
           : (config.get('model') ?? undefined);
-
-    // Gemini-specific: custom endpoint + auth mode support
-    const geminiAuthMode =
-      providerName === 'gemini'
-        ? ((process.env.GEMINI_AUTH_MODE ?? config.get('geminiAuthMode') ?? 'apiKey') as
-            | 'apiKey'
-            | 'bearer')
-        : undefined;
-
-    // When using bearer auth, prefer GEMINI_BEARER_TOKEN env var over GEMINI_API_KEY
-    if (providerName === 'gemini' && geminiAuthMode === 'bearer') {
-      const bearerToken = process.env.GEMINI_BEARER_TOKEN;
-      if (bearerToken) {
-        apiKey = bearerToken;
-      }
-    }
 
     const geminiOptions =
       providerName === 'gemini'
