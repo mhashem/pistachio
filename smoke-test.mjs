@@ -70,7 +70,10 @@ check('Tool Selection Guide section',                  prompt.includes('Tool Sel
 check('Bug Fix workflow',                              prompt.includes('Bug Fix'));
 check('Refactor workflow',                             prompt.includes('Refactor'));
 check('Git Context section header',                    prompt.includes('## Git Context'));
-check('Real branch name injected',                     prompt.includes('Branch: master'));
+
+const branchLine = context.gitContext?.split('\n').find(l => l.startsWith('Branch: '));
+const branchName = branchLine?.replace('Branch: ', '');
+check('Real branch name injected',                     prompt.includes(`Branch: ${branchName}`));
 
 const sections = prompt.match(/^##\s.+$/gm) ?? [];
 console.log(`\n  ${dim(`${lineCount} lines · ${wordCount} words · ${sections.length} sections`)}`);
@@ -130,7 +133,7 @@ const allText = capturedMessages
 check('System prompt reached model (any field)',  allText.length > 100);
 check("Agentic loop in model's context",          allText.includes('Phase 1'));
 check("Verification mandate in model's context",  allText.includes('VERY IMPORTANT'));
-check("Git context in model's context",           allText.includes('Branch: master'));
+check("Git context in model's context",           allText.includes(`Branch: ${branchName}`));
 check('User task reached model',                  allText.toLowerCase().includes('auth'));
 check('Model response streamed successfully',     streamedResponse.length > 10);
 check('Response references exploration',          streamedResponse.toLowerCase().includes('explor'));
