@@ -1,110 +1,355 @@
 # Pistachio
 
-Pistachio is a prototype AI Code Agent CLI built with TypeScript. It is designed to be an extensible, LLM-agnostic
-developer assistant that
-understands project context and leverages a modular "Skill" system.
+Pistachio is an AI Code Agent CLI built with TypeScript. It is an extensible, LLM-agnostic developer assistant that understands project context, executes tools safely, and supports multiple LLM providers out of the box.
 
-## 🚀 Intent
+**Current version:** 0.2.14
 
-The primary goal of Pistachio is to provide a production-grade, interactive CLI that can:
+## Features
 
-- **Understand Context:** Automatically discover and ingest project-specific documentation from `.agent/` and `.agents/`
-  directories.
-- **Execute Skills:** Perform complex workflows defined in `SKILLS.md` using a structured guidance system.
-- **Interact with Workspace:** Safely read/write files and execute shell commands with user confirmation.
-- **Remain Flexible:** Swap between different LLM providers (starting with Gemini 1.5 Pro) without changing the core
-  orchestration logic.
+- **Multi-provider** — Gemini, OpenAI, Claude (Anthropic), and Ollama with a single CLI
+- **30+ built-in tools** — file system, git, search, code intelligence, web fetch, shell, LSP, sub-agents, and more
+- **Context-aware** — automatically ingests `.agent/` project docs to enrich the system prompt
+- **Interactive Ink UI** — rich terminal interface with streaming output, tool status indicators, and HITL confirmation
+- **Headless mode** — pipe prompts in or use `--print` for CI/scripting
+- **Server mode** — REST + SSE API (`pistachio serve`)
+- **Enterprise-ready** — Bearer token auth, custom proxy endpoints, blocking (non-streaming) mode, TLS certificate support
+- **Extensible** — hooks system, MCP tool servers, custom slash commands, agent profiles
 
-## 🏗 Architecture
-
-Pistachio follows a **Hexagonal Architecture (Ports and Adapters)** to ensure strict separation of concerns:
-
-- **Core Engine (`src/core/`):**
-    - `AgentCore`: Orchestrates the conversation history and the tool execution loop.
-    - `ContextManager`: Scans the workspace for `.agent/` and `.agents/` to load `PROJECT.md` and `SKILLS.md`.
-    - `PromptBuilder`: Dynamically assembles the system prompt based on the loaded context.
-- **Providers (`src/providers/`):** Implementation of the `LLMProvider` interface (e.g., `GeminiProvider`).
-- **Tools (`src/tools/`):** Standard workspace interaction tools (e.g., `file-system`, `shell`).
-- **CLI (`src/cli.ts`):** Interactive REPL built with `commander` and `inquirer`.
-
-## 📂 Project Structure
-
-```text
-src/
-├── core/           # Business logic & orchestration
-├── providers/      # LLM adapters (Gemini, Mock, etc.)
-├── tools/          # Workspace interaction tools (FS, Shell)
-├── commands/       # CLI command definitions
-├── types/          # TypeScript interfaces and shared types
-└── cli.ts          # Entry point
-```
-
-## 🛠 Installation
+## Quick Start
 
 ### Prerequisites
 
-- [Node.js](https://nodejs.org/) (v20 or higher)
-- [npm](https://www.npmjs.com/)
-- A Google Gemini API Key
+- [Node.js](https://nodejs.org/) v20+
+- npm
 
-### 1. Clone and Install Dependencies
+### Install
 
 ```bash
 git clone <repository-url>
 cd pistachio
 npm install
+npm run build
 ```
 
-### 2. Configure Environment
+### Set your provider and API key
 
-Create a `.env` file in the root directory:
+```bash
+# Gemini (default provider)
+pistachio config set provider gemini
+pistachio config set apiKey <your-gemini-api-key>
+
+# Or use an environment variable
+export GEMINI_API_KEY=your_key
+```
+
+### Run
+
+```bash
+pistachio chat
+```
+
+## Global Installation
+
+```bash
+npm run build && npm link
+```
+
+Now `pistachio` is available system-wide.
+
+## Providers
+
+Pistachio supports four LLM providers via the [Vercel AI SDK](https://ai-sdk.dev/):
+
+| Provider | Config value | Default model | SDK package |
+|----------|-------------|---------------|-------------|
+| Gemini | `gemini` | `gemini-2.5-flash` | `@ai-sdk/google` |
+| OpenAI | `openai` | — | `@ai-sdk/openai` |
+| Claude | `claude` | — | `@ai-sdk/anthropic` |
+| Ollama | `ollama` | `llama3.2` | `ollama-ai-provider` |
+
+Switch providers:
+
+```bash
+pistachio config set provider openai
+pistachio config set apiKey <your-openai-key>
+```
+
+Or override per-session:
+
+```bash
+pistachio chat --provider openai
+```
+
+### Environment Variables
+
+Each provider checks specific environment variables for the API key:
+
+| Provider | Environment variables |
+|----------|----------------------|
+| Gemini | `GEMINI_API_KEY`, `GOOGLE_GENERATIVE_AI_API_KEY`, `GOOGLE_API_KEY` |
+| OpenAI | `OPENAI_API_KEY` |
+| Claude | `ANTHROPIC_API_KEY` |
+| Ollama | *(no key required)* |
+
+You can also set the key via config: `pistachio config set apiKey <key>`
+
+## Gemini Configuration
+
+Gemini is the default provider with first-class support including enterprise proxy authentication, safety settings, and extended thinking.
+
+### Basic Setup
+
+```bash
+pistachio config set provider gemini
+export GEMINI_API_KEY=your_key
+pistachio chat
+```
+
+### Model Selection
+
+```bash
+# Via config
+pistachio config set model gemini-2.5-pro
+
+# Via environment variable (overrides config)
+export GEMINI_MODEL=gemini-2.5-pro
+```
+
+Supported models with pricing:
+
+| Model | Input ($/1M tokens) | Output ($/1M tokens) |
+|-------|---------------------|----------------------|
+| `gemini-2.5-flash` (default) | $0.15 | $0.60 |
+| `gemini-2.5-flash-lite` | $0.075 | $0.30 |
+| `gemini-2.5-pro` | $1.25 | $10.00 |
+| `gemini-3-flash-preview` | $0.15 | $0.60 |
+| `gemini-3-pro-preview` | $1.25 | $10.00 |
+| `gemini-3.1-pro-preview` | $1.25 | $10.00 |
+
+### Custom Endpoint
+
+For Google Cloud Vertex AI or enterprise Apigee proxies:
+
+```bash
+export GEMINI_HOST=https://your-proxy.example.com/v1/models
+```
+
+### Authentication Modes
+
+Pistachio supports two authentication modes for Gemini:
+
+**API Key (default)** — sends `x-goog-api-key` header (standard Gemini API):
+
+```bash
+export GEMINI_API_KEY=your_key
+# or
+pistachio config set geminiAuthMode apiKey
+```
+
+**Bearer Token** — sends `Authorization: Bearer` header (required by enterprise Apigee proxies):
+
+```bash
+pistachio config set geminiAuthMode bearer
+export GEMINI_BEARER_TOKEN=your_token
+```
+
+You can also set the auth mode via environment variable:
+
+```bash
+export GEMINI_AUTH_MODE=bearer
+export GEMINI_BEARER_TOKEN=your_token
+```
+
+When using bearer mode, Pistachio omits the `x-goog-api-key` header to prevent dual-header conflicts with proxies.
+
+### Safety Settings
+
+Configure Gemini's content safety filters:
+
+```bash
+pistachio config set geminiSafetySettings '[{"category":"HARM_CATEGORY_DANGEROUS_CONTENT","threshold":"BLOCK_NONE"},{"category":"HARM_CATEGORY_HARASSMENT","threshold":"BLOCK_ONLY_HIGH"}]'
+```
+
+Available categories: `HARM_CATEGORY_HARASSMENT`, `HARM_CATEGORY_HATE_SPEECH`, `HARM_CATEGORY_SEXUALLY_EXPLICIT`, `HARM_CATEGORY_DANGEROUS_CONTENT`, `HARM_CATEGORY_CIVIC_INTEGRITY`
+
+Available thresholds: `BLOCK_NONE`, `BLOCK_ONLY_HIGH`, `BLOCK_MEDIUM_AND_ABOVE`, `BLOCK_LOW_AND_ABOVE`
+
+### Extended Thinking
+
+For models that support reasoning (Gemini 2.5+, 3.x):
+
+```bash
+# Token budget for thinking (Gemini 2.5 models)
+pistachio config set geminiThinkingConfig '{"thinkingBudget": 8192}'
+
+# Preset level (Gemini 3.x models)
+pistachio config set geminiThinkingConfig '{"thinkingLevel": "high", "includeThoughts": true}'
+```
+
+### Structured Output
+
+JSON structured output is enabled by default for Gemini. To disable:
+
+```bash
+pistachio config set geminiStructuredOutputs false
+```
+
+### Streaming vs Blocking
+
+Streaming (SSE) is enabled by default. Enterprise proxies that block streaming can use blocking mode:
+
+```bash
+# Via config (persistent)
+pistachio config set streaming false
+
+# Via environment variable (per-session)
+export LLM_RESPONSE=blocking
+```
+
+### Enterprise Proxy Example (.env)
 
 ```env
-GEMINI_API_KEY=your_api_key_here
+GEMINI_API_KEY=your_api_key
+GEMINI_MODEL=gemini-2.5-flash
+GEMINI_HOST=https://proxy.corp.example.com/v1/models
+GEMINI_AUTH_MODE=bearer
+GEMINI_BEARER_TOKEN=your_bearer_token
+LLM_RESPONSE=blocking
+NODE_EXTRA_CA_CERTS=./your-ca-cert.pem
 ```
 
-### 3. Build the Project
+## CLI Commands
+
+### `pistachio chat`
+
+Start an interactive chat session.
 
 ```bash
-npm run build
+pistachio chat                          # Interactive mode
+pistachio chat --provider openai        # Override provider
+pistachio chat -p "explain this code"   # Headless mode (single prompt)
+pistachio chat -c                       # Continue last session
+pistachio chat -w                       # Run in isolated git worktree
+pistachio chat -w my-feature            # Named worktree
+pistachio chat -p "fix bug" --output-format json  # JSON output
+echo "describe this project" | pistachio chat      # Pipe input
 ```
 
-## 🌍 Global Deployment
+| Flag | Description |
+|------|-------------|
+| `--provider <name>` | Override the configured provider |
+| `-p, --print <prompt>` | Run a single prompt non-interactively |
+| `-c, --continue` | Resume the most recent session |
+| `-w, --worktree [name]` | Work in an isolated git worktree |
+| `--output-format <format>` | Output format: `text` (default) or `json` |
 
-To install Pistachio as a system-wide command (`pistachio`), use `npm link`:
+### `pistachio config`
+
+Manage persistent configuration.
 
 ```bash
-# From the project root
-npm run build
-npm link
+pistachio config set provider gemini    # Set a value
+pistachio config set apiKey sk-...      # Set API key
+pistachio config get provider           # Get a value
+pistachio config get                    # Show all config
 ```
 
-Now you can run the agent from any directory using:
+### `pistachio serve`
+
+Start the REST + SSE API server.
 
 ```bash
-pistachio chat
+pistachio serve              # Default port 3141
+pistachio serve --port 8080  # Custom port
 ```
 
-## 📖 Usage
+## Configuration Reference
 
-Start the interactive session:
+All configuration is persisted via `pistachio config set <key> <value>`.
+
+| Key | Type | Default | Description |
+|-----|------|---------|-------------|
+| `provider` | string | `gemini` | LLM provider (`gemini`, `openai`, `claude`, `ollama`) |
+| `apiKey` | string | — | API key for the configured provider |
+| `model` | string | `gemini-2.5-flash` | Model name |
+| `maxSteps` | number | `25` | Maximum agent tool-use steps per turn |
+| `streaming` | boolean | `true` | Use streaming (SSE) responses |
+| `theme` | string | `dark` | UI theme (`dark`, `light`) |
+| `autoConfirmTools` | boolean | `false` | Skip HITL confirmation for tool use |
+| `allowInsecureTLS` | boolean | `false` | Allow self-signed TLS certificates |
+| `proxy` | string | — | HTTP proxy URL |
+| `ollamaHost` | string | `http://localhost:11434/api` | Ollama server URL |
+| `geminiAuthMode` | string | `apiKey` | Gemini auth: `apiKey` or `bearer` |
+| `geminiSafetySettings` | array | `[]` | Gemini safety filter overrides |
+| `geminiThinkingConfig` | object | `{}` | Gemini thinking/reasoning config |
+| `geminiStructuredOutputs` | boolean | `true` | Enable Gemini structured JSON output |
+| `modelOverrides` | object | `{}` | Per-model LLM parameter overrides |
+| `sandbox` | object | disabled | OS-level sandboxing for shell commands |
+
+## Built-in Tools
+
+Pistachio provides 30+ tools the agent can use during a session:
+
+**File System** — `read_file`, `read_file_window`, `write_file`, `edit_file`, `list_directory`, `get_file_info`, `create_directory`, `move_file`, `delete_file`, `diff_files`
+
+**Search** — `search_files` (regex grep), `find_files` (glob)
+
+**Git** — `git_status`, `git_diff`, `git_log`, `git_show`, `git_commit`, `git_stash`
+
+**Shell** — `run_shell_command` (with HITL confirmation and optional sandboxing)
+
+**Web** — `web_fetch`, `web_search`
+
+**Code Intelligence** — `get_symbol_definition`, `find_references`, LSP tools (`lsp_diagnostics`, `lsp_hover`, `lsp_definition`, `lsp_references`)
+
+**Planning** — `plan_enter`, `plan_exit`, `plan_advance`
+
+**Memory** — `memory_read`, `memory_write`
+
+**Other** — `ask_user_clarification`, `todo_write`, `todo_read`, `task_agent` (sub-agents)
+
+## Project Structure
+
+```
+src/
+├── cli.ts              # Entry point and command definitions
+├── core/               # Agent engine, config, sessions, context
+├── providers/ai-sdk/   # LLM provider adapters (Gemini, OpenAI, etc.)
+├── tools/              # Built-in tool implementations
+├── ui/                 # Ink/React terminal UI components
+├── hooks/              # Lifecycle hooks system
+├── sandbox/            # OS-level sandboxing (macOS/Linux)
+├── server/             # REST + SSE server mode
+├── lsp/                # Language Server Protocol client
+├── mcp/                # Model Context Protocol tool loading
+├── sdk/                # Client SDK for server mode
+├── snapshots/          # File change undo/redo
+└── types/              # Shared TypeScript interfaces
+```
+
+## Contextual Awareness
+
+Place a `.agent/` folder in your project root to enrich the agent's knowledge:
+
+- `PROJECT.md` — project description and guidelines
+- `SKILLS.md` — specialized task definitions the agent can follow
+- `hooks.json` — project-level lifecycle hooks
+
+Global hooks: `~/.config/pistachio/hooks.json`
+
+## Extensibility
+
+- **Hooks** — shell commands triggered on tool events (`PreToolUse`, `PostToolUse`, `PreBash`, `PostBash`, `SessionStart`, `Stop`)
+- **MCP Servers** — external tool servers loaded from `.mcp.json`
+- **Custom Commands** — project-specific slash commands
+- **Agent Profiles** — configurable agent personas (build, plan, custom)
+
+## Development
 
 ```bash
-pistachio chat
+npm run build       # Compile TypeScript
+npm test            # Run all tests (Vitest)
+npm run lint        # ESLint
+npm run format      # Prettier
+npm run smoke       # Smoke test
 ```
-
-### Commands
-
-- `chat`: Starts the interactive AI agent loop.
-- `/help`: Displays available commands (within the chat).
-- `/exit`: Ends the session.
-
-## 🧠 Contextual Awareness
-
-The agent automatically looks for a `.agent/` folder in your current working directory to enrich its knowledge:
-
-- `PROJECT.md`: General description of the project.
-- `SKILLS.md`: Definitions of specialized tasks the agent can perform.
-
----
-*Built with ❤️ and TypeScript.*
