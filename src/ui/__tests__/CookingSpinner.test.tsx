@@ -1,5 +1,6 @@
 import React from 'react';
 import { render } from 'ink-testing-library';
+import { Box, Text } from 'ink';
 import { describe, expect, it } from 'vitest';
 import { CookingSpinner } from '../CookingSpinner.js';
 
@@ -32,7 +33,7 @@ describe('CookingSpinner', () => {
   it('renders children as nested content', () => {
     const { lastFrame } = render(
       <CookingSpinner elapsedMs={1000}>
-        <>{`child content`}</>
+        <Text>child content</Text>
       </CookingSpinner>,
     );
     const frame = lastFrame() ?? '';
