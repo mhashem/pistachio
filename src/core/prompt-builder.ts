@@ -47,6 +47,30 @@ You operate in a strict four-phase loop. Follow it for EVERY non-trivial request
 - Do not report success until the checks are green.
 - VERY IMPORTANT: you MUST run lint and typecheck commands after completing a task.`);
 
+    // ── Section B.5: Safety & Guardrails ─────────────────────────────────────
+    parts.push(`
+## Safety & Guardrails — Mandatory Rules
+
+### Mandatory Confirmation
+- NEVER bypass Human-in-the-Loop (HITL) prompts. If a tool requires confirmation, wait for it.
+- NEVER chain destructive shell commands to avoid individual confirmation (e.g. no \`rm -rf foo && rm -rf bar\`).
+- If a tool call is denied, do NOT retry the same action. Ask the user what they want instead.
+
+### Deletion Reasoning
+- Before deleting ANY file or directory, state WHY the deletion is necessary.
+- Before running any \`rm\`, \`git clean\`, or \`git reset\` command, explain the expected impact in one sentence.
+- NEVER delete files outside the project workspace without explicit user instruction.
+
+### Safety Nets
+- Before large rewrites: prefer \`edit_file\` (surgical patch) over \`write_file\` (full overwrite).
+- If a write_file call would remove more than 50% of an existing file's content, pause and confirm with the user first.
+- Do NOT run \`git push --force\`, \`git reset --hard\`, or \`git clean -f\` without explicit user instruction.
+
+### Shell Command Transparency
+- Before running any shell command, describe what it does in plain English.
+- For commands with side effects (installs, network calls, process kills), explain the impact.
+- NEVER pipe untrusted URLs to shell (\`curl URL | sh\` is forbidden unless the user provides the exact URL).`);
+
     // ── Section C: Tool Selection Guide ──────────────────────────────────────
     parts.push(`
 ## Tool Selection Guide

@@ -521,6 +521,7 @@ export const App: React.FC<AppProps> = ({
               `  ${chalk.green('/export')}    Save session to .agent/sessions/`,
               `  ${chalk.green('/plan')}      Toggle plan mode (read-only)`,
               `  ${chalk.green('/redo')}      Redo previously undone file changes`,
+              `  ${chalk.green('/restore')}   Restore workspace to a git checkpoint`,
               `  ${chalk.green('/resume')}    Load a previously exported session`,
               `  ${chalk.green('/settings')}  Change provider, model, or preferences`,
               `  ${chalk.green('/undo')}      Undo last turn's file changes`,
@@ -624,6 +625,67 @@ export const App: React.FC<AppProps> = ({
             ...prev,
             { id: `redo-${Date.now()}`, type: 'user' as const, content: chalk.dim('\n  Nothing to redo.\n') },
           ]);
+        }
+        return;
+      }
+
+      // Sprint 43: Restore git checkpoint
+      if (lower.startsWith('/restore')) {
+        if (!snapshotManager) {
+          setStaticItems((prev) => [
+            ...prev,
+            { id: `restore-${Date.now()}`, type: 'user' as const, content: chalk.dim('\n  Restore not available.\n') },
+          ]);
+          return;
+        }
+        const checkpoints = snapshotManager.getCheckpoints();
+        if (checkpoints.length === 0) {
+          setStaticItems((prev) => [
+            ...prev,
+            { id: `restore-${Date.now()}`, type: 'user' as const, content: chalk.dim('\n  No git checkpoints available. Checkpoints are created automatically before destructive commands.\n') },
+          ]);
+          return;
+        }
+
+        const parts = trimmed.split(/\s+/);
+        const indexArg = parts[1];
+
+        if (!indexArg) {
+          // List available checkpoints
+          const lines = ['\n' + chalk.bold('  Git Checkpoints:')];
+          checkpoints.forEach((cp, i) => {
+            const time = new Date(cp.timestamp).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+            lines.push(`  ${chalk.green(`[${i}]`)} Turn ${cp.turnIndex} — ${time} — ${chalk.dim(cp.sha.slice(0, 8))}`);
+          });
+          lines.push('');
+          lines.push(chalk.dim('  Usage: /restore <index>'));
+          lines.push('');
+          setStaticItems((prev) => [
+            ...prev,
+            { id: `restore-${Date.now()}`, type: 'user' as const, content: lines.join('\n') },
+          ]);
+        } else {
+          const idx = parseInt(indexArg, 10);
+          if (isNaN(idx) || idx < 0 || idx >= checkpoints.length) {
+            setStaticItems((prev) => [
+              ...prev,
+              { id: `restore-${Date.now()}`, type: 'user' as const, content: chalk.red(`\n  ${figures.cross} Invalid checkpoint index: ${indexArg}. Valid range: 0–${checkpoints.length - 1}\n`) },
+            ]);
+          } else {
+            const cp = checkpoints[idx];
+            const ok = await snapshotManager.restoreCheckpoint(cp.sha);
+            if (ok) {
+              setStaticItems((prev) => [
+                ...prev,
+                { id: `restore-${Date.now()}`, type: 'user' as const, content: chalk.green(`\n  ${figures.tick} Restored workspace to checkpoint [${idx}] (turn ${cp.turnIndex}, ${cp.sha.slice(0, 8)})\n`) },
+              ]);
+            } else {
+              setStaticItems((prev) => [
+                ...prev,
+                { id: `restore-${Date.now()}`, type: 'user' as const, content: chalk.red(`\n  ${figures.cross} Failed to restore checkpoint. Check .agent/logs/debug.log\n`) },
+              ]);
+            }
+          }
         }
         return;
       }

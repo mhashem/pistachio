@@ -22,6 +22,7 @@ import { AskUserClarificationTool } from './tools/clarification.js';
 import { FindFilesTool, SearchFilesTool } from './tools/search.js';
 import { RunShellCommandTool } from './tools/shell.js';
 import { ShellSession } from './tools/shell-session.js';
+import { isSandboxAvailable, type SandboxConfig, DEFAULT_SANDBOX_CONFIG } from './sandbox/sandbox.js';
 import { TodoStore, TodoWriteTool, TodoReadTool } from './tools/todo.js';
 import { WebFetchTool } from './tools/web.js';
 import { WebSearchTool } from './tools/web-search.js';
@@ -56,7 +57,7 @@ import * as path from 'path';
 // Suppress dotenv's own console output; we surface env info in the session header.
 const dotenvResult = dotenv.config({ quiet: true } as any);
 
-const VERSION = '1.1.0';
+const VERSION = '1.2.0';
 
 // ---------------------------------------------------------------------------
 // No-op spinner — Ink handles spinner display via React state.
@@ -298,13 +299,36 @@ const startChat = async (options: ChatOptions) => {
     // dependency between SubagentTool and the full adapted ToolSet.
     const aiToolsRef: ToolSet = {};
 
+    // -------------------------------------------------------------------
+    // Sandbox configuration
+    // -------------------------------------------------------------------
+    const sandboxConf = config.get('sandbox') ?? DEFAULT_SANDBOX_CONFIG;
+    const sandboxConfig: SandboxConfig = {
+      enabled: sandboxConf.enabled ?? false,
+      allowNetwork: sandboxConf.allowNetwork ?? false,
+      additionalReadPaths: sandboxConf.additionalReadPaths ?? [],
+      additionalWritePaths: sandboxConf.additionalWritePaths ?? [],
+      destructivePatterns: sandboxConf.destructivePatterns ?? [],
+    };
+
+    if (sandboxConfig.enabled) {
+      const platform = isSandboxAvailable();
+      if (platform) {
+        logger.info(`Sandbox enabled — using ${platform}`);
+        console.log(chalk.green(`${figures.tick} Sandbox enabled (${platform})`));
+      } else {
+        logger.warn('Sandbox enabled in config but no sandbox runtime found (sandbox-exec/bwrap)');
+        console.log(chalk.yellow(`${figures.warning ?? '!'} Sandbox enabled but no runtime found — commands will run unsandboxed`));
+      }
+    }
+
     const todoStore = new TodoStore();
     const coreTools: Tool[] = [
       new ReadFileTool(),
       new ReadFileWindowTool(),
       new WriteFileTool(),
       new ListDirectoryTool(),
-      new RunShellCommandTool(new ShellSession(process.cwd())),
+      new RunShellCommandTool(new ShellSession(process.cwd(), sandboxConfig)),
       new WebFetchTool(),
       new WebSearchTool(),
       new SearchFilesTool(),
@@ -392,6 +416,7 @@ const startChat = async (options: ChatOptions) => {
       hookRunner,
       snapshotManager,
       planModeRef,
+      sandboxConfig.destructivePatterns,
     );
 
     // Sprint 29: Populate lazy ref so SubagentTool can access the full ToolSet at execute() time

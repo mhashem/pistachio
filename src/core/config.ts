@@ -1,5 +1,13 @@
 import Conf from 'conf';
 
+interface SandboxConfigSchema {
+  enabled: boolean;
+  allowNetwork: boolean;
+  additionalReadPaths: string[];
+  additionalWritePaths: string[];
+  destructivePatterns: string[];
+}
+
 interface ConfigSchema {
   apiKey?: string;
   model: string;
@@ -12,6 +20,8 @@ interface ConfigSchema {
   maxSteps: number;
   /** Per-model LLM option overrides keyed by sanitized model ID (dashes → underscores). */
   modelOverrides: Record<string, { temperature?: number; topP?: number; topK?: number; maxOutputTokens?: number }>;
+  /** OS-level sandboxing and destructive command detection. */
+  sandbox: SandboxConfigSchema;
 }
 
 const schema: any = {
@@ -53,6 +63,23 @@ const schema: any = {
   modelOverrides: {
     type: 'object',
     default: {},
+  },
+  sandbox: {
+    type: 'object',
+    default: {
+      enabled: false,
+      allowNetwork: false,
+      additionalReadPaths: [],
+      additionalWritePaths: [],
+      destructivePatterns: [],
+    },
+    properties: {
+      enabled: { type: 'boolean', default: false },
+      allowNetwork: { type: 'boolean', default: false },
+      additionalReadPaths: { type: 'array', default: [], items: { type: 'string' } },
+      additionalWritePaths: { type: 'array', default: [], items: { type: 'string' } },
+      destructivePatterns: { type: 'array', default: [], items: { type: 'string' } },
+    },
   },
 };
 
