@@ -2,7 +2,7 @@
 
 Updated at the end of every sprint to reflect reality, not aspirations.
 
-**Current version:** `0.2.0` · **Patch increments each sprint**
+**Current version:** `0.2.1` · **Patch increments each sprint**
 
 ---
 
@@ -1058,3 +1058,17 @@ export class EditFileTool implements Tool {
 - [Simon Willison: Designing Agentic Loops](https://simonwillison.net/2025/Sep/30/designing-agentic-loops/)
 
 **Stats:** 507 tests passing, 0 regressions
+
+## 📝 Sprint 42 — Competitive Feature Parity II ✅ DONE
+
+| # | Item | Status |
+|---|------|--------|
+| 1 | **Inline diffs in HITL** — `HitlConfirm` shows colored unified diff preview for `edit_file`/`write_file` via `DiffViewer` | ✅ |
+| 2 | **`/commit` slash command** — Instructs agent to `git_status` → `git_diff` → generate message → `git_commit` | ✅ |
+| 3 | **Test-failure context injection** — Failed test output captured in `ToolStatusFns.lastTestFailure`, injected as context prefix into next user turn | ✅ |
+| 4 | **`/branch` slash command** — Save/load conversation branch points: `/branch save <name>`, `/branch load <name>`, `/branch list` | ✅ |
+| 5 | **Plan mode tool enforcement** — `planModeRef` blocks mutating tools at adapter level; read-only tools pass through | ✅ |
+| 6 | **Tests** — 3 new plan mode enforcement tests in `ai-sdk-adapter.test.ts` | ✅ |
+| 7 | **Documentation** — CHANGE_LOG, FEATURES, PLAN updated | ✅ |
+
+**Stats:** 510 tests passing, 0 regressions

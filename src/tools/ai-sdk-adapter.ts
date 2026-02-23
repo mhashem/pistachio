@@ -4,13 +4,14 @@ import type { Tool } from '../types/tools.js';
 import type { HookRunner } from '../hooks/hook-runner.js';
 import type { SnapshotManager } from '../snapshots/snapshot-manager.js';
 import { logger } from '../core/logger.js';
+import * as fs from 'fs/promises';
 
 /**
  * Maximum characters kept from a single tool result before truncation.
  */
 const MAX_TOOL_OUTPUT = 20_000;
 
-export type HitlFn = (toolName: string, args: unknown, message?: string) => Promise<boolean>;
+export type HitlFn = (toolName: string, args: unknown, message?: string, diffPreview?: string) => Promise<boolean>;
 
 export interface SpinnerFns {
   stop: () => void;
@@ -48,6 +49,7 @@ export function adaptTool(
   spinnerFns?: SpinnerFns,
   hookRunner?: HookRunner,
   snapshotManager?: SnapshotManager,
+  planModeRef?: { current: boolean },
 ) {
   return tool({
     description: t.description,
@@ -57,11 +59,43 @@ export function adaptTool(
       // 1. Stop global spinner for tool feedback
       spinnerFns?.stop();
 
+      // 0. Plan mode — block mutating tools
+      if (planModeRef?.current && !t.isSafe) {
+        spinnerFns?.start('Thinking...');
+        return `Error: "${t.name}" is blocked in plan mode. Only read-only tools are allowed. Exit plan mode first with /plan.`;
+      }
+
       // 2. HITL check for unsafe tools
       if (!t.isSafe && hitlFn) {
         const msg = t.confirmMessage?.(args);
         logger.info(`[HITL] Requesting approval for: ${t.name}${msg ? ` — ${msg}` : ''}`);
-        const confirmed = await hitlFn(t.name, args, msg);
+
+        // Compute inline diff preview for file-modifying tools
+        let diffPreview: string | undefined;
+        try {
+          if (t.name === 'edit_file' && args.path && args.edits) {
+            const existing = await fs.readFile(args.path, 'utf-8');
+            let modified = existing;
+            for (const edit of args.edits) {
+              if (modified.includes(edit.old_string)) {
+                modified = modified.replace(edit.old_string, edit.new_string);
+              }
+            }
+            if (modified !== existing) {
+              const { createPatch } = await import('diff');
+              diffPreview = createPatch(args.path, existing, modified, 'before', 'after', { context: 3 });
+            }
+          } else if (t.name === 'write_file' && args.path && args.content !== undefined) {
+            let existing = '';
+            try { existing = await fs.readFile(args.path, 'utf-8'); } catch { /* new file */ }
+            const { createPatch } = await import('diff');
+            diffPreview = createPatch(args.path, existing, args.content, 'before', 'after', { context: 3 });
+          }
+        } catch {
+          // Non-critical — proceed without diff preview
+        }
+
+        const confirmed = await hitlFn(t.name, args, msg, diffPreview);
         logger.info(`[HITL] ${t.name} — user ${confirmed ? 'approved' : 'denied'}`);
         if (!confirmed) {
           spinnerFns?.start('Thinking...');
@@ -181,10 +215,11 @@ export function adaptTools(
   spinnerFns?: SpinnerFns,
   hookRunner?: HookRunner,
   snapshotManager?: SnapshotManager,
+  planModeRef?: { current: boolean },
 ): ToolSet {
   const result: ToolSet = {};
   for (const t of tools) {
-    result[t.name] = adaptTool(t, hitlFn, spinnerFns, hookRunner, snapshotManager) as any;
+    result[t.name] = adaptTool(t, hitlFn, spinnerFns, hookRunner, snapshotManager, planModeRef) as any;
   }
 
   // Built-in fallback tool: catches unrecognised tool calls after repair routing.

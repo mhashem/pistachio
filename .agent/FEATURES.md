@@ -3,7 +3,7 @@
 Single source of truth for **what is currently implemented and shipped**.
 Updated at the end of every sprint.
 
-*Version: 0.2.0 · Last Updated: 2026-02-23 (Sprint 41 — Output-Aware Loop Detection)*
+*Version: 0.2.1 · Last Updated: 2026-02-23 (Sprint 42 — Competitive Feature Parity)*
 
 ---
 
@@ -197,6 +197,16 @@ Updated at the end of every sprint.
 | **Expanded hooks** | 12 lifecycle events (was 6): `PostToolUseFailure`, `SessionEnd`, `UserPromptSubmit`, `PreCompact`, `SubagentStart`, `SubagentStop`; async hooks; input modification via JSON stdout |
 
 ---
+
+## Phase 13: Competitive Feature Parity (Sprint 42) ✅
+
+| Feature | Detail |
+|---------|--------|
+| **Inline diffs in HITL** | HITL approval dialog shows colored unified diff preview for `edit_file`/`write_file` using `DiffViewer` component |
+| **`/commit` slash command** | Auto-commit flow: agent runs `git_status` → `git_diff` → generates commit message → `git_commit` |
+| **Test-failure context injection** | Failed test output auto-captured and injected as structured context into next LLM turn |
+| **`/branch` slash command** | Save/load conversation branch points: `/branch save <name>`, `/branch load <name>`, `/branch list` |
+| **Plan mode tool enforcement** | `/plan` blocks mutating tools at adapter level via `planModeRef`; read-only tools still work |
 
 ## Hotfixes Applied
 

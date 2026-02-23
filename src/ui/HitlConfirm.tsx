@@ -2,6 +2,7 @@ import React from 'react';
 import { Box, Text, useInput } from 'ink';
 import { theme } from './theme.js';
 import { KeyboardHint } from './KeyboardHint.js';
+import { DiffViewer } from './DiffViewer.js';
 
 const OPTIONS = [
   { label: 'Yes',                         value: 'yes' as const },
@@ -12,6 +13,8 @@ const OPTIONS = [
 interface HitlConfirmProps {
   toolName: string;
   message?: string;
+  /** Unified diff to preview before approving (for file-modifying tools). */
+  diffPreview?: string;
   /** confirmed=true means approved; allowAll=true means auto-approve all future HITLs. */
   onResult: (confirmed: boolean, allowAll?: boolean) => void;
 }
@@ -24,7 +27,7 @@ interface HitlConfirmProps {
  *
  * Navigation: ↑↓ arrow keys, number keys 1/2/3, Enter to confirm, Esc/n to deny.
  */
-export const HitlConfirm: React.FC<HitlConfirmProps> = ({ toolName, message, onResult }) => {
+export const HitlConfirm: React.FC<HitlConfirmProps> = ({ toolName, message, diffPreview, onResult }) => {
   const [selected, setSelected] = React.useState(0);
 
   useInput((input, key) => {
@@ -63,6 +66,7 @@ export const HitlConfirm: React.FC<HitlConfirmProps> = ({ toolName, message, onR
       <Text>{''}</Text>
       <Text bold>{toolName}</Text>
       {message && <Text dimColor>{message}</Text>}
+      {diffPreview && <DiffViewer diff={diffPreview} />}
       <Text>{''}</Text>
       {OPTIONS.map((opt, i) => (
         <Box key={i}>

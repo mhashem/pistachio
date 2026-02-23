@@ -71,7 +71,7 @@ type AppPhase =
   | { type: 'onboarding' }
   | { type: 'idle' }
   | { type: 'running'; startTime: number; cancelled: boolean }
-  | { type: 'hitl'; toolName: string; message?: string; resolve: (ok: boolean) => void }
+  | { type: 'hitl'; toolName: string; message?: string; diffPreview?: string; resolve: (ok: boolean) => void }
   | { type: 'asking'; question: string; resolve: (answer: string) => void }
   | { type: 'error'; message: string; isAuth: boolean };
 
@@ -106,7 +106,7 @@ type Action =
   | { type: 'TOGGLE_THOUGHT'; id: string }
   | { type: 'APPEND_REASONING'; chunk: string }
   | { type: 'TOGGLE_LIVE_REASONING' }
-  | { type: 'SET_HITL'; toolName: string; message?: string; resolve: (ok: boolean) => void }
+  | { type: 'SET_HITL'; toolName: string; message?: string; diffPreview?: string; resolve: (ok: boolean) => void }
   | { type: 'RESOLVE_HITL' }
   | { type: 'SET_ASKING'; question: string; resolve: (answer: string) => void }
   | { type: 'RESOLVE_ASKING' }
@@ -196,6 +196,7 @@ function reducer(state: AppState, action: Action): AppState {
           type: 'hitl',
           toolName: action.toolName,
           message: action.message,
+          diffPreview: action.diffPreview,
           resolve: action.resolve,
         },
         spinnerText: null,
@@ -271,6 +272,8 @@ interface AppProps {
   snapshotManager?: SnapshotManager;
   showOnboarding?: boolean;
   customCommands?: CustomCommand[];
+  /** Mutable ref synced with plan mode state — used by adaptTools to block mutating tools. */
+  planModeRef?: { current: boolean };
 }
 
 // ---------------------------------------------------------------------------
@@ -320,6 +323,7 @@ export const App: React.FC<AppProps> = ({
   snapshotManager,
   showOnboarding,
   customCommands = [],
+  planModeRef,
 }) => {
   const { exit } = useApp();
   const [state, dispatch] = useReducer(reducer, initialState);
@@ -329,6 +333,8 @@ export const App: React.FC<AppProps> = ({
     { id: 'banner', type: 'banner', providerName, envVarCount },
   ]);
   const turnCounter = useRef(0);
+  // Sprint 42: Conversation branch points — keyed by user-chosen name
+  const branchPoints = useRef<Map<string, { messages: any[]; history: HistoryEntry[] }>>(new Map());
   // Mirrors state.liveReasoning synchronously so async callbacks always read a fresh value
   const liveReasoningRef = useRef<string>('');
   // Keeps a current snapshot of state.thoughts for use inside async callbacks
@@ -344,6 +350,10 @@ export const App: React.FC<AppProps> = ({
   useEffect(() => {
     autoApproveRef.current = state.autoApprove;
   }, [state.autoApprove]);
+  // Sprint 42: Sync plan mode state to mutable ref for tool-level enforcement
+  useEffect(() => {
+    if (planModeRef) planModeRef.current = state.planMode;
+  }, [state.planMode, planModeRef]);
 
   // Start with onboarding if needed
   useEffect(() => {
@@ -368,10 +378,10 @@ export const App: React.FC<AppProps> = ({
 
   // Wire hitlFns to dispatch — check autoApprove ref for session-level bypass
   useEffect(() => {
-    hitlFns.request = (toolName: string, message?: string): Promise<boolean> => {
+    hitlFns.request = (toolName: string, message?: string, diffPreview?: string): Promise<boolean> => {
       if (autoApproveRef.current) return Promise.resolve(true);
       return new Promise<boolean>((resolve) => {
-        dispatch({ type: 'SET_HITL', toolName, message, resolve });
+        dispatch({ type: 'SET_HITL', toolName, message, diffPreview, resolve });
       });
     };
   }, [hitlFns]);
@@ -454,11 +464,14 @@ export const App: React.FC<AppProps> = ({
             content: [
               '',
               chalk.bold('Commands:'),
+              `  ${chalk.green('/branch')}    Save/load conversation branch points`,
               `  ${chalk.green('/clear')}     Clear the terminal`,
+              `  ${chalk.green('/commit')}    Auto-commit with AI-generated message`,
               `  ${chalk.green('/compact')}   Summarise history to free context window`,
               `  ${chalk.green('/help')}      Show this message`,
               `  ${chalk.green('/history')}   Show conversation history`,
               `  ${chalk.green('/export')}    Save session to .agent/sessions/`,
+              `  ${chalk.green('/plan')}      Toggle plan mode (read-only)`,
               `  ${chalk.green('/redo')}      Redo previously undone file changes`,
               `  ${chalk.green('/resume')}    Load a previously exported session`,
               `  ${chalk.green('/settings')}  Change provider, model, or preferences`,
@@ -599,6 +612,103 @@ export const App: React.FC<AppProps> = ({
         return;
       }
 
+      // Sprint 42: Conversation branching
+      if (lower.startsWith('/branch')) {
+        const parts = trimmed.split(/\s+/);
+        const subCmd = parts[1]?.toLowerCase();
+        const branchName = parts[2] || parts[1];
+
+        if (!subCmd || subCmd === 'list') {
+          const names = [...branchPoints.current.keys()];
+          const msg = names.length === 0
+            ? chalk.dim('\n  No branch points saved. Use /branch save <name> to create one.\n')
+            : '\n' + chalk.bold('  Branch points:') + '\n' +
+              names.map((n) => `  ${chalk.green('•')} ${n}`).join('\n') + '\n';
+          setStaticItems((prev) => [
+            ...prev,
+            { id: `branch-${Date.now()}`, type: 'user' as const, content: msg },
+          ]);
+        } else if (subCmd === 'save' && branchName && branchName !== 'save') {
+          const snapshot = agent.getMessages();
+          branchPoints.current.set(branchName, {
+            messages: JSON.parse(JSON.stringify(snapshot)),
+            history: [...state.history],
+          });
+          setStaticItems((prev) => [
+            ...prev,
+            {
+              id: `branch-${Date.now()}`,
+              type: 'user' as const,
+              content: chalk.green(`\n  ${figures.tick} Branch point "${branchName}" saved (${snapshot.length} messages)\n`),
+            },
+          ]);
+        } else if (subCmd === 'load' && branchName && branchName !== 'load') {
+          const bp = branchPoints.current.get(branchName);
+          if (!bp) {
+            setStaticItems((prev) => [
+              ...prev,
+              {
+                id: `branch-${Date.now()}`,
+                type: 'user' as const,
+                content: chalk.red(`\n  ${figures.cross} Branch point "${branchName}" not found.\n`),
+              },
+            ]);
+          } else {
+            agent.loadHistory(bp.messages);
+            // Reset UI history to the branched state
+            dispatch({ type: 'FINISH_RUN', response: '' });
+            setStaticItems((prev) => [
+              ...prev,
+              {
+                id: `branch-${Date.now()}`,
+                type: 'user' as const,
+                content: chalk.green(`\n  ${figures.tick} Restored branch point "${branchName}" (${bp.messages.length} messages)\n`) +
+                  chalk.dim('  Conversation forked — continue from this point.\n'),
+              },
+            ]);
+          }
+        } else {
+          setStaticItems((prev) => [
+            ...prev,
+            {
+              id: `branch-${Date.now()}`,
+              type: 'user' as const,
+              content: chalk.dim('\n  Usage: /branch save <name>  |  /branch load <name>  |  /branch list\n'),
+            },
+          ]);
+        }
+        return;
+      }
+
+      // Sprint 42: Auto-commit with AI-generated message
+      if (lower === '/commit') {
+        dispatch({ type: 'START_RUN' });
+        try {
+          const response = await agent.chat(
+            '[SYSTEM COMMAND — /commit]\n' +
+            'The user wants to commit their current changes. Follow these steps:\n' +
+            '1. Run git_status to see what changed\n' +
+            '2. Run git_diff to see the actual changes\n' +
+            '3. Based on the diff, generate a concise commit message (imperative mood, max 72 chars for subject line)\n' +
+            '4. Run git_commit with that message\n' +
+            '5. Report the result to the user\n' +
+            'If there are no changes to commit, tell the user.',
+          );
+          const elapsed = '0.0';
+          if (response) {
+            setStaticItems((prev) => [
+              ...prev,
+              { id: `assistant-commit-${Date.now()}`, type: 'assistant', content: response },
+            ]);
+          }
+          dispatch({ type: 'FINISH_RUN', response });
+        } catch (error: unknown) {
+          logError(error, 'Commit');
+          dispatch({ type: 'SET_ERROR', message: formatErrorMessage(error), isAuth: isAuthError(error) });
+        }
+        return;
+      }
+
       // Sprint 35: Toggle plan mode
       if (lower === '/plan') {
         dispatch({ type: 'TOGGLE_PLAN_MODE' });
@@ -724,10 +834,18 @@ export const App: React.FC<AppProps> = ({
       const startTime = Date.now();
       let fullResponse = '';
 
+      // Sprint 42: Inject last test failure context if available
+      let contextPrefix = '';
+      if (toolStatusFns.lastTestFailure) {
+        const failure = toolStatusFns.lastTestFailure.slice(0, 2000);
+        contextPrefix = `[CONTEXT — Last test run failed. Use this to inform your fix:]\n${failure}\n\n`;
+        toolStatusFns.lastTestFailure = undefined; // Clear after injection
+      }
+
       // Sprint 35: Prefix input with plan mode instruction when active
       const agentInput = state.planMode
-        ? `[PLAN MODE — read-only exploration, do NOT modify files]\n${expandedInput}`
-        : expandedInput;
+        ? `[PLAN MODE — read-only exploration, do NOT modify files]\n${contextPrefix}${expandedInput}`
+        : `${contextPrefix}${expandedInput}`;
 
       try {
         if (isStreaming) {
@@ -1008,6 +1126,7 @@ export const App: React.FC<AppProps> = ({
         <HitlConfirm
           toolName={state.phase.toolName}
           message={state.phase.message}
+          diffPreview={state.phase.diffPreview}
           onResult={(confirmed, allowAll) => {
             if (allowAll) dispatch({ type: 'SET_AUTO_APPROVE' });
             (state.phase as any).resolve(confirmed);

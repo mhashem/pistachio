@@ -56,7 +56,7 @@ import * as path from 'path';
 // Suppress dotenv's own console output; we surface env info in the session header.
 const dotenvResult = dotenv.config({ quiet: true } as any);
 
-const VERSION = '1.0.0';
+const VERSION = '1.1.0';
 
 // ---------------------------------------------------------------------------
 // No-op spinner — Ink handles spinner display via React state.
@@ -201,7 +201,7 @@ const startChat = async (options: ChatOptions) => {
     // Sprint 33: Granular permission manager
     const permissionManager = new PermissionManager();
 
-    const hitlConfirm = (toolName: string, message?: string, args?: unknown): Promise<boolean> => {
+    const hitlConfirm = (toolName: string, message?: string, args?: unknown, diffPreview?: string): Promise<boolean> => {
       globalSpinner.stop();
 
       // Check granular permissions first
@@ -213,7 +213,7 @@ const startChat = async (options: ChatOptions) => {
       }
 
       if (!process.stdin.isTTY) return Promise.resolve(false);
-      return hitlFns.request(toolName, message);
+      return hitlFns.request(toolName, message, diffPreview);
     };
 
     // Clarification callback — wired to React state in App.tsx via ClarificationPrompt
@@ -251,6 +251,18 @@ const startChat = async (options: ChatOptions) => {
             const extra: Record<string, any> = {};
             if (t.name === 'run_shell_command' && args?.command) {
               extra.command = args.command;
+
+              // Sprint 42: Track test failures for context injection
+              const cmd = args.command.toLowerCase();
+              const isTest = /\b(vitest|jest|mocha|tap|pytest|cargo test|go test)\b/.test(cmd)
+                || /\bnpm (run )?test\b/.test(cmd);
+              if (isTest) {
+                if (output.includes('✘ Tests FAILED') || output.includes('FAIL')) {
+                  toolStatusFns.lastTestFailure = output;
+                } else {
+                  toolStatusFns.lastTestFailure = undefined;
+                }
+              }
             }
             if ((t.name === 'edit_file' || t.name === 'write_file') && output) {
               // Count +/- lines if output looks like a diff
@@ -352,6 +364,9 @@ const startChat = async (options: ChatOptions) => {
       start: (text: string) => globalSpinner.start(text),
     };
 
+    // Sprint 42: Plan mode ref — shared with adaptTools to block mutating tools
+    const planModeRef = { current: false };
+
     // -------------------------------------------------------------------
     // Snapshot manager — undo/redo for file changes
     // -------------------------------------------------------------------
@@ -372,10 +387,11 @@ const startChat = async (options: ChatOptions) => {
 
     const aiTools = adaptTools(
       allTools,
-      (toolName, _args, message) => hitlConfirm(toolName, message as string | undefined),
+      (toolName, _args, message, diffPreview) => hitlConfirm(toolName, message as string | undefined, _args, diffPreview),
       spinnerFns,
       hookRunner,
       snapshotManager,
+      planModeRef,
     );
 
     // Sprint 29: Populate lazy ref so SubagentTool can access the full ToolSet at execute() time
@@ -511,6 +527,7 @@ const startChat = async (options: ChatOptions) => {
         snapshotManager,
         showOnboarding: needsOnboarding(),
         customCommands,
+        planModeRef,
       }),
     );
   } catch (error: unknown) {

@@ -2,6 +2,37 @@
 
 ---
 
+## v0.2.1 — Sprint 42: Competitive Feature Parity
+
+**Date:** 2026-02-23
+
+### Summary
+
+Implements five competitive features identified from the gap analysis of OpenCode, Gemini CLI, Claude Code, and Aider: inline diffs in HITL prompts, auto-commit with AI-generated messages, test-failure extraction with context injection, conversation branching, and plan-mode tool enforcement.
+
+### What changed
+
+| Area | Change |
+|------|--------|
+| **`src/ui/HitlConfirm.tsx`** | Added `diffPreview` prop — renders inline `DiffViewer` in the HITL approval dialog when file-modifying tools are proposed |
+| **`src/tools/ai-sdk-adapter.ts`** | Computes unified diff preview for `edit_file`/`write_file` before HITL prompt; adds `planModeRef` parameter to block mutating tools in plan mode |
+| **`src/ui/helpers.ts`** | Extended `HitlFns.request` signature with `diffPreview`; added `lastTestFailure` to `ToolStatusFns` |
+| **`src/ui/App.tsx`** | Added `/commit`, `/branch` slash command handlers; test-failure context injection; plan mode ref sync; updated help text |
+| **`src/core/slash-commands.ts`** | Added `/commit` and `/branch` slash commands |
+| **`src/cli.ts`** | Created `planModeRef` and wired to `adaptTools`; test failure tracking in `wrapWithToolStatus` |
+| **`src/tools/__tests__/ai-sdk-adapter.test.ts`** | Added 3 plan mode enforcement tests; updated HITL assertion signatures |
+| **`package.json`** | Version bump to 0.2.1 |
+
+### Features
+
+1. **Inline diffs in HITL** — When `edit_file` or `write_file` triggers approval, the HITL dialog now shows a colored unified diff of proposed changes using `DiffViewer`
+2. **`/commit`** — Slash command that instructs the agent to `git_status` → `git_diff` → generate commit message → `git_commit` in one flow
+3. **Test-failure context injection** — When a test command fails, the parsed failure output is captured and automatically injected as context into the user's next message to the LLM
+4. **`/branch`** — Save (`/branch save <name>`) and restore (`/branch load <name>`) conversation branch points for exploring alternative approaches
+5. **Plan mode enforcement** — `/plan` now blocks mutating tools at the adapter level (not just a prompt hint); safe/read-only tools still work
+
+---
+
 ## v0.2.0 — Sprint 41: Output-Aware Loop Detection
 
 **Date:** 2026-02-23
