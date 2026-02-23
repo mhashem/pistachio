@@ -5,22 +5,22 @@
 export type HookEventType =
   | 'PreToolUse'
   | 'PostToolUse'
-  | 'PostToolUseFailure'    // fires after tool errors
+  | 'PostToolUseFailure' // fires after tool errors
   | 'PreBash'
   | 'PostBash'
   | 'SessionStart'
-  | 'SessionEnd'            // fires when session terminates
-  | 'UserPromptSubmit'      // fires before processing user prompt
-  | 'PreCompact'            // fires before context compaction
-  | 'SubagentStart'         // fires when subagent spawns
-  | 'SubagentStop'          // fires when subagent finishes
+  | 'SessionEnd' // fires when session terminates
+  | 'UserPromptSubmit' // fires before processing user prompt
+  | 'PreCompact' // fires before context compaction
+  | 'SubagentStart' // fires when subagent spawns
+  | 'SubagentStop' // fires when subagent finishes
   | 'Stop';
 
 export interface HookCommand {
   type: 'command';
   command: string;
   timeout?: number; // ms, default 30000
-  async?: boolean;  // if true, fire-and-forget (don't await result)
+  async?: boolean; // if true, fire-and-forget (don't await result)
 }
 
 export interface HookEntry {
@@ -39,9 +39,9 @@ export interface HookStdinPayload {
   tool_name?: string;
   tool_input?: unknown;
   shell_command?: string;
-  tool_output?: string;       // for PostToolUse
-  tool_error?: string;        // for PostToolUseFailure
-  user_prompt?: string;       // for UserPromptSubmit
+  tool_output?: string; // for PostToolUse
+  tool_error?: string; // for PostToolUseFailure
+  user_prompt?: string; // for UserPromptSubmit
 }
 
 /** Result of running a single hook command. */
@@ -50,7 +50,7 @@ export interface HookResult {
   stdout: string;
   stderr: string;
   timedOut: boolean;
-  updatedInput?: unknown;  // if set, replaces tool args
+  updatedInput?: unknown; // if set, replaces tool args
 }
 
 /** Aggregate result of running all hooks for one event. */
@@ -58,5 +58,5 @@ export interface HookEventResult {
   blocked: boolean;
   blockReason?: string; // stderr from the blocking hook
   results: HookResult[];
-  updatedInput?: unknown;  // modified tool input from hooks
+  updatedInput?: unknown; // modified tool input from hooks
 }

@@ -40,11 +40,7 @@ export async function loadMcpConfig(cwd: string): Promise<McpConfig | null> {
  * - Name is namespaced: `mcp__{serverName}__{toolName}`.
  * - execute() calls `client.callTool()`.
  */
-export function mcpToolToTool(
-  serverName: string,
-  client: McpClient,
-  def: McpToolDefinition,
-): Tool {
+export function mcpToolToTool(serverName: string, client: McpClient, def: McpToolDefinition): Tool {
   return {
     name: `mcp__${serverName}__${def.name}`,
     description: def.description ?? `MCP tool from server "${serverName}"`,
@@ -76,7 +72,9 @@ export async function buildMcpTools(
       const serverTools = defs.map((def) => mcpToolToTool(serverName, client, def));
       tools.push(...serverTools);
       clients.push(client);
-      logger.info(`MCP: server "${serverName}" connected — ${serverTools.length} tool(s) registered`);
+      logger.info(
+        `MCP: server "${serverName}" connected — ${serverTools.length} tool(s) registered`,
+      );
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : String(err);
       logger.error(`MCP: failed to connect to server "${serverName}": ${msg}`);

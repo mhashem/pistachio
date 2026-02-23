@@ -86,7 +86,7 @@ describe('estimateCost()', () => {
     // 2M input + 1M output → $0.30 + $0.60 = $0.90
     session.recordUsage(2_000_000, 1_000_000);
     const cost = session.estimateCost('openai', 'gpt-4o-mini');
-    expect(cost).toBeCloseTo(0.90, 5);
+    expect(cost).toBeCloseTo(0.9, 5);
   });
 
   it('uses provider default when model is not in the table', () => {
@@ -115,8 +115,8 @@ describe('getLastCallCost()', () => {
   });
 
   it('returns cost for only the last call (not cumulative)', () => {
-    session.recordUsage(1_000_000, 0);  // first call
-    session.recordUsage(100_000, 0);    // second call — last
+    session.recordUsage(1_000_000, 0); // first call
+    session.recordUsage(100_000, 0); // second call — last
     // Only second call: 100k input at $3/1M = $0.30
     const cost = session.getLastCallCost('anthropic', 'claude-sonnet-4-6');
     expect(cost).toBeCloseTo(0.3, 5);

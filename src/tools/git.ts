@@ -148,7 +148,13 @@ export class GitCommitTool implements Tool {
     required: ['message'],
   };
 
-  async execute({ message, add_all = true }: { message: string; add_all?: boolean }): Promise<string> {
+  async execute({
+    message,
+    add_all = true,
+  }: {
+    message: string;
+    add_all?: boolean;
+  }): Promise<string> {
     if (add_all) {
       const addResult = await runGit(['add', '-A']);
       if (addResult.startsWith('git error:')) return addResult;
@@ -170,7 +176,8 @@ export class GitStashTool implements Tool {
     properties: {
       pop: {
         type: 'boolean',
-        description: 'If true, run git stash pop to restore stashed changes. Default: false (push).',
+        description:
+          'If true, run git stash pop to restore stashed changes. Default: false (push).',
       },
       message: {
         type: 'string',

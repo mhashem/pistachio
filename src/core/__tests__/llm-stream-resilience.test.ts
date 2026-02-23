@@ -12,7 +12,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { LanguageModel, ToolSet } from 'ai';
 import { jsonSchema, tool } from 'ai';
-import { MockLanguageModelV3, simulateReadableStream } from 'ai/test';
+import { MockLanguageModelV3 } from 'ai/test';
 import {
   hasToolCalls,
   isLiteLLMProxy,
@@ -125,23 +125,17 @@ describe('makeRepairFn', () => {
 // ── isRetryable ───────────────────────────────────────────────────────────────
 
 describe('isRetryable', () => {
-  it.each([429, 500, 502, 503, 529])(
-    'returns true for status %i',
-    (status) => {
-      expect(isRetryable({ status })).toBe(true);
-    },
-  );
+  it.each([429, 500, 502, 503, 529])('returns true for status %i', (status) => {
+    expect(isRetryable({ status })).toBe(true);
+  });
 
   it('returns true for ECONNRESET', () => {
     expect(isRetryable({ code: 'ECONNRESET' })).toBe(true);
   });
 
-  it.each([400, 401, 403, 404, 422])(
-    'returns false for non-retryable status %i',
-    (status) => {
-      expect(isRetryable({ status })).toBe(false);
-    },
-  );
+  it.each([400, 401, 403, 404, 422])('returns false for non-retryable status %i', (status) => {
+    expect(isRetryable({ status })).toBe(false);
+  });
 
   it('returns false for plain Error with no status', () => {
     expect(isRetryable(new Error('oops'))).toBe(false);
@@ -166,10 +160,7 @@ describe('withRetry', () => {
   });
 
   it('retries on 429 and succeeds on second attempt', async () => {
-    const fn = vi
-      .fn()
-      .mockRejectedValueOnce({ status: 429 })
-      .mockResolvedValueOnce('success');
+    const fn = vi.fn().mockRejectedValueOnce({ status: 429 }).mockResolvedValueOnce('success');
 
     const promise = withRetry(fn, 3);
     // Advance past first retry delay (1000ms * 2^0 = 1000ms)
@@ -331,7 +322,9 @@ describe('LLMStream.generate — retry integration', () => {
       },
     }) as LanguageModel;
 
-    await expect(LLMStream.generate({ ...baseInput, model })).rejects.toMatchObject({ status: 401 });
+    await expect(LLMStream.generate({ ...baseInput, model })).rejects.toMatchObject({
+      status: 401,
+    });
     expect(callCount).toBe(1);
   });
 });
@@ -345,12 +338,13 @@ describe('LLMStream.generate — LiteLLM _noop injection', () => {
 
   it('succeeds normally without _noop when no proxy env and no tool history', async () => {
     const model = new MockLanguageModelV3({
-      doGenerate: async () => ({
-        content: [{ type: 'text', text: 'hello' }],
-        finishReason: { unified: 'stop', raw: undefined },
-        usage: { inputTokens: 10, outputTokens: 5 },
-        warnings: [],
-      }) as any,
+      doGenerate: async () =>
+        ({
+          content: [{ type: 'text', text: 'hello' }],
+          finishReason: { unified: 'stop', raw: undefined },
+          usage: { inputTokens: 10, outputTokens: 5 },
+          warnings: [],
+        }) as any,
     }) as LanguageModel;
 
     const result = await LLMStream.generate({ ...baseInput, model, tools: {} });
@@ -361,12 +355,13 @@ describe('LLMStream.generate — LiteLLM _noop injection', () => {
     process.env.LITELLM_PROXY = '1';
 
     const model = new MockLanguageModelV3({
-      doGenerate: async () => ({
-        content: [{ type: 'text', text: 'done' }],
-        finishReason: { unified: 'stop', raw: undefined },
-        usage: { inputTokens: 10, outputTokens: 5 },
-        warnings: [],
-      }) as any,
+      doGenerate: async () =>
+        ({
+          content: [{ type: 'text', text: 'done' }],
+          finishReason: { unified: 'stop', raw: undefined },
+          usage: { inputTokens: 10, outputTokens: 5 },
+          warnings: [],
+        }) as any,
     }) as LanguageModel;
 
     const existingTool = tool({

@@ -107,8 +107,7 @@ describe('Anthropic cache middleware', () => {
   });
 
   it('splits system at ## Project Memory boundary into 2 messages', async () => {
-    const system =
-      'You are a helpful assistant.\n## Project Memory\nProject: pistachio';
+    const system = 'You are a helpful assistant.\n## Project Memory\nProject: pistachio';
     const result = await middleware.transformParams!({
       type: 'generate',
       params: makeParams(system),

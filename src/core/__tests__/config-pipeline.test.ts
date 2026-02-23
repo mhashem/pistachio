@@ -23,7 +23,7 @@ describe('ConfigPipeline.resolve', () => {
 
   it('model layer overrides base layer', () => {
     const result = ConfigPipeline.resolve({
-      base:  { temperature: 1.0, topP: 0.9 },
+      base: { temperature: 1.0, topP: 0.9 },
       model: { temperature: 0.5 },
     });
     expect(result.temperature).toBe(0.5);
@@ -32,7 +32,7 @@ describe('ConfigPipeline.resolve', () => {
 
   it('agent layer overrides model layer', () => {
     const result = ConfigPipeline.resolve({
-      base:  { temperature: 1.0 },
+      base: { temperature: 1.0 },
       model: { temperature: 0.5 },
       agent: { temperature: 0.2 },
     });
@@ -41,9 +41,9 @@ describe('ConfigPipeline.resolve', () => {
 
   it('variant layer overrides all other layers', () => {
     const result = ConfigPipeline.resolve({
-      base:    { temperature: 1.0, topP: 0.9 },
-      model:   { temperature: 0.5 },
-      agent:   { temperature: 0.2 },
+      base: { temperature: 1.0, topP: 0.9 },
+      model: { temperature: 0.5 },
+      agent: { temperature: 0.2 },
       variant: { temperature: 0.1 },
     });
     expect(result.temperature).toBe(0.1);
@@ -51,24 +51,24 @@ describe('ConfigPipeline.resolve', () => {
 
   it('merges all four layers preserving non-overridden keys', () => {
     const result = ConfigPipeline.resolve({
-      base:    { temperature: 1.0, topK: 40 },
-      model:   { topP: 0.9 },
-      agent:   { maxOutputTokens: 2048 },
+      base: { temperature: 1.0, topK: 40 },
+      model: { topP: 0.9 },
+      agent: { maxOutputTokens: 2048 },
       variant: { temperature: 0.1 },
     });
     expect(result).toEqual({
-      temperature: 0.1,     // variant wins
-      topK: 40,             // from base
-      topP: 0.9,            // from model
+      temperature: 0.1, // variant wins
+      topK: 40, // from base
+      topP: 0.9, // from model
       maxOutputTokens: 2048, // from agent
     });
   });
 
   it('treats undefined layers as empty objects', () => {
     const result = ConfigPipeline.resolve({
-      base:    undefined,
-      model:   undefined,
-      agent:   { temperature: 0.7 },
+      base: undefined,
+      model: undefined,
+      agent: { temperature: 0.7 },
       variant: undefined,
     });
     expect(result).toEqual({ temperature: 0.7 });
@@ -118,7 +118,9 @@ describe('ConfigPipeline.getModelOverrides', () => {
 
   it('returns empty object if config store throws', async () => {
     const { config } = await import('../config.js');
-    (config as any).get.mockImplementationOnce(() => { throw new Error('store error'); });
+    (config as any).get.mockImplementationOnce(() => {
+      throw new Error('store error');
+    });
     const result = ConfigPipeline.getModelOverrides('some-model');
     expect(result).toEqual({});
   });
@@ -128,8 +130,6 @@ describe('ConfigPipeline.getModelOverrides', () => {
     const getSpy = (config as any).get;
     ConfigPipeline.getModelOverrides('claude-sonnet-4-6');
     // Should call config.get with sanitized key (dashes → underscores)
-    expect(getSpy).toHaveBeenCalledWith(
-      expect.stringContaining('claude_sonnet_4_6'),
-    );
+    expect(getSpy).toHaveBeenCalledWith(expect.stringContaining('claude_sonnet_4_6'));
   });
 });

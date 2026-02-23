@@ -19,7 +19,10 @@ interface ConfigSchema {
   ollamaHost: string;
   maxSteps: number;
   /** Per-model LLM option overrides keyed by sanitized model ID (dashes → underscores). */
-  modelOverrides: Record<string, { temperature?: number; topP?: number; topK?: number; maxOutputTokens?: number }>;
+  modelOverrides: Record<
+    string,
+    { temperature?: number; topP?: number; topK?: number; maxOutputTokens?: number }
+  >;
   /** OS-level sandboxing and destructive command detection. */
   sandbox: SandboxConfigSchema;
 }

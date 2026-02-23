@@ -49,7 +49,9 @@ const SENSITIVE_ENV_VARS = new Set([
  * Strip sensitive environment variables from an env object.
  * Returns a new object — does not mutate the input.
  */
-export function sanitizeEnv(env: Record<string, string | undefined>): Record<string, string | undefined> {
+export function sanitizeEnv(
+  env: Record<string, string | undefined>,
+): Record<string, string | undefined> {
   const result = { ...env };
   for (const key of Object.keys(result)) {
     if (SENSITIVE_ENV_VARS.has(key)) {
@@ -141,11 +143,19 @@ export function buildSeatbeltProfile(config: SandboxConfig, workspaceRoot: strin
 export function buildBwrapArgs(config: SandboxConfig, workspaceRoot: string): string[] {
   const absWorkspace = path.resolve(workspaceRoot);
   const args: string[] = [
-    '--ro-bind', '/', '/',          // Read-only root
-    '--bind', absWorkspace, absWorkspace, // Read-write project
-    '--bind', '/tmp', '/tmp',       // Read-write tmp
-    '--dev', '/dev',                // Device access
-    '--proc', '/proc',              // Proc filesystem
+    '--ro-bind',
+    '/',
+    '/', // Read-only root
+    '--bind',
+    absWorkspace,
+    absWorkspace, // Read-write project
+    '--bind',
+    '/tmp',
+    '/tmp', // Read-write tmp
+    '--dev',
+    '/dev', // Device access
+    '--proc',
+    '/proc', // Proc filesystem
   ];
 
   // Additional read paths

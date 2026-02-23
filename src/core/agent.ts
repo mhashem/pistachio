@@ -11,9 +11,9 @@ import { session } from './session.js';
 
 const MAX_TOKENS = 100_000;
 /** Warn the user when token usage passes this fraction. */
-export const COMPACTION_WARN_PCT = 0.70;
+export const COMPACTION_WARN_PCT = 0.7;
 /** Auto-compact before a turn when token usage passes this fraction. */
-export const COMPACTION_AUTO_PCT = 0.90;
+export const COMPACTION_AUTO_PCT = 0.9;
 
 /**
  * Default maximum number of tool-call round-trips per user turn.
@@ -69,14 +69,18 @@ export class AgentCoreV2 {
     this.llmHooks = options.llmHooks;
     const promptBuilder = new PromptBuilder();
     this.systemPrompt = promptBuilder.buildSystemPrompt(context, skills);
-    logger.info(`AgentCoreV2 initialized — maxSteps: ${this.maxSteps}, systemPromptLen: ${this.systemPrompt.length} chars`);
+    logger.info(
+      `AgentCoreV2 initialized — maxSteps: ${this.maxSteps}, systemPromptLen: ${this.systemPrompt.length} chars`,
+    );
   }
 
   async chat(userInput: string): Promise<string> {
     this.turnCount++;
     const turn = this.turnCount;
     const tokensBefore = this.getTokenUsagePct();
-    logger.info(`[Turn ${turn}] User input (${userInput.length} chars, history: ${this.messages.length} msgs, ctx: ${(tokensBefore * 100).toFixed(1)}%): ${userInput.slice(0, 200)}${userInput.length > 200 ? '…' : ''}`);
+    logger.info(
+      `[Turn ${turn}] User input (${userInput.length} chars, history: ${this.messages.length} msgs, ctx: ${(tokensBefore * 100).toFixed(1)}%): ${userInput.slice(0, 200)}${userInput.length > 200 ? '…' : ''}`,
+    );
     this.messages.push({ role: 'user', content: userInput });
 
     // Auto-compact when context is critically full before pruning
@@ -86,7 +90,9 @@ export class AgentCoreV2 {
     }
 
     const pruned = this.pruneForAISDK();
-    logger.debug(`[Turn ${turn}] Sending ${pruned.length} msgs to LLM (pruned from ${this.messages.length})`);
+    logger.debug(
+      `[Turn ${turn}] Sending ${pruned.length} msgs to LLM (pruned from ${this.messages.length})`,
+    );
 
     const result = await LLMStream.generate({
       model: this.model,
@@ -104,10 +110,14 @@ export class AgentCoreV2 {
     this.messages.push(...result.responseMessages);
 
     const tokensAfter = this.getTokenUsagePct();
-    logger.info(`[Turn ${turn}] Done — finishReason: ${result.finishReason}, steps: ${result.stepCount}, responseLen: ${result.text?.length ?? 0} chars, ctx: ${(tokensAfter * 100).toFixed(1)}%`);
+    logger.info(
+      `[Turn ${turn}] Done — finishReason: ${result.finishReason}, steps: ${result.stepCount}, responseLen: ${result.text?.length ?? 0} chars, ctx: ${(tokensAfter * 100).toFixed(1)}%`,
+    );
 
     if (result.text) {
-      logger.info(`[Turn ${turn}] Assistant: ${result.text.slice(0, 300)}${result.text.length > 300 ? '…' : ''}`);
+      logger.info(
+        `[Turn ${turn}] Assistant: ${result.text.slice(0, 300)}${result.text.length > 300 ? '…' : ''}`,
+      );
       return result.text;
     }
 
@@ -118,7 +128,9 @@ export class AgentCoreV2 {
     this.turnCount++;
     const turn = this.turnCount;
     const tokensBefore = this.getTokenUsagePct();
-    logger.info(`[Turn ${turn}] User input/stream (${userInput.length} chars, history: ${this.messages.length} msgs, ctx: ${(tokensBefore * 100).toFixed(1)}%): ${userInput.slice(0, 200)}${userInput.length > 200 ? '…' : ''}`);
+    logger.info(
+      `[Turn ${turn}] User input/stream (${userInput.length} chars, history: ${this.messages.length} msgs, ctx: ${(tokensBefore * 100).toFixed(1)}%): ${userInput.slice(0, 200)}${userInput.length > 200 ? '…' : ''}`,
+    );
     this.messages.push({ role: 'user', content: userInput });
 
     // Auto-compact when context is critically full before pruning
@@ -128,11 +140,15 @@ export class AgentCoreV2 {
     }
 
     const pruned = this.pruneForAISDK();
-    logger.debug(`[Turn ${turn}] Sending ${pruned.length} msgs to LLM (pruned from ${this.messages.length})`);
+    logger.debug(
+      `[Turn ${turn}] Sending ${pruned.length} msgs to LLM (pruned from ${this.messages.length})`,
+    );
 
     // onComplete fires synchronously after the stream ends — captures response messages
     // without requiring a complex return type on the async generator.
-    let streamMeta: { responseMessages: ModelMessage[]; finishReason: string; stepCount: number } | undefined;
+    let streamMeta:
+      | { responseMessages: ModelMessage[]; finishReason: string; stepCount: number }
+      | undefined;
 
     let fullContent = '';
     for await (const chunk of LLMStream.stream({
@@ -162,10 +178,14 @@ export class AgentCoreV2 {
     }
 
     const tokensAfter = this.getTokenUsagePct();
-    logger.info(`[Turn ${turn}] Done — finishReason: ${streamMeta?.finishReason ?? 'unknown'}, steps: ${streamMeta?.stepCount ?? 0}, responseLen: ${fullContent.length} chars, ctx: ${(tokensAfter * 100).toFixed(1)}%`);
+    logger.info(
+      `[Turn ${turn}] Done — finishReason: ${streamMeta?.finishReason ?? 'unknown'}, steps: ${streamMeta?.stepCount ?? 0}, responseLen: ${fullContent.length} chars, ctx: ${(tokensAfter * 100).toFixed(1)}%`,
+    );
 
     if (fullContent) {
-      logger.info(`[Turn ${turn}] Assistant (stream): ${fullContent.slice(0, 300)}${fullContent.length > 300 ? '…' : ''}`);
+      logger.info(
+        `[Turn ${turn}] Assistant (stream): ${fullContent.slice(0, 300)}${fullContent.length > 300 ? '…' : ''}`,
+      );
     }
   }
 
@@ -180,7 +200,7 @@ export class AgentCoreV2 {
    */
   getLastTurnCost(): number {
     const providerId = (this.model as any).provider ?? 'unknown';
-    const modelId    = (this.model as any).modelId  ?? 'unknown';
+    const modelId = (this.model as any).modelId ?? 'unknown';
     return session.getLastCallCost(providerId, modelId);
   }
 
@@ -190,7 +210,7 @@ export class AgentCoreV2 {
    */
   getSessionCost(): number {
     const providerId = (this.model as any).provider ?? 'unknown';
-    const modelId    = (this.model as any).modelId  ?? 'unknown';
+    const modelId = (this.model as any).modelId ?? 'unknown';
     return session.estimateCost(providerId, modelId);
   }
 
@@ -222,7 +242,9 @@ export class AgentCoreV2 {
       .join('\n\n');
 
     const tokensBeforeCompact = this.getTokenUsagePct();
-    logger.info(`Compacting conversation history — ${legacy.length} msgs, ctx: ${(tokensBeforeCompact * 100).toFixed(1)}%`);
+    logger.info(
+      `Compacting conversation history — ${legacy.length} msgs, ctx: ${(tokensBeforeCompact * 100).toFixed(1)}%`,
+    );
     const result = await generateText({
       model: this.model,
       system:
@@ -239,12 +261,15 @@ export class AgentCoreV2 {
       { role: 'user', content: `[Context — previous conversation compacted]\n\n${summary}` },
       {
         role: 'assistant',
-        content: 'Understood. I have the context from our previous conversation and am ready to continue.',
+        content:
+          'Understood. I have the context from our previous conversation and am ready to continue.',
       },
     ];
 
     const tokensAfterCompact = this.getTokenUsagePct();
-    logger.info(`Compaction complete — ctx: ${(tokensAfterCompact * 100).toFixed(1)}%. Summary: ${summary.slice(0, 120)}…`);
+    logger.info(
+      `Compaction complete — ctx: ${(tokensAfterCompact * 100).toFixed(1)}%. Summary: ${summary.slice(0, 120)}…`,
+    );
     return summary;
   }
 
@@ -254,7 +279,9 @@ export class AgentCoreV2 {
    */
   loadHistory(messages: Message[]): void {
     this.messages = this.legacyToModelMessages(messages);
-    logger.info(`History loaded: ${messages.length} messages restored, ctx: ${(this.getTokenUsagePct() * 100).toFixed(1)}%`);
+    logger.info(
+      `History loaded: ${messages.length} messages restored, ctx: ${(this.getTokenUsagePct() * 100).toFixed(1)}%`,
+    );
   }
 
   /**
@@ -270,7 +297,9 @@ export class AgentCoreV2 {
     const pruned = this.tokenManager.pruneMessages(legacyMessages, MAX_TOKENS);
     const dropped = legacyMessages.length - pruned.length;
     if (dropped > 0) {
-      logger.debug(`pruneForAISDK: dropped ${dropped} msgs (${legacyMessages.length} → ${pruned.length}) to fit context window`);
+      logger.debug(
+        `pruneForAISDK: dropped ${dropped} msgs (${legacyMessages.length} → ${pruned.length}) to fit context window`,
+      );
     }
     // Remove system message (AI SDK handles it separately via `system` param)
     return this.legacyToModelMessages(pruned.filter((m) => m.role !== 'system'));
@@ -366,9 +395,8 @@ export class AgentCoreV2 {
               // AI SDK v6 ModelMessage uses `input` (not `args`) for tool call arguments.
               // Using `args` causes the Responses API to produce `arguments: undefined`,
               // which OpenAI rejects with "Missing required parameter: 'input[N].arguments'".
-              input: typeof tc.arguments === 'string'
-                ? JSON.parse(tc.arguments)
-                : (tc.arguments ?? {}),
+              input:
+                typeof tc.arguments === 'string' ? JSON.parse(tc.arguments) : (tc.arguments ?? {}),
             });
           }
           result.push({ role: 'assistant', content: parts });

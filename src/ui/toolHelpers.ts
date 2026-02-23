@@ -142,20 +142,35 @@ export const getToolLabel = (ts: ToolStatusEntry): string => {
   const { name, args } = ts;
   if (!args) return name;
   switch (name) {
-    case 'read_file':        return `Reading ${args.path}`;
-    case 'write_file':       return `Writing ${args.path}`;
-    case 'patch_file':       return `Patching ${args.path}`;
-    case 'edit_file':        return `Editing ${args.path}`;
-    case 'list_directory':   return `Listing ${args.path || '.'}`;
-    case 'run_shell_command':return `Running: ${args.command}`;
-    case 'web_fetch':        return `Fetching ${args.url}`;
-    case 'search_files':     return `Searching for "${args.pattern}"`;
-    case 'find_files':       return `Finding "${args.pattern}"`;
-    case 'get_file_info':    return `Info: ${args.path}`;
-    case 'create_directory': return `Creating ${args.path}`;
-    case 'move_file':        return `Moving ${args.source}`;
-    case 'delete_file':      return `Deleting ${args.path}`;
-    case 'diff_files':       return `Diffing ${args.path_a}`;
-    default:                 return name;
+    case 'read_file':
+      return `Reading ${args.path}`;
+    case 'write_file':
+      return `Writing ${args.path}`;
+    case 'patch_file':
+      return `Patching ${args.path}`;
+    case 'edit_file':
+      return `Editing ${args.path}`;
+    case 'list_directory':
+      return `Listing ${args.path || '.'}`;
+    case 'run_shell_command':
+      return `Running: ${args.command}`;
+    case 'web_fetch':
+      return `Fetching ${args.url}`;
+    case 'search_files':
+      return `Searching for "${args.pattern}"`;
+    case 'find_files':
+      return `Finding "${args.pattern}"`;
+    case 'get_file_info':
+      return `Info: ${args.path}`;
+    case 'create_directory':
+      return `Creating ${args.path}`;
+    case 'move_file':
+      return `Moving ${args.source}`;
+    case 'delete_file':
+      return `Deleting ${args.path}`;
+    case 'diff_files':
+      return `Diffing ${args.path_a}`;
+    default:
+      return name;
   }
 };

@@ -22,7 +22,11 @@ import { AskUserClarificationTool } from './tools/clarification.js';
 import { FindFilesTool, SearchFilesTool } from './tools/search.js';
 import { RunShellCommandTool } from './tools/shell.js';
 import { ShellSession } from './tools/shell-session.js';
-import { isSandboxAvailable, type SandboxConfig, DEFAULT_SANDBOX_CONFIG } from './sandbox/sandbox.js';
+import {
+  isSandboxAvailable,
+  type SandboxConfig,
+  DEFAULT_SANDBOX_CONFIG,
+} from './sandbox/sandbox.js';
 import { TodoStore, TodoWriteTool, TodoReadTool } from './tools/todo.js';
 import { WebFetchTool } from './tools/web.js';
 import { WebSearchTool } from './tools/web-search.js';
@@ -78,10 +82,14 @@ async function readStdin(): Promise<string> {
   return new Promise((resolve) => {
     let data = '';
     process.stdin.setEncoding('utf8');
-    process.stdin.on('data', (chunk) => { data += chunk; });
+    process.stdin.on('data', (chunk) => {
+      data += chunk;
+    });
     process.stdin.on('end', () => resolve(data.trim()));
     // Timeout if no data arrives within 100ms (means no pipe)
-    setTimeout(() => { if (!data) resolve(''); }, 100);
+    setTimeout(() => {
+      if (!data) resolve('');
+    }, 100);
   });
 }
 
@@ -202,7 +210,12 @@ const startChat = async (options: ChatOptions) => {
     // Sprint 33: Granular permission manager
     const permissionManager = new PermissionManager();
 
-    const hitlConfirm = (toolName: string, message?: string, args?: unknown, diffPreview?: string): Promise<boolean> => {
+    const hitlConfirm = (
+      toolName: string,
+      message?: string,
+      args?: unknown,
+      diffPreview?: string,
+    ): Promise<boolean> => {
       globalSpinner.stop();
 
       // Check granular permissions first
@@ -255,8 +268,9 @@ const startChat = async (options: ChatOptions) => {
 
               // Sprint 42: Track test failures for context injection
               const cmd = args.command.toLowerCase();
-              const isTest = /\b(vitest|jest|mocha|tap|pytest|cargo test|go test)\b/.test(cmd)
-                || /\bnpm (run )?test\b/.test(cmd);
+              const isTest =
+                /\b(vitest|jest|mocha|tap|pytest|cargo test|go test)\b/.test(cmd) ||
+                /\bnpm (run )?test\b/.test(cmd);
               if (isTest) {
                 if (output.includes('✘ Tests FAILED') || output.includes('FAIL')) {
                   toolStatusFns.lastTestFailure = output;
@@ -318,7 +332,11 @@ const startChat = async (options: ChatOptions) => {
         console.log(chalk.green(`${figures.tick} Sandbox enabled (${platform})`));
       } else {
         logger.warn('Sandbox enabled in config but no sandbox runtime found (sandbox-exec/bwrap)');
-        console.log(chalk.yellow(`${figures.warning ?? '!'} Sandbox enabled but no runtime found — commands will run unsandboxed`));
+        console.log(
+          chalk.yellow(
+            `${figures.warning ?? '!'} Sandbox enabled but no runtime found — commands will run unsandboxed`,
+          ),
+        );
       }
     }
 
@@ -411,7 +429,8 @@ const startChat = async (options: ChatOptions) => {
 
     const aiTools = adaptTools(
       allTools,
-      (toolName, _args, message, diffPreview) => hitlConfirm(toolName, message as string | undefined, _args, diffPreview),
+      (toolName, _args, message, diffPreview) =>
+        hitlConfirm(toolName, message as string | undefined, _args, diffPreview),
       spinnerFns,
       hookRunner,
       snapshotManager,
@@ -422,7 +441,9 @@ const startChat = async (options: ChatOptions) => {
     // Sprint 29: Populate lazy ref so SubagentTool can access the full ToolSet at execute() time
     Object.assign(aiToolsRef, aiTools);
 
-    logger.info(`Session ready — sessionId: ${sessionId}, provider: ${providerName}, model: ${modelName ?? providerName}, tools: ${allTools.length} (${coreTools.length} core + ${allTools.length - coreTools.length} mcp)`);
+    logger.info(
+      `Session ready — sessionId: ${sessionId}, provider: ${providerName}, model: ${modelName ?? providerName}, tools: ${allTools.length} (${coreTools.length} core + ${allTools.length - coreTools.length} mcp)`,
+    );
 
     // LLM-level hook chain — register hooks here to transform system prompts,
     // LLM params, or HTTP headers on every call (Sprint 23).
@@ -464,8 +485,7 @@ const startChat = async (options: ChatOptions) => {
     // -------------------------------------------------------------------
     // Sprint 31: Headless mode — non-interactive, single-prompt execution
     // -------------------------------------------------------------------
-    const headlessPrompt = options.print
-      ?? (!process.stdin.isTTY ? await readStdin() : undefined);
+    const headlessPrompt = options.print ?? (!process.stdin.isTTY ? await readStdin() : undefined);
 
     if (headlessPrompt) {
       logger.info(`Headless mode: prompt="${headlessPrompt.slice(0, 100)}"`);
@@ -527,7 +547,9 @@ const startChat = async (options: ChatOptions) => {
           await wm.remove();
         }
       };
-      process.on('exit', () => { cleanupWorktree().catch(() => {}); });
+      process.on('exit', () => {
+        cleanupWorktree().catch(() => {});
+      });
     }
 
     // Close MCP server processes on exit
@@ -537,7 +559,10 @@ const startChat = async (options: ChatOptions) => {
       }
     };
     process.on('exit', closeMcpClients);
-    process.on('SIGINT', () => { closeMcpClients(); process.exit(0); });
+    process.on('SIGINT', () => {
+      closeMcpClients();
+      process.exit(0);
+    });
 
     render(
       React.createElement(App, {

@@ -245,8 +245,7 @@ export class DiffFilesTool implements Tool {
       },
       content_b: {
         type: 'string',
-        description:
-          'Content string to diff against path_a. Mutually exclusive with path_b.',
+        description: 'Content string to diff against path_a. Mutually exclusive with path_b.',
       },
       context_lines: {
         type: 'number',

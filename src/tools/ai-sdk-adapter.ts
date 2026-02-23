@@ -4,7 +4,10 @@ import type { Tool } from '../types/tools.js';
 import type { HookRunner } from '../hooks/hook-runner.js';
 import type { SnapshotManager } from '../snapshots/snapshot-manager.js';
 import { logger } from '../core/logger.js';
-import { detectDestructivePatterns, formatDestructiveWarning } from '../sandbox/destructive-patterns.js';
+import {
+  detectDestructivePatterns,
+  formatDestructiveWarning,
+} from '../sandbox/destructive-patterns.js';
 import * as fs from 'fs/promises';
 
 /**
@@ -12,7 +15,12 @@ import * as fs from 'fs/promises';
  */
 const MAX_TOOL_OUTPUT = 20_000;
 
-export type HitlFn = (toolName: string, args: unknown, message?: string, diffPreview?: string) => Promise<boolean>;
+export type HitlFn = (
+  toolName: string,
+  args: unknown,
+  message?: string,
+  diffPreview?: string,
+) => Promise<boolean>;
 
 export interface SpinnerFns {
   stop: () => void;
@@ -38,12 +46,7 @@ function truncateToolOutput(raw: unknown, toolName: string): string {
  * Preserves isSafe/HITL semantics, hook lifecycle, spinner management, and output truncation.
  */
 /** Tools that modify files — snapshot capture happens before these execute. */
-const SNAPSHOT_TOOLS = new Set([
-  'write_file',
-  'delete_file',
-  'move_file',
-  'edit_file',
-]);
+const SNAPSHOT_TOOLS = new Set(['write_file', 'delete_file', 'move_file', 'edit_file']);
 
 export function adaptTool(
   t: Tool,
@@ -86,11 +89,17 @@ export function adaptTool(
             }
             if (modified !== existing) {
               const { createPatch } = await import('diff');
-              diffPreview = createPatch(args.path, existing, modified, 'before', 'after', { context: 3 });
+              diffPreview = createPatch(args.path, existing, modified, 'before', 'after', {
+                context: 3,
+              });
             }
           } else if (t.name === 'write_file' && args.path && args.content !== undefined) {
             let existing = '';
-            try { existing = await fs.readFile(args.path, 'utf-8'); } catch { /* new file */ }
+            try {
+              existing = await fs.readFile(args.path, 'utf-8');
+            } catch {
+              /* new file */
+            }
 
             // Content overwrite threshold — warn when >50% lines removed in files >5 lines
             if (existing) {
@@ -105,7 +114,9 @@ export function adaptTool(
             }
 
             const { createPatch } = await import('diff');
-            diffPreview = createPatch(args.path, existing, args.content, 'before', 'after', { context: 3 });
+            diffPreview = createPatch(args.path, existing, args.content, 'before', 'after', {
+              context: 3,
+            });
           }
         } catch {
           // Non-critical — proceed without diff preview
@@ -220,18 +231,22 @@ export function adaptTool(
 
         // 6. Truncate output and log result summary
         const output = truncateToolOutput(result, t.name);
-        logger.info(`[Tool] ${t.name} — output (${output.length} chars): ${output.slice(0, 300)}${output.length > 300 ? '…' : ''}`);
+        logger.info(
+          `[Tool] ${t.name} — output (${output.length} chars): ${output.slice(0, 300)}${output.length > 300 ? '…' : ''}`,
+        );
         return output;
       } catch (error: any) {
         logger.error(`[Tool] ${t.name} — error: ${error.message}`);
 
         // PostToolUseFailure hook (fire-and-forget)
         if (hookRunner) {
-          hookRunner.runHooks('PostToolUseFailure', {
-            toolName: t.name,
-            toolInput: args,
-            toolError: error.message,
-          }).catch(() => {});
+          hookRunner
+            .runHooks('PostToolUseFailure', {
+              toolName: t.name,
+              toolInput: args,
+              toolError: error.message,
+            })
+            .catch(() => {});
         }
 
         spinnerFns?.start('Thinking...');
@@ -258,7 +273,15 @@ export function adaptTools(
 ): ToolSet {
   const result: ToolSet = {};
   for (const t of tools) {
-    result[t.name] = adaptTool(t, hitlFn, spinnerFns, hookRunner, snapshotManager, planModeRef, destructivePatterns) as any;
+    result[t.name] = adaptTool(
+      t,
+      hitlFn,
+      spinnerFns,
+      hookRunner,
+      snapshotManager,
+      planModeRef,
+      destructivePatterns,
+    ) as any;
   }
 
   // Built-in fallback tool: catches unrecognised tool calls after repair routing.
@@ -269,7 +292,7 @@ export function adaptTools(
     inputSchema: jsonSchema({
       type: 'object',
       properties: {
-        tool:  { type: 'string' },
+        tool: { type: 'string' },
         error: { type: 'string' },
       },
       required: ['tool', 'error'],

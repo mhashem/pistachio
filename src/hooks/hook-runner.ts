@@ -62,9 +62,7 @@ export class HookRunner {
     const isShellEvent = SHELL_EVENTS.has(event);
 
     // Determine match target: shell command for Bash events, tool name otherwise
-    const matchTarget = isShellEvent
-      ? (context?.shellCommand ?? '')
-      : (context?.toolName ?? '');
+    const matchTarget = isShellEvent ? (context?.shellCommand ?? '') : (context?.toolName ?? '');
 
     const payload: HookStdinPayload = {
       session_id: this.sessionId,
@@ -117,7 +115,9 @@ export class HookRunner {
           }
 
           if (result.exitCode !== 0) {
-            logger.warn(`Hook ${cmd.command} exited with code ${result.exitCode}: ${result.stderr}`);
+            logger.warn(
+              `Hook ${cmd.command} exited with code ${result.exitCode}: ${result.stderr}`,
+            );
           }
         } catch (err: unknown) {
           const msg = err instanceof Error ? err.message : String(err);
@@ -199,12 +199,7 @@ export class HookRunner {
 
   /** Load and concatenate global + project hook configs. */
   private loadConfig(): Partial<Record<HookEventType, HookEntry[]>> {
-    const globalPath = path.join(
-      process.env.HOME || '~',
-      '.config',
-      'pistachio',
-      'hooks.json',
-    );
+    const globalPath = path.join(process.env.HOME || '~', '.config', 'pistachio', 'hooks.json');
     const projectPath = path.join(process.cwd(), '.agent', 'hooks.json');
 
     const globalConfig = this.loadFile(globalPath);
@@ -213,11 +208,17 @@ export class HookRunner {
     // Concatenate entries per event type (global first)
     const result: Partial<Record<HookEventType, HookEntry[]>> = {};
     const allEvents: HookEventType[] = [
-      'PreToolUse', 'PostToolUse', 'PostToolUseFailure',
-      'PreBash', 'PostBash',
-      'SessionStart', 'SessionEnd',
-      'UserPromptSubmit', 'PreCompact',
-      'SubagentStart', 'SubagentStop',
+      'PreToolUse',
+      'PostToolUse',
+      'PostToolUseFailure',
+      'PreBash',
+      'PostBash',
+      'SessionStart',
+      'SessionEnd',
+      'UserPromptSubmit',
+      'PreCompact',
+      'SubagentStart',
+      'SubagentStop',
       'Stop',
     ];
 

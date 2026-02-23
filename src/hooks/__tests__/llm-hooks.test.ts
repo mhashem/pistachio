@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from 'vitest';
+import { describe, expect, it } from 'vitest';
 import { LLMHooks } from '../llm-hooks.js';
 import type { LLMHookContext, LLMParams } from '../llm-hooks.js';
 
@@ -26,9 +26,21 @@ describe('LLMHooks — system hooks', () => {
 
   it('chains multiple system hooks in registration order', async () => {
     const hooks = new LLMHooks();
-    hooks.registerSystemHook({ async transform(s) { return s + ' A'; } });
-    hooks.registerSystemHook({ async transform(s) { return s + ' B'; } });
-    hooks.registerSystemHook({ async transform(s) { return s + ' C'; } });
+    hooks.registerSystemHook({
+      async transform(s) {
+        return s + ' A';
+      },
+    });
+    hooks.registerSystemHook({
+      async transform(s) {
+        return s + ' B';
+      },
+    });
+    hooks.registerSystemHook({
+      async transform(s) {
+        return s + ' C';
+      },
+    });
     const result = await hooks.runSystem('Start', ctx);
     expect(result).toBe('Start A B C');
   });
@@ -37,10 +49,16 @@ describe('LLMHooks — system hooks', () => {
     const calls: string[] = [];
     const hooks = new LLMHooks();
     hooks.registerSystemHook({
-      async transform(s) { calls.push(`hook1:${s}`); return s + '-X'; },
+      async transform(s) {
+        calls.push(`hook1:${s}`);
+        return s + '-X';
+      },
     });
     hooks.registerSystemHook({
-      async transform(s) { calls.push(`hook2:${s}`); return s + '-Y'; },
+      async transform(s) {
+        calls.push(`hook2:${s}`);
+        return s + '-Y';
+      },
     });
     await hooks.runSystem('start', ctx);
     expect(calls).toEqual(['hook1:start', 'hook2:start-X']);
@@ -50,7 +68,10 @@ describe('LLMHooks — system hooks', () => {
     const receivedCtx: LLMHookContext[] = [];
     const hooks = new LLMHooks();
     hooks.registerSystemHook({
-      async transform(s, c) { receivedCtx.push(c); return s; },
+      async transform(s, c) {
+        receivedCtx.push(c);
+        return s;
+      },
     });
     await hooks.runSystem('prompt', ctx);
     expect(receivedCtx[0]).toBe(ctx);
@@ -59,13 +80,21 @@ describe('LLMHooks — system hooks', () => {
   it('hasSystemHooks reflects registration state', () => {
     const hooks = new LLMHooks();
     expect(hooks.hasSystemHooks).toBe(false);
-    hooks.registerSystemHook({ async transform(s) { return s; } });
+    hooks.registerSystemHook({
+      async transform(s) {
+        return s;
+      },
+    });
     expect(hooks.hasSystemHooks).toBe(true);
   });
 
   it('registerSystemHook returns this for chaining', () => {
     const hooks = new LLMHooks();
-    const returned = hooks.registerSystemHook({ async transform(s) { return s; } });
+    const returned = hooks.registerSystemHook({
+      async transform(s) {
+        return s;
+      },
+    });
     expect(returned).toBe(hooks);
   });
 });
@@ -83,7 +112,9 @@ describe('LLMHooks — params hooks', () => {
   it('applies a single params hook', async () => {
     const hooks = new LLMHooks();
     hooks.registerParamsHook({
-      async transform(p) { return { ...p, temperature: 0.1 }; },
+      async transform(p) {
+        return { ...p, temperature: 0.1 };
+      },
     });
     const result = await hooks.runParams({ temperature: 0.7 }, ctx);
     expect(result.temperature).toBe(0.1);
@@ -91,8 +122,16 @@ describe('LLMHooks — params hooks', () => {
 
   it('chains params hooks — later hook overrides earlier', async () => {
     const hooks = new LLMHooks();
-    hooks.registerParamsHook({ async transform(p) { return { ...p, temperature: 0.5 }; } });
-    hooks.registerParamsHook({ async transform(p) { return { ...p, temperature: 0.1 }; } });
+    hooks.registerParamsHook({
+      async transform(p) {
+        return { ...p, temperature: 0.5 };
+      },
+    });
+    hooks.registerParamsHook({
+      async transform(p) {
+        return { ...p, temperature: 0.1 };
+      },
+    });
     const result = await hooks.runParams({}, ctx);
     expect(result.temperature).toBe(0.1);
   });
@@ -100,7 +139,11 @@ describe('LLMHooks — params hooks', () => {
   it('hasParamsHooks reflects registration state', () => {
     const hooks = new LLMHooks();
     expect(hooks.hasParamsHooks).toBe(false);
-    hooks.registerParamsHook({ async transform(p) { return p; } });
+    hooks.registerParamsHook({
+      async transform(p) {
+        return p;
+      },
+    });
     expect(hooks.hasParamsHooks).toBe(true);
   });
 });
@@ -117,7 +160,9 @@ describe('LLMHooks — headers hooks', () => {
   it('applies a single headers hook', async () => {
     const hooks = new LLMHooks();
     hooks.registerHeadersHook({
-      async transform(h) { return { ...h, 'x-session-id': 'abc123' }; },
+      async transform(h) {
+        return { ...h, 'x-session-id': 'abc123' };
+      },
     });
     const result = await hooks.runHeaders({}, ctx);
     expect(result['x-session-id']).toBe('abc123');
@@ -125,8 +170,16 @@ describe('LLMHooks — headers hooks', () => {
 
   it('chains headers hooks — both headers from different hooks are present', async () => {
     const hooks = new LLMHooks();
-    hooks.registerHeadersHook({ async transform(h) { return { ...h, 'x-a': '1' }; } });
-    hooks.registerHeadersHook({ async transform(h) { return { ...h, 'x-b': '2' }; } });
+    hooks.registerHeadersHook({
+      async transform(h) {
+        return { ...h, 'x-a': '1' };
+      },
+    });
+    hooks.registerHeadersHook({
+      async transform(h) {
+        return { ...h, 'x-b': '2' };
+      },
+    });
     const result = await hooks.runHeaders({}, ctx);
     expect(result['x-a']).toBe('1');
     expect(result['x-b']).toBe('2');
@@ -135,7 +188,11 @@ describe('LLMHooks — headers hooks', () => {
   it('hasHeadersHooks reflects registration state', () => {
     const hooks = new LLMHooks();
     expect(hooks.hasHeadersHooks).toBe(false);
-    hooks.registerHeadersHook({ async transform(h) { return h; } });
+    hooks.registerHeadersHook({
+      async transform(h) {
+        return h;
+      },
+    });
     expect(hooks.hasHeadersHooks).toBe(true);
   });
 });
@@ -148,10 +205,15 @@ describe('LLMHooks — async hook support', () => {
     const delay = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
 
     hooks.registerSystemHook({
-      async transform(s) { await delay(10); return s + '-async'; },
+      async transform(s) {
+        await delay(10);
+        return s + '-async';
+      },
     });
     hooks.registerSystemHook({
-      async transform(s) { return s + '-sync'; },
+      async transform(s) {
+        return s + '-sync';
+      },
     });
 
     const result = await hooks.runSystem('start', ctx);

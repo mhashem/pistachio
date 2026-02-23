@@ -59,12 +59,7 @@ export class RunShellCommandTool implements Tool {
       if (error.killed) {
         return `✘ Command timed out after ${timeout_ms}ms: ${command}`;
       }
-      return parseShellOutput(
-        command,
-        error.stdout ?? '',
-        error.stderr ?? '',
-        error.code ?? 1,
-      );
+      return parseShellOutput(command, error.stdout ?? '', error.stderr ?? '', error.code ?? 1);
     }
   }
 }

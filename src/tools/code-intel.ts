@@ -23,7 +23,11 @@ function escapeRegex(s: string): string {
  * Read a line range from a file (1-based, inclusive).
  * Returns the matched lines as a string. Never throws.
  */
-async function readFileLines(filePath: string, startLine: number, endLine: number): Promise<string> {
+async function readFileLines(
+  filePath: string,
+  startLine: number,
+  endLine: number,
+): Promise<string> {
   try {
     const content = await fs.readFile(filePath, 'utf-8');
     const lines = content.split('\n');
@@ -35,7 +39,15 @@ async function readFileLines(filePath: string, startLine: number, endLine: numbe
 
 // ── GetSymbolDefinitionTool ───────────────────────────────────────────────────
 
-const VALID_KINDS = new Set(['function', 'class', 'interface', 'type', 'method', 'variable', 'any']);
+const VALID_KINDS = new Set([
+  'function',
+  'class',
+  'interface',
+  'type',
+  'method',
+  'variable',
+  'any',
+]);
 
 export class GetSymbolDefinitionTool implements Tool {
   name = 'get_symbol_definition';
@@ -66,19 +78,14 @@ export class GetSymbolDefinitionTool implements Tool {
     private workspaceFiles: string[],
   ) {}
 
-  async execute({
-    symbol,
-    kind = 'any',
-  }: {
-    symbol: string;
-    kind?: string;
-  }): Promise<string> {
+  async execute({ symbol, kind = 'any' }: { symbol: string; kind?: string }): Promise<string> {
     if (!symbol.trim()) return 'Error: symbol must be a non-empty string.';
     const resolvedKind = VALID_KINDS.has(kind) ? kind : 'any';
 
     const fileMaps = await this.indexer.getFileMaps(this.workspaceRoot, this.workspaceFiles);
 
-    const matches: Array<{ filePath: string; relPath: string; line: number; signature: string }> = [];
+    const matches: Array<{ filePath: string; relPath: string; line: number; signature: string }> =
+      [];
 
     for (const fm of fileMaps) {
       for (const sym of fm.symbols) {
@@ -100,9 +107,7 @@ export class GetSymbolDefinitionTool implements Tool {
     const results: string[] = [];
     for (const match of matches.slice(0, 5)) {
       const context = await readFileLines(match.filePath, match.line, match.line + 29);
-      results.push(
-        `\`${match.relPath}\` line ${match.line}:\n\`\`\`\n${context}\n\`\`\``,
-      );
+      results.push(`\`${match.relPath}\` line ${match.line}:\n\`\`\`\n${context}\n\`\`\``);
     }
 
     const header =
