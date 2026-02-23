@@ -33,7 +33,9 @@ export function createModel(options: ModelFactoryOptions): LanguageModel {
       return createAnthropicModel(apiKey, model);
 
     case 'gemini':
-      if (!apiKey) throw new Error('API key required for Gemini');
+      if (!apiKey && !options.geminiOptions?.oauth2) {
+        throw new Error('API key required for Gemini (or configure OAuth2)');
+      }
       return createGeminiModel({
         apiKey,
         model,
