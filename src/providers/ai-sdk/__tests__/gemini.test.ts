@@ -67,10 +67,35 @@ describe('Gemini Provider', () => {
       );
     });
 
-    it('omits apiKey to prevent dual-header conflict', () => {
+    it('passes dummy apiKey to satisfy SDK init requirement', () => {
       createGeminiModel({ apiKey: 'my-token', authMode: 'bearer' });
       const opts = getProviderOptions();
-      expect(opts.apiKey).toBeUndefined();
+      expect(opts.apiKey).toBe('BEARER_AUTH');
+    });
+
+    it('installs custom fetch that strips x-goog-api-key header', async () => {
+      const mockFetch = vi.fn().mockResolvedValue(new Response('ok'));
+      vi.stubGlobal('fetch', mockFetch);
+
+      createGeminiModel({ apiKey: 'my-token', authMode: 'bearer' });
+      const opts = getProviderOptions();
+
+      // The SDK would call opts.fetch with x-goog-api-key header
+      await opts.fetch!('https://api.example.com', {
+        headers: {
+          'x-goog-api-key': 'BEARER_AUTH',
+          Authorization: 'Bearer my-token',
+          'Content-Type': 'application/json',
+        },
+      } as any);
+
+      const calledInit = mockFetch.mock.calls[0][1];
+      const sentHeaders = new Headers(calledInit.headers);
+      expect(sentHeaders.has('x-goog-api-key')).toBe(false);
+      expect(sentHeaders.get('Authorization')).toBe('Bearer my-token');
+      expect(sentHeaders.get('Content-Type')).toBe('application/json');
+
+      vi.unstubAllGlobals();
     });
 
     it('merges custom headers with Authorization header', () => {
@@ -138,24 +163,42 @@ describe('Gemini Provider', () => {
       const opts = getProviderOptions();
       expect(opts.baseURL).toBe('https://apigee.corp.com/gemini');
       expect(opts.headers?.Authorization).toBe('Bearer bearer-token');
-      expect(opts.apiKey).toBeUndefined();
+      expect(opts.apiKey).toBe('BEARER_AUTH');
     });
   });
 
   // ── Custom fetch ──────────────────────────────────────────────────────
 
   describe('customFetch', () => {
-    it('passes custom fetch implementation', () => {
+    it('passes custom fetch for API key auth', () => {
       const customFetch = vi.fn();
       createGeminiModel({ apiKey: 'key', customFetch: customFetch as any });
       const opts = getProviderOptions();
       expect(opts.fetch).toBe(customFetch);
     });
 
-    it('omits fetch when not provided', () => {
+    it('omits fetch for API key auth when not provided', () => {
       createGeminiModel({ apiKey: 'key' });
       const opts = getProviderOptions();
       expect(opts.fetch).toBeUndefined();
+    });
+
+    it('wraps custom fetch in bearer mode to strip x-goog-api-key', async () => {
+      const customFetch = vi.fn().mockResolvedValue(new Response('ok'));
+      createGeminiModel({ apiKey: 'token', authMode: 'bearer', customFetch: customFetch as any });
+      const opts = getProviderOptions();
+
+      // fetch should be a wrapper, not the raw customFetch
+      expect(opts.fetch).not.toBe(customFetch);
+
+      await opts.fetch!('https://api.example.com', {
+        headers: { 'x-goog-api-key': 'BEARER_AUTH', Authorization: 'Bearer token' },
+      } as any);
+
+      // The wrapper should call the user's customFetch (not globalThis.fetch)
+      expect(customFetch).toHaveBeenCalled();
+      const sentHeaders = new Headers(customFetch.mock.calls[0][1].headers);
+      expect(sentHeaders.has('x-goog-api-key')).toBe(false);
     });
   });
 
