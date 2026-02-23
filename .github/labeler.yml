@@ -1,0 +1,18 @@
+core:
+  - src/core/**/*
+tools:
+  - src/tools/**/*
+ui:
+  - src/ui/**/*
+  - ui-ref/**/*
+tests:
+  - src/__tests__/**/*
+  - src/**/__tests__/**/*
+mcp:
+  - src/mcp/**/*
+docs:
+  - .agent/**/*.md
+  - README.md
+  - UI_STUDY_230226.md
+ci:
+  - .github/workflows/**/*
