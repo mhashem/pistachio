@@ -35,22 +35,22 @@ const mockSpawn = vi.mocked(spawn);
  * Helper: create a fake ChildProcess that resolves with given exit code, stdout, stderr.
  */
 function createMockProcess(exitCode: number, stdout = '', stderr = ''): ChildProcess {
-  const handlers: Record<string, Function[]> = {};
-  const stdinHandlers: Record<string, Function[]> = {};
-  const stdoutHandlers: Record<string, Function[]> = {};
-  const stderrHandlers: Record<string, Function[]> = {};
+  const handlers: Record<string, ((...args: any[]) => void)[]> = {};
+  const stdinHandlers: Record<string, ((...args: any[]) => void)[]> = {};
+  const stdoutHandlers: Record<string, ((...args: any[]) => void)[]> = {};
+  const stderrHandlers: Record<string, ((...args: any[]) => void)[]> = {};
 
   const proc = {
     stdin: {
       write: vi.fn(),
       end: vi.fn(),
-      on: vi.fn((event: string, cb: Function) => {
+      on: vi.fn((event: string, cb: (...args: any[]) => void) => {
         stdinHandlers[event] = stdinHandlers[event] || [];
         stdinHandlers[event].push(cb);
       }),
     },
     stdout: {
-      on: vi.fn((event: string, cb: Function) => {
+      on: vi.fn((event: string, cb: (...args: any[]) => void) => {
         stdoutHandlers[event] = stdoutHandlers[event] || [];
         stdoutHandlers[event].push(cb);
         if (event === 'data' && stdout) {
@@ -59,7 +59,7 @@ function createMockProcess(exitCode: number, stdout = '', stderr = ''): ChildPro
       }),
     },
     stderr: {
-      on: vi.fn((event: string, cb: Function) => {
+      on: vi.fn((event: string, cb: (...args: any[]) => void) => {
         stderrHandlers[event] = stderrHandlers[event] || [];
         stderrHandlers[event].push(cb);
         if (event === 'data' && stderr) {
@@ -67,7 +67,7 @@ function createMockProcess(exitCode: number, stdout = '', stderr = ''): ChildPro
         }
       }),
     },
-    on: vi.fn((event: string, cb: Function) => {
+    on: vi.fn((event: string, cb: (...args: any[]) => void) => {
       handlers[event] = handlers[event] || [];
       handlers[event].push(cb);
       if (event === 'close') {
@@ -121,7 +121,9 @@ describe('HookRunner', () => {
     it('loads global hooks.json correctly', () => {
       const config: HooksConfig = {
         hooks: {
-          PreToolUse: [{ matcher: 'write_file', hooks: [{ type: 'command', command: 'echo global' }] }],
+          PreToolUse: [
+            { matcher: 'write_file', hooks: [{ type: 'command', command: 'echo global' }] },
+          ],
         },
       };
       mockExistsSync.mockImplementation((p: any) => String(p).includes('.config'));
@@ -147,12 +149,16 @@ describe('HookRunner', () => {
     it('concatenates global + project entries (global first)', async () => {
       const globalConfig: HooksConfig = {
         hooks: {
-          PreToolUse: [{ matcher: 'write_file', hooks: [{ type: 'command', command: 'echo global' }] }],
+          PreToolUse: [
+            { matcher: 'write_file', hooks: [{ type: 'command', command: 'echo global' }] },
+          ],
         },
       };
       const projectConfig: HooksConfig = {
         hooks: {
-          PreToolUse: [{ matcher: 'write_file', hooks: [{ type: 'command', command: 'echo project' }] }],
+          PreToolUse: [
+            { matcher: 'write_file', hooks: [{ type: 'command', command: 'echo project' }] },
+          ],
         },
       };
 
@@ -211,7 +217,9 @@ describe('HookRunner', () => {
     it('pipe-separated matcher matches correctly', async () => {
       const config: HooksConfig = {
         hooks: {
-          PreToolUse: [{ matcher: 'write_file|patch_file', hooks: [{ type: 'command', command: 'echo hi' }] }],
+          PreToolUse: [
+            { matcher: 'write_file|patch_file', hooks: [{ type: 'command', command: 'echo hi' }] },
+          ],
         },
       };
       mockReadFileSync.mockReturnValue(makeConfig(config));
@@ -442,7 +450,10 @@ describe('HookRunner', () => {
       mockSpawn.mockReturnValue(createMockProcess(2, '', 'Command blocked by policy'));
 
       const runner = new HookRunner('sess-1');
-      const result = await runner.runHooks('PreBash', { toolName: 'run_shell_command', shellCommand: 'rm -rf /' });
+      const result = await runner.runHooks('PreBash', {
+        toolName: 'run_shell_command',
+        shellCommand: 'rm -rf /',
+      });
       expect(result.blocked).toBe(true);
       expect(result.blockReason).toBe('Command blocked by policy');
     });

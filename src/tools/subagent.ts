@@ -56,13 +56,7 @@ export class SubagentTool implements Tool {
     private getTools: () => ToolSet,
   ) {}
 
-  async execute({
-    description,
-    prompt,
-  }: {
-    description: string;
-    prompt: string;
-  }): Promise<string> {
+  async execute({ description, prompt }: { description: string; prompt: string }): Promise<string> {
     // Build filtered toolset: exclude task_agent to prevent infinite recursion
     const parentTools = this.getTools();
     const subTools: ToolSet = {};
@@ -72,12 +66,14 @@ export class SubagentTool implements Tool {
 
     const subContext: ProjectContext = { persona: SUBAGENT_PERSONA };
 
-    logger.info(`SubagentTool: spawning subagent — "${description}" (${Object.keys(subTools).length} tools)`);
+    logger.info(
+      `SubagentTool: spawning subagent — "${description}" (${Object.keys(subTools).length} tools)`,
+    );
 
     const subAgent = new AgentCoreV2(
       this.model,
       subContext,
-      [],    // no skills — subagents execute, not customise
+      [], // no skills — subagents execute, not customise
       subTools,
       { maxSteps: 10 },
     );

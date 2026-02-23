@@ -152,7 +152,10 @@ describe('adaptTools', () => {
 
   it('invalid tool returns helpful error listing available tools', async () => {
     const result = adaptTools([createMockTool({ name: 'read_file' })]);
-    const output = await (result['invalid'] as any).execute({ tool: 'ghost_tool', error: 'No such tool' });
+    const output = await (result['invalid'] as any).execute({
+      tool: 'ghost_tool',
+      error: 'No such tool',
+    });
     expect(output).toContain('ghost_tool');
     expect(output).toContain('read_file');
     expect(output).toContain('No such tool');

@@ -3,7 +3,9 @@ import { TodoStore, TodoWriteTool, TodoReadTool } from '../todo.js';
 
 describe('TodoStore', () => {
   let store: TodoStore;
-  beforeEach(() => { store = new TodoStore(); });
+  beforeEach(() => {
+    store = new TodoStore();
+  });
 
   it('starts empty', () => {
     expect(store.list()).toHaveLength(0);

@@ -18,12 +18,13 @@ vi.mock('../logger.js', () => ({
 function makeTextModel(responses: string[]): LanguageModel {
   let i = 0;
   return new MockLanguageModelV3({
-    doGenerate: async () => ({
-      content: [{ type: 'text', text: responses[i++] ?? 'default' }],
-      finishReason: { unified: 'stop', raw: undefined },
-      usage: { inputTokens: 10, outputTokens: 5 },
-      warnings: [],
-    }) as any,
+    doGenerate: async () =>
+      ({
+        content: [{ type: 'text', text: responses[i++] ?? 'default' }],
+        finishReason: { unified: 'stop', raw: undefined },
+        usage: { inputTokens: 10, outputTokens: 5 },
+        warnings: [],
+      }) as any,
     doStream: async () => {
       const text = responses[i++] ?? 'default';
       return {
@@ -95,38 +96,6 @@ function makeToolCallingModel(
   }) as LanguageModel;
 }
 
-function makeLoopingModel(): LanguageModel {
-  // Always calls the same tool with the same args — triggers loop detection
-  return new MockLanguageModelV3({
-    doGenerate: async () => ({
-      content: [
-        {
-          type: 'tool-call',
-          toolCallId: `call-loop`,
-          toolName: 'noop_tool',
-          input: JSON.stringify({ x: 1 }),
-        },
-      ],
-      finishReason: { unified: 'tool-calls', raw: undefined },
-      usage: { inputTokens: 10, outputTokens: 5 },
-      warnings: [],
-    }) as any,
-    doStream: async () => ({
-      stream: simulateReadableStream({
-        chunks: [
-          {
-            type: 'finish' as const,
-            finishReason: { unified: 'length' as const, raw: undefined },
-            usage: { inputTokens: 10, outputTokens: 0 },
-          },
-        ] as any[],
-        chunkDelayInMs: 5,
-      }),
-      warnings: [],
-    }) as any,
-  }) as LanguageModel;
-}
-
 // AI SDK requires at least one user message
 const baseInput = {
   system: 'You are a test agent.',
@@ -189,12 +158,13 @@ describe('LLMStream.generate', () => {
 
   it('fires onMaxStepsReached when finishReason is "length"', async () => {
     const model = new MockLanguageModelV3({
-      doGenerate: async () => ({
-        content: [{ type: 'text', text: 'partial' }],
-        finishReason: { unified: 'length', raw: undefined },
-        usage: { inputTokens: 10, outputTokens: 5 },
-        warnings: [],
-      }) as any,
+      doGenerate: async () =>
+        ({
+          content: [{ type: 'text', text: 'partial' }],
+          finishReason: { unified: 'length', raw: undefined },
+          usage: { inputTokens: 10, outputTokens: 5 },
+          warnings: [],
+        }) as any,
     }) as LanguageModel;
 
     const onMaxStepsReached = vi.fn();
@@ -224,8 +194,8 @@ describe('LLMStream.stream', () => {
   it('fires onComplete after the stream ends', async () => {
     const model = makeTextModel(['done']);
     const onComplete = vi.fn();
-    for await (const _ of LLMStream.stream({ ...baseInput, model, onComplete })) {
-      // consume
+    for await (const chunk of LLMStream.stream({ ...baseInput, model, onComplete })) {
+      void chunk;
     }
     expect(onComplete).toHaveBeenCalledOnce();
     const meta = onComplete.mock.calls[0][0];
@@ -238,11 +208,15 @@ describe('LLMStream.stream', () => {
   it('onComplete receives well-shaped StreamMeta', async () => {
     const model = makeTextModel(['hello']);
     let capturedMeta: any;
-    for await (const _ of LLMStream.stream({
+    for await (const chunk of LLMStream.stream({
       ...baseInput,
       model,
-      onComplete: (m) => { capturedMeta = m; },
-    })) {}
+      onComplete: (m) => {
+        capturedMeta = m;
+      },
+    })) {
+      void chunk;
+    }
     // Verify shape — MockLanguageModelV3 streaming may return empty responseMessages
     // but the object itself must have all required fields.
     expect(capturedMeta).toHaveProperty('responseMessages');
@@ -254,25 +228,28 @@ describe('LLMStream.stream', () => {
 
   it('fires onMaxStepsReached when finishReason is "length"', async () => {
     const model = new MockLanguageModelV3({
-      doStream: async () => ({
-        stream: simulateReadableStream({
-          chunks: [
-            // Must include at least one text-delta or AI SDK throws AI_NoOutputGeneratedError
-            { type: 'text-delta' as const, delta: '' },
-            {
-              type: 'finish' as const,
-              finishReason: { unified: 'length' as const, raw: undefined },
-              usage: { inputTokens: 10, outputTokens: 0 },
-            },
-          ] as any[],
-          chunkDelayInMs: 5,
-        }),
-        warnings: [],
-      }) as any,
+      doStream: async () =>
+        ({
+          stream: simulateReadableStream({
+            chunks: [
+              // Must include at least one text-delta or AI SDK throws AI_NoOutputGeneratedError
+              { type: 'text-delta' as const, delta: '' },
+              {
+                type: 'finish' as const,
+                finishReason: { unified: 'length' as const, raw: undefined },
+                usage: { inputTokens: 10, outputTokens: 0 },
+              },
+            ] as any[],
+            chunkDelayInMs: 5,
+          }),
+          warnings: [],
+        }) as any,
     }) as LanguageModel;
 
     const onMaxStepsReached = vi.fn();
-    for await (const _ of LLMStream.stream({ ...baseInput, model, onMaxStepsReached })) {}
+    for await (const chunk of LLMStream.stream({ ...baseInput, model, onMaxStepsReached })) {
+      void chunk;
+    }
     expect(onMaxStepsReached).toHaveBeenCalled();
   });
 

@@ -83,7 +83,9 @@ export class SnapshotManager {
       this.redoStack = [];
     }
 
-    logger.debug(`Snapshot captured: ${relative} (${content === null ? 'new file' : content.length + ' chars'})`);
+    logger.debug(
+      `Snapshot captured: ${relative} (${content === null ? 'new file' : content.length + ' chars'})`,
+    );
   }
 
   /**
@@ -203,7 +205,10 @@ export class SnapshotManager {
   }
 
   canUndo(): boolean {
-    return this.undoStack.length > 0 || (this.currentSnapshot !== null && this.currentSnapshot.entries.length > 0);
+    return (
+      this.undoStack.length > 0 ||
+      (this.currentSnapshot !== null && this.currentSnapshot.entries.length > 0)
+    );
   }
 
   canRedo(): boolean {

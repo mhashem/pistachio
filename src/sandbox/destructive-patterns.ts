@@ -22,7 +22,11 @@ interface PatternDef {
  */
 export const BUILTIN_PATTERNS: ReadonlyArray<PatternDef> = [
   // Filesystem destruction
-  { regex: /\brm\s+(-[a-zA-Z]*r[a-zA-Z]*f|(-[a-zA-Z]*f[a-zA-Z]*r))\b/, severity: 'critical', label: 'rm -rf' },
+  {
+    regex: /\brm\s+(-[a-zA-Z]*r[a-zA-Z]*f|(-[a-zA-Z]*f[a-zA-Z]*r))\b/,
+    severity: 'critical',
+    label: 'rm -rf',
+  },
   { regex: /\brm\s+-[a-zA-Z]*r\b/, severity: 'warning', label: 'recursive rm' },
   { regex: /\bsudo\s+rm\b/, severity: 'critical', label: 'sudo rm' },
   { regex: /\brm\s+(-[a-zA-Z]* )*\//, severity: 'critical', label: 'rm on root path' },
@@ -30,7 +34,11 @@ export const BUILTIN_PATTERNS: ReadonlyArray<PatternDef> = [
   // Git destructive
   { regex: /\bgit\s+reset\s+--hard\b/, severity: 'critical', label: 'git reset --hard' },
   { regex: /\bgit\s+clean\s+-[a-zA-Z]*f/, severity: 'critical', label: 'git clean -f' },
-  { regex: /\bgit\s+push\s+(-[a-zA-Z]* )*--force\b/, severity: 'critical', label: 'git push --force' },
+  {
+    regex: /\bgit\s+push\s+(-[a-zA-Z]* )*--force\b/,
+    severity: 'critical',
+    label: 'git push --force',
+  },
   { regex: /\bgit\s+push\s+-[a-zA-Z]*f\b/, severity: 'critical', label: 'git force push' },
   { regex: /\bgit\s+checkout\s+--?\s+\./, severity: 'warning', label: 'git checkout -- .' },
   { regex: /\bgit\s+stash\s+drop\b/, severity: 'warning', label: 'git stash drop' },

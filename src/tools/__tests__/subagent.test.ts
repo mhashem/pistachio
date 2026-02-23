@@ -61,7 +61,10 @@ describe('SubagentTool', () => {
 
   it('returns the result of subAgent.chat(prompt)', async () => {
     const tool = new SubagentTool(mockModel, () => makeTools(['read_file']));
-    const result = await tool.execute({ description: 'read some files', prompt: 'Read all files in src/' });
+    const result = await tool.execute({
+      description: 'read some files',
+      prompt: 'Read all files in src/',
+    });
     expect(result).toBe('Subagent result text.');
   });
 

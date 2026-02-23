@@ -23,16 +23,16 @@ export interface LLMOptions {
 
 // ── Public API ──────────────────────────────────────────────────────────────────
 
-export namespace ProviderTransform {
+export const ProviderTransform = {
   /**
    * Provider-specific LLM parameter defaults.
    * Injected by ConfigPipeline as the `base` layer so per-model or variant
    * config can override them without touching provider logic.
    */
-  export function options(providerId: ProviderId): LLMOptions {
+  options(providerId: ProviderId): LLMOptions {
     switch (providerId) {
       case 'anthropic':
-        return { temperature: 1 };   // Claude default; models tuned to expect ~1.0
+        return { temperature: 1 }; // Claude default; models tuned to expect ~1.0
       case 'gemini':
         return { temperature: 0.8 };
       case 'ollama':
@@ -41,17 +41,18 @@ export namespace ProviderTransform {
       default:
         return {};
     }
-  }
+  },
 
   /**
    * Max output tokens by provider and model.
    * Used for context window planning and token budget allocation.
    */
-  export function maxOutputTokens(providerId: ProviderId, modelId: string): number {
+  maxOutputTokens(providerId: ProviderId, modelId: string): number {
     if (providerId === 'anthropic') return 8192;
-    if (providerId === 'gemini' && (modelId.includes('2.0') || modelId.includes('2.5'))) return 8192;
+    if (providerId === 'gemini' && (modelId.includes('2.0') || modelId.includes('2.5')))
+      return 8192;
     return 4096;
-  }
+  },
 
   /**
    * Return a provider-specific AI SDK `LanguageModelMiddleware`, or null if the
@@ -60,13 +61,13 @@ export namespace ProviderTransform {
    * Anthropic: injects `cache_control: ephemeral` into system messages to enable
    * Anthropic prompt caching — saves ~90% of input tokens on repeated turns.
    */
-  export function createMiddleware(providerId: ProviderId): LanguageModelMiddleware | null {
+  createMiddleware(providerId: ProviderId): LanguageModelMiddleware | null {
     if (providerId === 'anthropic') {
       return anthropicCacheMiddleware;
     }
     return null;
-  }
-}
+  },
+};
 
 // ── Anthropic prompt caching middleware ────────────────────────────────────────
 

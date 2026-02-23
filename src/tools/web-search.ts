@@ -18,28 +18,43 @@ export class WebSearchTool implements Tool {
     required: ['query'],
   };
 
-  async execute({ query, max_results = 5 }: { query: string; max_results?: number }): Promise<string> {
+  async execute({
+    query,
+    max_results = 5,
+  }: {
+    query: string;
+    max_results?: number;
+  }): Promise<string> {
     const limit = Math.min(max_results, 10);
     const url = `https://html.duckduckgo.com/html/?q=${encodeURIComponent(query)}`;
 
     try {
       const mod = await import('node:https');
       const html = await new Promise<string>((resolve, reject) => {
-        const req = mod.get(url, {
-          headers: { 'User-Agent': 'Mozilla/5.0 (compatible; Pistachio/1.0)' },
-          timeout: 10_000,
-        }, (res: any) => {
-          if (res.statusCode !== 200) {
-            res.resume();
-            return reject(new Error(`HTTP ${res.statusCode}`));
-          }
-          res.setEncoding('utf8');
-          let body = '';
-          res.on('data', (c: string) => { body += c; });
-          res.on('end', () => resolve(body));
-          res.on('error', reject);
+        const req = mod.get(
+          url,
+          {
+            headers: { 'User-Agent': 'Mozilla/5.0 (compatible; Pistachio/1.0)' },
+            timeout: 10_000,
+          },
+          (res: any) => {
+            if (res.statusCode !== 200) {
+              res.resume();
+              return reject(new Error(`HTTP ${res.statusCode}`));
+            }
+            res.setEncoding('utf8');
+            let body = '';
+            res.on('data', (c: string) => {
+              body += c;
+            });
+            res.on('end', () => resolve(body));
+            res.on('error', reject);
+          },
+        );
+        req.on('timeout', () => {
+          req.destroy();
+          reject(new Error('Timeout'));
         });
-        req.on('timeout', () => { req.destroy(); reject(new Error('Timeout')); });
         req.on('error', reject);
       });
 
@@ -69,9 +84,9 @@ export class WebSearchTool implements Tool {
         return `No results found for: ${query}`;
       }
 
-      return results.map((r, i) =>
-        `${i + 1}. ${r.title}\n   ${r.url}\n   ${r.snippet}`
-      ).join('\n\n');
+      return results
+        .map((r, i) => `${i + 1}. ${r.title}\n   ${r.url}\n   ${r.snippet}`)
+        .join('\n\n');
     } catch (error: unknown) {
       const msg = error instanceof Error ? error.message : String(error);
       return `Search failed: ${msg}. Try rephrasing your query.`;

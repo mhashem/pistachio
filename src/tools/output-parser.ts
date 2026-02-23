@@ -76,7 +76,10 @@ function formatTestOutput(stdout: string, stderr: string, exitCode: number): str
   }
 
   // Always append the last 25 lines for full context
-  const tail = lines.slice(-25).filter((l) => l.trim()).join('\n');
+  const tail = lines
+    .slice(-25)
+    .filter((l) => l.trim())
+    .join('\n');
   if (tail) {
     summary.push('');
     summary.push('--- Output (last 25 lines) ---');

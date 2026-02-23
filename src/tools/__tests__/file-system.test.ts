@@ -326,9 +326,9 @@ describe('file-system path validation', () => {
     });
 
     it('blocks path outside workspace', async () => {
-      await expect(
-        tool.execute({ path: '../../evil.ts', edits: [] }),
-      ).rejects.toThrow('outside the workspace');
+      await expect(tool.execute({ path: '../../evil.ts', edits: [] })).rejects.toThrow(
+        'outside the workspace',
+      );
     });
 
     it('is not safe and has confirmMessage', () => {

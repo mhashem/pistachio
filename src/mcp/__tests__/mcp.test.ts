@@ -1,4 +1,4 @@
-import { describe, expect, it, vi, beforeEach } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { loadMcpConfig, mcpToolToTool, buildMcpTools } from '../loader.js';
 import type { McpConfig, McpToolDefinition } from '../types.js';
 import { McpClient } from '../client.js';

@@ -30,9 +30,9 @@ describe('Pistachio CLI E2E', () => {
   it.skip('should start a chat session and handle /help command', () => {
     return new Promise<void>((resolve, reject) => {
       const child = spawn('node', [cliPath, 'chat', '--provider', 'mock'], {
-        env: { ...process.env, CI: 'true', COLUMNS: '80', LINES: '24' }
+        env: { ...process.env, CI: 'true', COLUMNS: '80', LINES: '24' },
       });
-      
+
       let stdout = '';
       const timer = setTimeout(() => {
         child.kill();
@@ -42,7 +42,7 @@ describe('Pistachio CLI E2E', () => {
       child.stdout.on('data', (data) => {
         const chunk = data.toString();
         stdout += chunk;
-        
+
         // Once we see the header, send /help
         if (chunk.includes('Provider') && !stdout.includes('Commands:')) {
           child.stdin.write('/help\n');
@@ -61,14 +61,14 @@ describe('Pistachio CLI E2E', () => {
     return new Promise<void>((resolve, reject) => {
       const key = 'testKey-' + Date.now();
       const val = 'testVal-' + Date.now();
-      
+
       const setChild = spawn('node', [cliPath, 'config', 'set', key, val]);
       setChild.on('close', (setCode) => {
         if (setCode !== 0) reject(new Error('Config set failed'));
 
         const getChild = spawn('node', [cliPath, 'config', 'get', key]);
         let getStdout = '';
-        getChild.stdout.on('data', (d) => getStdout += d.toString());
+        getChild.stdout.on('data', (d) => (getStdout += d.toString()));
         getChild.on('close', (getCode) => {
           try {
             expect(getCode).toBe(0);

@@ -168,11 +168,11 @@ export interface ToolStatusEntry {
   args?: any;
   status: 'running' | 'success' | 'error';
   errorMessage?: string;
-  output?: string;  // captured tool result text for display in ToolCallBlock
-  command?: string;        // shell command (convenience field for run_shell_command)
-  addedLines?: number;     // for edit/write tools
-  removedLines?: number;   // for edit tools
-  interrupted?: boolean;   // user-interrupted tool
+  output?: string; // captured tool result text for display in ToolCallBlock
+  command?: string; // shell command (convenience field for run_shell_command)
+  addedLines?: number; // for edit/write tools
+  removedLines?: number; // for edit tools
+  interrupted?: boolean; // user-interrupted tool
 }
 
 /**
@@ -181,7 +181,13 @@ export interface ToolStatusEntry {
  */
 export interface ToolStatusFns {
   onStart: (name: string, args?: any) => void;
-  onEnd: (name: string, success: boolean, errorMessage?: string, output?: string, extra?: Record<string, any>) => void;
+  onEnd: (
+    name: string,
+    success: boolean,
+    errorMessage?: string,
+    output?: string,
+    extra?: Record<string, any>,
+  ) => void;
   /** Populated by the tool wrapper when a test command fails; cleared on next successful test. */
   lastTestFailure?: string;
 }

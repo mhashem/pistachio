@@ -1,6 +1,10 @@
 import { spawn } from 'child_process';
 import { logger } from '../core/logger.js';
-import { buildSandboxArgs, DEFAULT_SANDBOX_CONFIG, type SandboxConfig } from '../sandbox/sandbox.js';
+import {
+  buildSandboxArgs,
+  DEFAULT_SANDBOX_CONFIG,
+  type SandboxConfig,
+} from '../sandbox/sandbox.js';
 
 /**
  * Persistent shell session that maintains cwd between commands.

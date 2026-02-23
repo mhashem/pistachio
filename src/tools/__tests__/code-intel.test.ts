@@ -41,15 +41,30 @@ describe('GetSymbolDefinitionTool', () => {
       path: 'src/agent.ts',
       rank: 2,
       symbols: [
-        { name: 'AgentCoreV2', kind: 'class', line: 10, signature: 'class AgentCoreV2 implements Agent' },
-        { name: 'chat', kind: 'method', line: 25, signature: 'async chat(input: string): Promise<string>' },
+        {
+          name: 'AgentCoreV2',
+          kind: 'class',
+          line: 10,
+          signature: 'class AgentCoreV2 implements Agent',
+        },
+        {
+          name: 'chat',
+          kind: 'method',
+          line: 25,
+          signature: 'async chat(input: string): Promise<string>',
+        },
       ],
     },
     {
       path: 'src/cli.ts',
       rank: 1,
       symbols: [
-        { name: 'startChat', kind: 'function', line: 68, signature: 'const startChat = async (options) =>' },
+        {
+          name: 'startChat',
+          kind: 'function',
+          line: 68,
+          signature: 'const startChat = async (options) =>',
+        },
         { name: 'AgentCoreV2', kind: 'class', line: 5, signature: 'import { AgentCoreV2 }' },
       ],
     },
@@ -105,7 +120,14 @@ describe('GetSymbolDefinitionTool', () => {
     const manyMatches: FileMap[] = Array.from({ length: 8 }, (_, i) => ({
       path: `src/file${i}.ts`,
       rank: 1,
-      symbols: [{ name: 'duplicate', kind: 'function' as const, line: 1, signature: 'function duplicate()' }],
+      symbols: [
+        {
+          name: 'duplicate',
+          kind: 'function' as const,
+          line: 1,
+          signature: 'function duplicate()',
+        },
+      ],
     }));
     const tool = new GetSymbolDefinitionTool(workspaceRoot, makeIndexer(manyMatches), []);
     const result = await tool.execute({ symbol: 'duplicate' });

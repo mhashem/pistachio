@@ -29,10 +29,9 @@ export class WorktreeManager {
 
     try {
       // Create worktree with a new branch based on HEAD
-      await execAsync(
-        `git worktree add -b "${this.branchName}" "${this.worktreeDir}" HEAD`,
-        { cwd: this.repoRoot },
-      );
+      await execAsync(`git worktree add -b "${this.branchName}" "${this.worktreeDir}" HEAD`, {
+        cwd: this.repoRoot,
+      });
       logger.info(`Worktree created: ${this.worktreeDir} (branch: ${this.branchName})`);
       return this.worktreeDir;
     } catch (error: unknown) {

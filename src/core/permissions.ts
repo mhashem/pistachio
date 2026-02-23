@@ -180,7 +180,9 @@ export class PermissionManager {
 
     const total = this.allowRules.length + this.denyRules.length + this.askRules.length;
     if (total > 0) {
-      logger.info(`Permissions: ${this.allowRules.length} allow, ${this.denyRules.length} deny, ${this.askRules.length} ask rules`);
+      logger.info(
+        `Permissions: ${this.allowRules.length} allow, ${this.denyRules.length} deny, ${this.askRules.length} ask rules`,
+      );
     }
   }
 

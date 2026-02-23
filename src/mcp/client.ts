@@ -29,7 +29,10 @@ const DEFAULT_TIMEOUT_MS = 30_000;
 export class McpClient {
   private process: ChildProcess | null = null;
   private nextId = 1;
-  private pending = new Map<number, { resolve: (v: unknown) => void; reject: (e: Error) => void }>();
+  private pending = new Map<
+    number,
+    { resolve: (v: unknown) => void; reject: (e: Error) => void }
+  >();
   private buffer = '';
 
   constructor(
@@ -132,8 +135,14 @@ export class McpClient {
       }, DEFAULT_TIMEOUT_MS);
 
       this.pending.set(id, {
-        resolve: (v) => { clearTimeout(timer); resolve(v); },
-        reject: (e) => { clearTimeout(timer); reject(e); },
+        resolve: (v) => {
+          clearTimeout(timer);
+          resolve(v);
+        },
+        reject: (e) => {
+          clearTimeout(timer);
+          reject(e);
+        },
       });
 
       this.writeMessage(req);

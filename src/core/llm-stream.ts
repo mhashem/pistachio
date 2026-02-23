@@ -122,9 +122,7 @@ export function hasToolCalls(messages: ModelMessage[]): boolean {
   return messages.some((m) => {
     const content = (m as any).content;
     if (!Array.isArray(content)) return false;
-    return content.some(
-      (p: any) => p.type === 'tool-call' || p.type === 'tool-result',
-    );
+    return content.some((p: any) => p.type === 'tool-call' || p.type === 'tool-result');
   });
 }
 
@@ -234,14 +232,17 @@ function makeStepHandler(turn: number) {
 
     // Build output signature (tool results, truncated for comparison)
     // AI SDK v6 passes toolResults alongside toolCalls in onStepFinish
-    const outputSig = toolResults && toolResults.length > 0
-      ? JSON.stringify(toolResults.map((tr: any) => {
-          const result = tr.result ?? tr.output ?? '';
-          // Truncate to 500 chars for comparison — enough to detect different errors
-          const str = typeof result === 'string' ? result : JSON.stringify(result);
-          return str.slice(0, 500);
-        }))
-      : '';
+    const outputSig =
+      toolResults && toolResults.length > 0
+        ? JSON.stringify(
+            toolResults.map((tr: any) => {
+              const result = tr.result ?? tr.output ?? '';
+              // Truncate to 500 chars for comparison — enough to detect different errors
+              const str = typeof result === 'string' ? result : JSON.stringify(result);
+              return str.slice(0, 500);
+            }),
+          )
+        : '';
 
     // Compare both input AND output signatures
     if (inputSig === lastInputSig && outputSig === lastOutputSig) {
@@ -307,7 +308,7 @@ async function prepareCall(input: CallInput) {
 
   // Sprint 24: Resolve layered config options
   const llmOptions = ConfigPipeline.resolve({
-    base:  ProviderTransform.options(providerId),
+    base: ProviderTransform.options(providerId),
     model: ConfigPipeline.getModelOverrides(modelId),
   });
 
@@ -316,14 +317,14 @@ async function prepareCall(input: CallInput) {
 
 // ── Public API ─────────────────────────────────────────────────────────────────
 
-export namespace LLMStream {
+export const LLMStream = {
   /**
    * Blocking LLM call via generateText().
    *
    * Use for: compact/summarise flows, tests, any scenario where streaming
    * is not needed.  The agent's normal streaming chat path uses stream() below.
    */
-  export async function generate(input: CallInput): Promise<GenerateResult> {
+  async generate(input: CallInput): Promise<GenerateResult> {
     const { model, system, llmOptions, providerId, modelId } = await prepareCall(input);
 
     // LiteLLM proxy compat: inject _noop when proxy detected, no tools registered,
@@ -351,19 +352,23 @@ export namespace LLMStream {
 
     const { onStepFinish, getLoopDetected, getStepCount } = makeStepHandler(input.turn);
 
-    const result = await withRetry(() => generateText({
-      model: model as any,
-      system,
-      messages: input.messages,
-      tools: resolvedTools,
-      stopWhen: stepCountIs(input.maxSteps),
-      onStepFinish,
-      experimental_repairToolCall: makeRepairFn(resolvedTools) as any,
-      ...(llmOptions.temperature !== undefined && { temperature: llmOptions.temperature }),
-      ...(llmOptions.topP !== undefined && { topP: llmOptions.topP }),
-      ...(llmOptions.topK !== undefined && { topK: llmOptions.topK }),
-      ...(llmOptions.maxOutputTokens !== undefined && { maxOutputTokens: llmOptions.maxOutputTokens }),
-    }));
+    const result = await withRetry(() =>
+      generateText({
+        model: model as any,
+        system,
+        messages: input.messages,
+        tools: resolvedTools,
+        stopWhen: stepCountIs(input.maxSteps),
+        onStepFinish,
+        experimental_repairToolCall: makeRepairFn(resolvedTools) as any,
+        ...(llmOptions.temperature !== undefined && { temperature: llmOptions.temperature }),
+        ...(llmOptions.topP !== undefined && { topP: llmOptions.topP }),
+        ...(llmOptions.topK !== undefined && { topK: llmOptions.topK }),
+        ...(llmOptions.maxOutputTokens !== undefined && {
+          maxOutputTokens: llmOptions.maxOutputTokens,
+        }),
+      }),
+    );
 
     const loopDetected = getLoopDetected();
     const stepCount = getStepCount();
@@ -381,9 +386,13 @@ export namespace LLMStream {
     // An empty array means no reasoning was produced — don't fire the callback.
     const rawReasoning = (result as any).reasoning;
     if (rawReasoning && input.onReasoning) {
-      const reasoningText = typeof rawReasoning === 'string'
-        ? rawReasoning
-        : (rawReasoning as any[]).map((r: any) => r.text ?? r.reasoning ?? '').filter(Boolean).join('');
+      const reasoningText =
+        typeof rawReasoning === 'string'
+          ? rawReasoning
+          : (rawReasoning as any[])
+              .map((r: any) => r.text ?? r.reasoning ?? '')
+              .filter(Boolean)
+              .join('');
       if (reasoningText) {
         logger.debug(
           `[Turn ${input.turn}] Reasoning: ${reasoningText.slice(0, 200)}${reasoningText.length > 200 ? '…' : ''}`,
@@ -415,7 +424,7 @@ export namespace LLMStream {
       loopDetected,
       stepCount,
     };
-  }
+  },
 
   /**
    * Streaming LLM call via streamText().
@@ -425,7 +434,7 @@ export namespace LLMStream {
    * Fires input.onComplete with final StreamMeta after the stream ends.
    * Fires input.onMaxStepsReached if maxSteps or a loop is detected.
    */
-  export async function* stream(input: StreamInput): AsyncIterable<string> {
+  async *stream(input: StreamInput): AsyncIterable<string> {
     const { model, system, llmOptions, providerId, modelId } = await prepareCall(input);
 
     // LiteLLM proxy compat: same as generate() — inject _noop when needed.
@@ -463,7 +472,9 @@ export namespace LLMStream {
       ...(llmOptions.temperature !== undefined && { temperature: llmOptions.temperature }),
       ...(llmOptions.topP !== undefined && { topP: llmOptions.topP }),
       ...(llmOptions.topK !== undefined && { topK: llmOptions.topK }),
-      ...(llmOptions.maxOutputTokens !== undefined && { maxOutputTokens: llmOptions.maxOutputTokens }),
+      ...(llmOptions.maxOutputTokens !== undefined && {
+        maxOutputTokens: llmOptions.maxOutputTokens,
+      }),
     });
 
     for await (const part of result.fullStream) {
@@ -514,5 +525,5 @@ export namespace LLMStream {
     };
 
     input.onComplete?.(meta);
-  }
-}
+  },
+};

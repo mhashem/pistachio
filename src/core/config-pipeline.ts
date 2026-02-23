@@ -42,7 +42,7 @@ export interface ConfigLayers {
 // ── Built-in variants ──────────────────────────────────────────────────────────
 
 const BUILT_IN_VARIANTS: Record<string, LLMOptions> = {
-  precise:  { temperature: 0.1, topP: 0.9 },
+  precise: { temperature: 0.1, topP: 0.9 },
   balanced: { temperature: 0.7 },
   creative: { temperature: 1.2, topP: 0.95 },
 };
