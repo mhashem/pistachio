@@ -13,7 +13,14 @@ export interface GeminiModelOptions {
 }
 
 export function createGeminiModel(options: GeminiModelOptions): LanguageModel {
-  const { apiKey, model = 'gemini-2.5-flash', baseURL, customFetch, authMode = 'apiKey', headers } = options;
+  const {
+    apiKey,
+    model = 'gemini-2.5-flash',
+    baseURL,
+    customFetch,
+    authMode = 'apiKey',
+    headers,
+  } = options;
 
   const providerOptions: Parameters<typeof createGoogleGenerativeAI>[0] = {};
 

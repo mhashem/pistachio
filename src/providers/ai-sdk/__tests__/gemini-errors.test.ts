@@ -5,11 +5,7 @@
  * proxy HTML errors, HTTP status codes, and edge cases.
  */
 import { describe, expect, it } from 'vitest';
-import {
-  parseGeminiError,
-  formatGeminiError,
-  type GeminiErrorData,
-} from '../gemini-errors.js';
+import { parseGeminiError, formatGeminiError, type GeminiErrorData } from '../gemini-errors.js';
 
 describe('parseGeminiError', () => {
   // ── Standard Gemini API errors ────────────────────────────────────────
@@ -72,7 +68,7 @@ describe('parseGeminiError', () => {
         data: {
           error: {
             code: 400,
-            message: 'Invalid value at \'contents[0].parts[0].text\'',
+            message: "Invalid value at 'contents[0].parts[0].text'",
             status: 'INVALID_ARGUMENT',
           },
         },
@@ -188,9 +184,7 @@ describe('parseGeminiError', () => {
 
   describe('HTML proxy error detection', () => {
     it('detects HTML doctype error page', () => {
-      const error = new Error(
-        '<!DOCTYPE html><html><body><h1>403 Forbidden</h1></body></html>',
-      );
+      const error = new Error('<!DOCTYPE html><html><body><h1>403 Forbidden</h1></body></html>');
       const result = parseGeminiError(error);
       expect(result).not.toBeNull();
       expect(result!.category).toBe('proxy');
@@ -199,14 +193,18 @@ describe('parseGeminiError', () => {
     });
 
     it('detects <html> tag without doctype', () => {
-      const error = new Error('<html><head><title>Error</title></head><body>Bad Gateway</body></html>');
+      const error = new Error(
+        '<html><head><title>Error</title></head><body>Bad Gateway</body></html>',
+      );
       const result = parseGeminiError(error);
       expect(result).not.toBeNull();
       expect(result!.category).toBe('proxy');
     });
 
     it('detects text/html content type indication', () => {
-      const error = { message: 'Unexpected token < in JSON at position 0. Response content-type: text/html' };
+      const error = {
+        message: 'Unexpected token < in JSON at position 0. Response content-type: text/html',
+      };
       const result = parseGeminiError(error);
       expect(result).not.toBeNull();
       expect(result!.category).toBe('proxy');

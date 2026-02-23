@@ -111,7 +111,11 @@ export class ConfigPipeline {
       if (thinkingConfig && typeof thinkingConfig === 'object') {
         const tc = thinkingConfig as Record<string, unknown>;
         // Only include if at least one field is set
-        if (tc.thinkingBudget !== undefined || tc.thinkingLevel !== undefined || tc.includeThoughts !== undefined) {
+        if (
+          tc.thinkingBudget !== undefined ||
+          tc.thinkingLevel !== undefined ||
+          tc.includeThoughts !== undefined
+        ) {
           opts.thinkingConfig = thinkingConfig;
         }
       }

@@ -127,8 +127,7 @@ export function validateConfig(): ConfigIssue[] {
     });
   }
   if (provider === 'gemini' && geminiAuthMode === 'bearer') {
-    const hasBearerToken =
-      !!process.env.GEMINI_BEARER_TOKEN || !!apiKey;
+    const hasBearerToken = !!process.env.GEMINI_BEARER_TOKEN || !!apiKey;
     if (!hasBearerToken) {
       issues.push({
         key: 'geminiAuthMode',
