@@ -794,8 +794,17 @@ configCmd
   .description('Set a configuration value')
   .action((key: string, value: string) => {
     try {
-      config.set(key as any, value);
-      console.log(chalk.green(`${figures.tick} Config "${key}" → "${value}"`));
+      // Coerce CLI strings to native types so JSON Schema validation passes.
+      // JSON.parse handles booleans, numbers, arrays, and objects natively.
+      let coerced: unknown;
+      try {
+        coerced = JSON.parse(value);
+      } catch {
+        coerced = value;
+      }
+
+      config.set(key as any, coerced as any);
+      console.log(chalk.green(`${figures.tick} Config "${key}" → ${JSON.stringify(coerced)}`));
     } catch (error: unknown) {
       const msg = error instanceof Error ? error.message : String(error);
       console.error(chalk.red(`${figures.cross} ${msg}`));
