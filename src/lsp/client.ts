@@ -30,13 +30,6 @@ interface JsonRpcNotification {
   params?: unknown;
 }
 
-interface JsonRpcResponse {
-  jsonrpc: '2.0';
-  id: number;
-  result?: unknown;
-  error?: { code: number; message: string; data?: unknown };
-}
-
 // ── LSP types (minimal subset) ──────────────────────────────────────────────
 
 export interface Position {
@@ -63,7 +56,10 @@ export interface Diagnostic {
 }
 
 export interface Hover {
-  contents: string | { kind: string; value: string } | Array<string | { kind: string; value: string }>;
+  contents:
+    | string
+    | { kind: string; value: string }
+    | Array<string | { kind: string; value: string }>;
   range?: Range;
 }
 
@@ -81,7 +77,10 @@ export const SEVERITY_LABELS: Record<number, string> = {
 export class LspClient {
   private process: ChildProcess | null = null;
   private nextId = 1;
-  private pending = new Map<number, { resolve: (v: unknown) => void; reject: (e: Error) => void }>();
+  private pending = new Map<
+    number,
+    { resolve: (v: unknown) => void; reject: (e: Error) => void }
+  >();
   private buffer = '';
   private initialized = false;
   private config: LanguageServerConfig;
@@ -130,7 +129,7 @@ export class LspClient {
     });
 
     // Initialize handshake
-    const initResult = await this.request('initialize', {
+    await this.request('initialize', {
       processId: process.pid,
       rootUri: this.config.rootUri,
       capabilities: {
@@ -240,7 +239,11 @@ export class LspClient {
   /**
    * Find all references to a symbol at a position.
    */
-  async references(uri: string, position: Position, includeDeclaration = true): Promise<Location[]> {
+  async references(
+    uri: string,
+    position: Position,
+    includeDeclaration = true,
+  ): Promise<Location[]> {
     const result = await this.request('textDocument/references', {
       textDocument: { uri },
       position,
@@ -357,7 +360,9 @@ export class LspClient {
     // Server notification (e.g., diagnostics push)
     if (msg.method === 'textDocument/publishDiagnostics') {
       // Could store and surface these, but for now just log
-      logger.debug(`LSP diagnostics: ${msg.params?.uri} — ${msg.params?.diagnostics?.length ?? 0} issues`);
+      logger.debug(
+        `LSP diagnostics: ${msg.params?.uri} — ${msg.params?.diagnostics?.length ?? 0} issues`,
+      );
     }
   }
 

@@ -10,11 +10,7 @@ import * as fs from 'fs/promises';
 import * as path from 'path';
 import type { Tool } from '../types/tools.js';
 import type { AgentProfile } from '../core/agent-profiles.js';
-import {
-  generatePlanId,
-  buildPlanFilePath,
-  type PlanSessionRef,
-} from '../core/plan-session.js';
+import { generatePlanId, buildPlanFilePath, type PlanSessionRef } from '../core/plan-session.js';
 import { generatePlanFileStub, buildPlanEnterResponse } from '../core/plan-prompts.js';
 import { logger } from '../core/logger.js';
 

@@ -272,7 +272,7 @@ describe('Acceptance criteria', () => {
   it('AC4: malformed commands do not crash', () => {
     expect(() => extractAllCommandsSync('')).not.toThrow();
     expect(() => extractAllCommandsSync('echo "unterminated')).not.toThrow();
-    expect(() => extractAllCommandsSync("echo 'mixed \"quotes")).not.toThrow();
+    expect(() => extractAllCommandsSync('echo \'mixed "quotes')).not.toThrow();
     expect(() => extractAllCommandsSync('$(((nested))))')).not.toThrow();
     expect(() => extractAllCommandsSync('&& || ;; ||')).not.toThrow();
   });

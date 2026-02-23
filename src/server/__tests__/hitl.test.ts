@@ -1,7 +1,7 @@
 /**
  * S49 — HITL manager tests.
  */
-import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { describe, it, expect, beforeEach } from 'vitest';
 import { HitlManager } from '../hitl.js';
 import { SSEChannel } from '../sse.js';
 

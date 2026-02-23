@@ -4,17 +4,13 @@
  * Tests plan_enter, plan_exit, and plan_advance tool behavior
  * including profile switching, file creation, and phase progression.
  */
-import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import * as fs from 'fs/promises';
 import * as path from 'path';
 import { PlanEnterTool } from '../plan-enter.js';
 import { PlanExitTool } from '../plan-exit.js';
 import { PlanAdvanceTool } from '../plan-advance.js';
-import {
-  BUILD_PROFILE,
-  PLAN_PROFILE,
-  type AgentProfile,
-} from '../../core/agent-profiles.js';
+import { BUILD_PROFILE, PLAN_PROFILE, type AgentProfile } from '../../core/agent-profiles.js';
 import type { PlanSession } from '../../core/plan-session.js';
 
 // Use a temp dir for plan files

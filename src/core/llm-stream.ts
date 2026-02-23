@@ -23,6 +23,7 @@ import { ProviderTransform } from '../providers/transform.js';
 import type { LLMHooks } from '../hooks/llm-hooks.js';
 import { ConfigPipeline } from './config-pipeline.js';
 import { session } from './session.js';
+import { parseGeminiError, formatGeminiError } from '../providers/ai-sdk/gemini-errors.js';
 
 // ── Types ─────────────────────────────────────────────────────────────────────
 
@@ -83,9 +84,15 @@ const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
 
 /**
  * Returns true for transient API errors that are safe to retry.
+ * Checks Gemini-specific error structure first, then falls back to generic HTTP status codes.
  * Exported for unit testing.
  */
 export function isRetryable(error: any): boolean {
+  // Check Gemini-specific error classification first
+  const geminiError = parseGeminiError(error);
+  if (geminiError) return geminiError.retryable;
+
+  // Generic fallback
   const retryableStatus = [429, 500, 502, 503, 529];
   return retryableStatus.includes(error?.status) || error?.code === 'ECONNRESET';
 }
@@ -101,11 +108,19 @@ export async function withRetry<T>(fn: () => Promise<T>, maxRetries = 3): Promis
     try {
       return await fn();
     } catch (error: any) {
-      if (!isRetryable(error)) throw error;
+      if (!isRetryable(error)) {
+        // Log Gemini-specific error details for non-retryable errors
+        const geminiErr = parseGeminiError(error);
+        if (geminiErr) {
+          logger.error(`Gemini error (${geminiErr.category}): ${geminiErr.message}`);
+        }
+        throw error;
+      }
       lastError = error;
       const delay = Math.min(1000 * 2 ** attempt, 10_000);
+      const detail = formatGeminiError(error) || (error?.status ?? error?.code);
       logger.warn(
-        `LLM call failed (attempt ${attempt + 1}/${maxRetries}), retrying in ${delay}ms — error: ${error?.status ?? error?.code}`,
+        `LLM call failed (attempt ${attempt + 1}/${maxRetries}), retrying in ${delay}ms — ${detail}`,
       );
       await sleep(delay);
     }
@@ -312,7 +327,18 @@ async function prepareCall(input: CallInput) {
     model: ConfigPipeline.getModelOverrides(modelId),
   });
 
-  return { model, system, llmOptions, providerId, modelId };
+  // Resolve provider-specific options (Gemini safety, thinking, etc.)
+  // Uses `any` to satisfy the AI SDK's JSONObject constraint — the actual
+  // values are valid JSON structures from the config store.
+  let providerOptions: any;
+  if (providerId === 'google.generative-ai' || providerId === 'google') {
+    const geminiOpts = ConfigPipeline.getGeminiProviderOptions();
+    if (geminiOpts) {
+      providerOptions = { google: geminiOpts };
+    }
+  }
+
+  return { model, system, llmOptions, providerId, modelId, providerOptions };
 }
 
 // ── Public API ─────────────────────────────────────────────────────────────────
@@ -325,7 +351,7 @@ export const LLMStream = {
    * is not needed.  The agent's normal streaming chat path uses stream() below.
    */
   async generate(input: CallInput): Promise<GenerateResult> {
-    const { model, system, llmOptions, providerId, modelId } = await prepareCall(input);
+    const { model, system, llmOptions, providerId, modelId, providerOptions } = await prepareCall(input);
 
     // LiteLLM proxy compat: inject _noop when proxy detected, no tools registered,
     // but prior tool history exists — otherwise the proxy rejects the request.
@@ -367,6 +393,7 @@ export const LLMStream = {
         ...(llmOptions.maxOutputTokens !== undefined && {
           maxOutputTokens: llmOptions.maxOutputTokens,
         }),
+        ...(providerOptions && { providerOptions }),
       }),
     );
 
@@ -435,7 +462,7 @@ export const LLMStream = {
    * Fires input.onMaxStepsReached if maxSteps or a loop is detected.
    */
   async *stream(input: StreamInput): AsyncIterable<string> {
-    const { model, system, llmOptions, providerId, modelId } = await prepareCall(input);
+    const { model, system, llmOptions, providerId, modelId, providerOptions } = await prepareCall(input);
 
     // LiteLLM proxy compat: same as generate() — inject _noop when needed.
     let resolvedTools = input.tools;
@@ -475,6 +502,7 @@ export const LLMStream = {
       ...(llmOptions.maxOutputTokens !== undefined && {
         maxOutputTokens: llmOptions.maxOutputTokens,
       }),
+      ...(providerOptions && { providerOptions }),
     });
 
     for await (const part of result.fullStream) {

@@ -63,7 +63,9 @@ export class PlanExitTool implements Tool {
     const completedSession = { ...session };
     this.options.planSessionRef.current = null;
 
-    logger.info(`PlanExitTool: completed plan "${completedSession.title}" — switching to build mode`);
+    logger.info(
+      `PlanExitTool: completed plan "${completedSession.title}" — switching to build mode`,
+    );
 
     const lines = [
       `Plan complete: "${completedSession.title}"`,
@@ -77,7 +79,8 @@ export class PlanExitTool implements Tool {
 
     if (planContent) {
       // Include a truncated preview
-      const preview = planContent.length > 2000 ? planContent.slice(0, 2000) + '\n\n[...truncated]' : planContent;
+      const preview =
+        planContent.length > 2000 ? planContent.slice(0, 2000) + '\n\n[...truncated]' : planContent;
       lines.push('', '--- Plan Content ---', preview);
     }
 

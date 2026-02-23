@@ -3,7 +3,7 @@
  *
  * Tests the Hono REST API using the app.fetch() local mode pattern.
  */
-import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import { describe, it, expect, vi } from 'vitest';
 import { createRoutes, type RouteContext } from '../routes.js';
 import { SSEChannel } from '../sse.js';
 import { HitlManager } from '../hitl.js';
@@ -94,7 +94,7 @@ describe('Sessions CRUD', () => {
 
   it('POST /api/sessions with empty body uses defaults', async () => {
     const { app, store } = createTestApp();
-    const { status, body } = await fetchJSON(app, '/api/sessions', {
+    const { status } = await fetchJSON(app, '/api/sessions', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: '{}',
@@ -137,7 +137,7 @@ describe('Sessions CRUD', () => {
     const { app, store } = createTestApp();
     store.create({ id: 'test-del', title: 'Delete Me', agentName: 'build' });
 
-    const { status, body } = await fetchJSON(app, '/api/sessions/test-del', {
+    const { status } = await fetchJSON(app, '/api/sessions/test-del', {
       method: 'DELETE',
     });
     expect(status).toBe(200);

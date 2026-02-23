@@ -1,8 +1,7 @@
 /**
  * S51 — Language server detector tests.
  */
-import { describe, it, expect, vi, beforeEach } from 'vitest';
-import * as path from 'path';
+import { describe, it, expect } from 'vitest';
 import { getDetectionRules } from '../detector.js';
 
 describe('Language Server Detector', () => {

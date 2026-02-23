@@ -17,13 +17,7 @@ import type { Tool } from '../types/tools.js';
 import { AgentCoreV2 } from '../core/agent.js';
 import type { ProjectContext } from '../types/agent.js';
 import { logger } from '../core/logger.js';
-import {
-  BUILT_IN_PROFILES,
-  EXPLORE_PROFILE,
-  GENERAL_PROFILE,
-  isToolAllowed,
-  type AgentProfile,
-} from '../core/agent-profiles.js';
+import { BUILT_IN_PROFILES, isToolAllowed, type AgentProfile } from '../core/agent-profiles.js';
 import type { SessionStore } from '../core/session-store.js';
 
 /** Maximum concurrent sub-agents per parent turn. */

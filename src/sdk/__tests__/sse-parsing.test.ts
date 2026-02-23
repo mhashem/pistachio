@@ -3,7 +3,7 @@
  *
  * Tests the SDK's SSE event stream parsing logic.
  */
-import { describe, it, expect, vi } from 'vitest';
+import { describe, it, expect } from 'vitest';
 import { PistachioClient } from '../client.js';
 import type { ParsedSSEEvent } from '../types.js';
 
@@ -59,7 +59,7 @@ describe('SSE parsing', () => {
   it('parses multiple events in one chunk', async () => {
     const client = clientWithSSE(
       'event: message.text\ndata: {"text":"hello"}\n\n' +
-      'event: message.text\ndata: {"text":"world"}\n\n',
+        'event: message.text\ndata: {"text":"world"}\n\n',
     );
     const events = await collectEvents(client.streamEvents('s'));
 
@@ -69,10 +69,7 @@ describe('SSE parsing', () => {
   });
 
   it('handles events split across chunks', async () => {
-    const client = clientWithSSE(
-      'event: message.text\n',
-      'data: {"text":"split"}\n\n',
-    );
+    const client = clientWithSSE('event: message.text\n', 'data: {"text":"split"}\n\n');
     const events = await collectEvents(client.streamEvents('s'));
 
     expect(events).toHaveLength(1);
@@ -81,9 +78,7 @@ describe('SSE parsing', () => {
 
   it('skips heartbeat comments', async () => {
     const client = clientWithSSE(
-      ': heartbeat\n\n' +
-      'event: message.text\ndata: {"text":"real"}\n\n' +
-      ': heartbeat\n\n',
+      ': heartbeat\n\n' + 'event: message.text\ndata: {"text":"real"}\n\n' + ': heartbeat\n\n',
     );
     const events = await collectEvents(client.streamEvents('s'));
 
@@ -117,8 +112,8 @@ describe('SSE parsing', () => {
   it('handles different event types', async () => {
     const client = clientWithSSE(
       'event: session.status\ndata: {"status":"connected"}\n\n' +
-      'event: hitl.request\ndata: {"id":"h1","toolName":"bash"}\n\n' +
-      'event: message.done\ndata: {"ok":true}\n\n',
+        'event: hitl.request\ndata: {"id":"h1","toolName":"bash"}\n\n' +
+        'event: message.done\ndata: {"ok":true}\n\n',
     );
     const events = await collectEvents(client.streamEvents('s'));
 
@@ -134,7 +129,8 @@ describe('SSE parsing', () => {
     });
 
     await expect(async () => {
-      for await (const _ of client.streamEvents('bad-id')) {
+      for await (const event of client.streamEvents('bad-id')) {
+        void event;
         // should throw before yielding
       }
     }).rejects.toThrow('SSE connection failed');
@@ -146,7 +142,8 @@ describe('SSE parsing', () => {
     });
 
     await expect(async () => {
-      for await (const _ of client.streamEvents('no-body')) {
+      for await (const event of client.streamEvents('no-body')) {
+        void event;
         // should throw
       }
     }).rejects.toThrow('No response body');

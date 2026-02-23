@@ -37,6 +37,7 @@ export function createModel(options: ModelFactoryOptions): LanguageModel {
       return createGeminiModel({
         apiKey,
         model,
+        authMode: options.geminiOptions?.authMode,
         ...options.geminiOptions,
       });
 
@@ -57,3 +58,5 @@ export { createGeminiModel } from './gemini.js';
 export type { GeminiModelOptions } from './gemini.js';
 export { createMockModel } from './mock.js';
 export { createOllamaModel } from './ollama.js';
+export { parseGeminiError, formatGeminiError } from './gemini-errors.js';
+export type { ParsedGeminiError, GeminiErrorData } from './gemini-errors.js';

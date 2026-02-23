@@ -19,7 +19,13 @@ import { streamSSE } from 'hono/streaming';
 import type { SessionStore } from '../core/session-store.js';
 import type { SSEChannel } from './sse.js';
 import type { HitlManager } from './hitl.js';
-import type { ApiResponse, CreateSessionRequest, SendMessageRequest, SessionInfo, HitlResponse } from './types.js';
+import type {
+  ApiResponse,
+  CreateSessionRequest,
+  SendMessageRequest,
+  SessionInfo,
+  HitlResponse,
+} from './types.js';
 
 export interface RouteContext {
   sessionStore: SessionStore;
@@ -51,7 +57,9 @@ export function createRoutes(ctx: RouteContext): Hono {
 
   app.post('/api/sessions', async (c) => {
     try {
-      const body: CreateSessionRequest = await c.req.json<CreateSessionRequest>().catch(() => ({ title: undefined, agentName: undefined }));
+      const body: CreateSessionRequest = await c.req
+        .json<CreateSessionRequest>()
+        .catch(() => ({ title: undefined, agentName: undefined }));
       const id = `sess-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
       ctx.sessionStore.create({
         id,
@@ -60,10 +68,13 @@ export function createRoutes(ctx: RouteContext): Hono {
       });
 
       const session = ctx.sessionStore.get(id);
-      return c.json<ApiResponse<SessionInfo>>({
-        ok: true,
-        data: session ? mapSession(session) : undefined,
-      }, 201);
+      return c.json<ApiResponse<SessionInfo>>(
+        {
+          ok: true,
+          data: session ? mapSession(session) : undefined,
+        },
+        201,
+      );
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : String(err);
       return c.json<ApiResponse>({ ok: false, error: msg }, 500);
@@ -210,7 +221,10 @@ export function createRoutes(ctx: RouteContext): Hono {
       }
       const resolved = manager.resolve(body.hitlId, body.approved);
       if (!resolved) {
-        return c.json<ApiResponse>({ ok: false, error: 'HITL request not found or already resolved' }, 404);
+        return c.json<ApiResponse>(
+          { ok: false, error: 'HITL request not found or already resolved' },
+          404,
+        );
       }
       return c.json<ApiResponse>({ ok: true });
     } catch (err: unknown) {

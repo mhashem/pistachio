@@ -83,7 +83,11 @@ describe('SubagentTool', () => {
   it('passes prompt directly to subAgent.chat', async () => {
     const promptText = 'Summarise all TypeScript interfaces in src/types/';
     const tool = createTool();
-    await tool.execute({ subagent_type: 'general', description: 'analyse types', prompt: promptText });
+    await tool.execute({
+      subagent_type: 'general',
+      description: 'analyse types',
+      prompt: promptText,
+    });
     expect(state.chatFn).toHaveBeenCalledWith(promptText);
   });
 
@@ -99,8 +103,13 @@ describe('SubagentTool', () => {
 describe('Agent profiles', () => {
   it('explore type should only get read-only tools', async () => {
     const parentTools = makeTools([
-      'read_file', 'write_file', 'search_files', 'list_directory',
-      'run_shell_command', 'edit_file', 'task_agent',
+      'read_file',
+      'write_file',
+      'search_files',
+      'list_directory',
+      'run_shell_command',
+      'edit_file',
+      'task_agent',
     ]);
     const tool = new SubagentTool(mockModel, { getTools: () => parentTools });
     await tool.execute({ subagent_type: 'explore', description: 'explore', prompt: 'look around' });
@@ -117,7 +126,11 @@ describe('Agent profiles', () => {
   it('general type should get broad tools minus task_agent', async () => {
     const parentTools = makeTools(['read_file', 'write_file', 'run_shell_command', 'task_agent']);
     const tool = new SubagentTool(mockModel, { getTools: () => parentTools });
-    await tool.execute({ subagent_type: 'general', description: 'build', prompt: 'implement feature' });
+    await tool.execute({
+      subagent_type: 'general',
+      description: 'build',
+      prompt: 'implement feature',
+    });
 
     expect(state.capturedTools).toHaveProperty('read_file');
     expect(state.capturedTools).toHaveProperty('write_file');
@@ -158,7 +171,11 @@ describe('Lazy tool getter', () => {
     // Populate ref after construction — simulates cli.ts Object.assign pattern
     Object.assign(lateToolsRef, makeTools(['read_file']));
 
-    await tool.execute({ subagent_type: 'general', description: 'lazy test', prompt: 'check lazy loading' });
+    await tool.execute({
+      subagent_type: 'general',
+      description: 'lazy test',
+      prompt: 'check lazy loading',
+    });
     expect(getToolsFn).toHaveBeenCalledOnce();
     expect(state.capturedTools).toHaveProperty('read_file');
   });

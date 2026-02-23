@@ -18,15 +18,10 @@
  *   // → { temperature: 0.1, topP: 0.9 }  (precise overrides anthropic default of 1.0)
  */
 import { config } from './config.js';
+import type { LLMOptions } from '../providers/transform.js';
 
-// ── Types ──────────────────────────────────────────────────────────────────────
-
-export interface LLMOptions {
-  temperature?: number;
-  topP?: number;
-  topK?: number;
-  maxOutputTokens?: number;
-}
+// Re-export for downstream consumers
+export type { LLMOptions };
 
 export interface ConfigLayers {
   /** Provider defaults from ProviderTransform.options(). */
@@ -96,5 +91,39 @@ export class ConfigPipeline {
    */
   static getVariant(variantName: string): LLMOptions {
     return BUILT_IN_VARIANTS[variantName] ?? {};
+  }
+
+  /**
+   * Load Gemini-specific provider options from config.
+   * Returns a `providerOptions.google` block suitable for generateText/streamText.
+   * Returns `undefined` if no Gemini-specific options are configured.
+   */
+  static getGeminiProviderOptions(): Record<string, unknown> | undefined {
+    try {
+      const opts: Record<string, unknown> = {};
+
+      const safetySettings = config.get('geminiSafetySettings');
+      if (Array.isArray(safetySettings) && safetySettings.length > 0) {
+        opts.safetySettings = safetySettings;
+      }
+
+      const thinkingConfig = config.get('geminiThinkingConfig');
+      if (thinkingConfig && typeof thinkingConfig === 'object') {
+        const tc = thinkingConfig as Record<string, unknown>;
+        // Only include if at least one field is set
+        if (tc.thinkingBudget !== undefined || tc.thinkingLevel !== undefined || tc.includeThoughts !== undefined) {
+          opts.thinkingConfig = thinkingConfig;
+        }
+      }
+
+      const structuredOutputs = config.get('geminiStructuredOutputs');
+      if (structuredOutputs === false) {
+        opts.structuredOutputs = false;
+      }
+
+      return Object.keys(opts).length > 0 ? opts : undefined;
+    } catch {
+      return undefined;
+    }
   }
 }
