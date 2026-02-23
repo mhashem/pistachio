@@ -176,10 +176,9 @@ const startChat = async (options: ChatOptions) => {
     let apiKey: string | undefined;
     if (providerName !== 'mock') {
       const envKeys = ENV_KEY_MAP[providerName as string] ?? [];
-      apiKey = config.get('apiKey') || envKeys.reduce<string | undefined>(
-        (found, key) => found || process.env[key],
-        undefined,
-      );
+      apiKey =
+        config.get('apiKey') ||
+        envKeys.reduce<string | undefined>((found, key) => found || process.env[key], undefined);
       if (!apiKey) {
         console.error(chalk.red(`${figures.cross} API key not set for "${providerName}".`));
         console.log(chalk.dim('  Run: pistachio config set apiKey <your-key>'));

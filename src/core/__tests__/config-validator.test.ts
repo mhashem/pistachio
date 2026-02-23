@@ -168,9 +168,7 @@ describe('validateConfig', () => {
     mockStore.set('geminiAuthMode', 'bearer');
     mockStore.set('apiKey', 'some-token');
     const issues = validateConfig();
-    const authErrors = issues.filter(
-      (i) => i.key === 'geminiAuthMode' && i.level === 'error',
-    );
+    const authErrors = issues.filter((i) => i.key === 'geminiAuthMode' && i.level === 'error');
     expect(authErrors).toHaveLength(0);
   });
 
@@ -179,9 +177,7 @@ describe('validateConfig', () => {
     mockStore.set('apiKey', undefined);
     delete process.env.GEMINI_BEARER_TOKEN;
     const issues = validateConfig();
-    const authWarnings = issues.filter(
-      (i) => i.key === 'geminiAuthMode' && i.level === 'warning',
-    );
+    const authWarnings = issues.filter((i) => i.key === 'geminiAuthMode' && i.level === 'warning');
     expect(authWarnings).toHaveLength(1);
     expect(authWarnings[0].message).toContain('no token found');
   });
@@ -191,9 +187,7 @@ describe('validateConfig', () => {
     mockStore.set('apiKey', undefined);
     process.env.GEMINI_BEARER_TOKEN = 'my-token';
     const issues = validateConfig();
-    const authWarnings = issues.filter(
-      (i) => i.key === 'geminiAuthMode' && i.level === 'warning',
-    );
+    const authWarnings = issues.filter((i) => i.key === 'geminiAuthMode' && i.level === 'warning');
     expect(authWarnings).toHaveLength(0);
     delete process.env.GEMINI_BEARER_TOKEN;
   });

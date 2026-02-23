@@ -72,7 +72,8 @@ export function parseGeminiError(error: unknown): ParsedGeminiError | null {
     // Case 3: HTML error page from proxy (Apigee, nginx, CloudFlare, etc.)
     if (isHtmlError(message)) {
       return {
-        message: 'Proxy returned an HTML error page instead of JSON. Check your GEMINI_HOST endpoint, authentication, and network configuration.',
+        message:
+          'Proxy returned an HTML error page instead of JSON. Check your GEMINI_HOST endpoint, authentication, and network configuration.',
         category: 'proxy',
         retryable: false,
       };

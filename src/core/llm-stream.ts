@@ -351,7 +351,8 @@ export const LLMStream = {
    * is not needed.  The agent's normal streaming chat path uses stream() below.
    */
   async generate(input: CallInput): Promise<GenerateResult> {
-    const { model, system, llmOptions, providerId, modelId, providerOptions } = await prepareCall(input);
+    const { model, system, llmOptions, providerId, modelId, providerOptions } =
+      await prepareCall(input);
 
     // LiteLLM proxy compat: inject _noop when proxy detected, no tools registered,
     // but prior tool history exists — otherwise the proxy rejects the request.
@@ -462,7 +463,8 @@ export const LLMStream = {
    * Fires input.onMaxStepsReached if maxSteps or a loop is detected.
    */
   async *stream(input: StreamInput): AsyncIterable<string> {
-    const { model, system, llmOptions, providerId, modelId, providerOptions } = await prepareCall(input);
+    const { model, system, llmOptions, providerId, modelId, providerOptions } =
+      await prepareCall(input);
 
     // LiteLLM proxy compat: same as generate() — inject _noop when needed.
     let resolvedTools = input.tools;
