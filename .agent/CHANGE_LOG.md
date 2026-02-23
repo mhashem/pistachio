@@ -2,6 +2,433 @@
 
 ---
 
+## v0.2.13 — Sprint 51: LSP Integration
+
+**Date:** 2026-02-23
+
+### Summary
+
+Introduces **LSP Integration** — a Language Server Protocol client that connects Pistachio to language servers for real-time code intelligence. `LspClient` in `src/lsp/client.ts` implements JSON-RPC 2.0 over stdio for communication with any LSP-compliant server. `LspDetector` in `src/lsp/detector.ts` auto-detects and launches language servers for TypeScript, Go, Rust, and Python based on workspace file extensions. Four new tools — `lsp_diagnostics`, `lsp_hover`, `lsp_definition`, and `lsp_references` — expose LSP capabilities to the agent, enabling automatic error detection after edits, inline documentation lookup, go-to-definition navigation, and find-all-references queries.
+
+### What changed
+
+| Area | Change |
+|------|--------|
+| **`src/lsp/client.ts`** | NEW — `LspClient` class: JSON-RPC 2.0 over stdio, initialize/shutdown lifecycle, request/notification/response handling, pending request tracking with timeouts |
+| **`src/lsp/detector.ts`** | NEW — `LspDetector`: auto-detects TS (`typescript-language-server`), Go (`gopls`), Rust (`rust-analyzer`), Python (`pylsp`) based on workspace file extensions; launches and manages server processes |
+| **`src/lsp/index.ts`** | NEW — Barrel export for LSP module: `LspClient`, `LspDetector`, and related types |
+| **`src/tools/lsp-tools.ts`** | NEW — `lsp_diagnostics`, `lsp_hover`, `lsp_definition`, `lsp_references` tools wrapping LspClient methods for agent use |
+
+### Design decisions
+
+| Decision | Reasoning |
+|----------|-----------|
+| JSON-RPC 2.0 over stdio | Standard LSP transport; works with all language servers without network configuration |
+| Auto-detection by file extension | Zero-config experience; agent automatically gets LSP capabilities for supported languages |
+| Four focused tools | Each tool maps to a single LSP method, keeping tool descriptions clear and reducing LLM confusion vs one monolithic LSP tool |
+| Graceful degradation | If no language server is installed, tools return descriptive errors rather than crashing; agent can continue without LSP |
+
+### New tests
+
+| File | Tests |
+|------|-------|
+| `src/lsp/__tests__/detector.test.ts` | 6 tests — auto-detection for TS/Go/Rust/Python, no-match fallback, multiple language handling |
+| `src/lsp/__tests__/client.test.ts` | 4 tests — JSON-RPC request/response, notification sending, initialize handshake, shutdown lifecycle |
+| `src/tools/__tests__/lsp-tools.test.ts` | 16 tests — lsp_diagnostics, lsp_hover, lsp_definition, lsp_references (4 each: success, no server, error handling, argument validation) |
+
+**Test count: 26 new tests · Total: 799**
+
+### Files created
+
+- `src/lsp/client.ts`
+- `src/lsp/detector.ts`
+- `src/lsp/index.ts`
+- `src/tools/lsp-tools.ts`
+
+### Files modified
+
+- `src/cli.ts`
+
+---
+
+## v0.2.12 — Sprint 50: Client SDK + JSON API
+
+**Date:** 2026-02-23
+
+### Summary
+
+Introduces the **Pistachio Client SDK** — a TypeScript client library for interacting with the Pistachio server API. The `PistachioClient` class in `src/sdk/client.ts` provides a typed interface for session management, message streaming via SSE, and error handling. `SessionsAPI` encapsulates session CRUD operations, SSE stream parsing handles real-time event deserialization, and `PistachioError` provides structured error types. A `localMode` option supports custom `fetch` implementations for in-process testing without a running server.
+
+### What changed
+
+| Area | Change |
+|------|--------|
+| **`src/sdk/types.ts`** | NEW — TypeScript types for SDK configuration, session payloads, message request/response shapes, SSE event types, and error codes |
+| **`src/sdk/client.ts`** | NEW — `PistachioClient` class: session CRUD via `SessionsAPI`, SSE stream parsing for real-time agent output, `PistachioError` structured errors, local mode via custom `fetch` |
+| **`src/sdk/index.ts`** | NEW — Public barrel export for SDK: `PistachioClient`, `SessionsAPI`, `PistachioError`, and all SDK types |
+
+### Design decisions
+
+| Decision | Reasoning |
+|----------|-----------|
+| `PistachioClient` class | Single entry point for all SDK operations; mirrors `PistachioServer` pattern from Sprint 49 |
+| `SessionsAPI` wrapper | Encapsulates session CRUD behind a typed API; keeps client class focused on lifecycle and configuration |
+| SSE stream parsing | Client-side deserialization of Server-Sent Events for real-time streaming; pairs with `src/server/sse.ts` from Sprint 49 |
+| `PistachioError` | Structured error type with error codes enables programmatic error handling in consuming applications |
+| Local mode via custom fetch | Allows in-process testing and embedding without running a separate HTTP server; reduces integration test complexity |
+
+### New tests
+
+| File | Tests |
+|------|-------|
+| `src/sdk/__tests__/client.test.ts` | 18 tests — PistachioClient initialization, SessionsAPI CRUD, error handling, local mode, custom fetch |
+| `src/sdk/__tests__/sse.test.ts` | 10 tests — SSE event parsing, stream deserialization, reconnection, heartbeat handling, malformed events |
+
+**Test count: 28 new tests · Total: 773**
+
+### Files created
+
+- `src/sdk/types.ts`
+- `src/sdk/client.ts`
+- `src/sdk/index.ts`
+
+### Files modified
+
+- `src/cli.ts`
+
+---
+
+## v0.2.11 — Sprint 49: Server Mode
+
+**Date:** 2026-02-23
+
+### Summary
+
+Introduces **Server Mode** — a REST API for running Pistachio as an HTTP server. A new `pistachio serve` command starts a Hono-based HTTP server exposing session CRUD endpoints, SSE (Server-Sent Events) streaming for real-time agent output, and HITL (Human-in-the-Loop) approval/denial over the API. The `PistachioServer` class in `src/server/index.ts` orchestrates the server lifecycle. Built on `hono` and `@hono/node-server` for lightweight, standards-compliant HTTP handling.
+
+### What changed
+
+| Area | Change |
+|------|--------|
+| **`src/server/types.ts`** | NEW — TypeScript types for server request/response payloads, session state, SSE event shapes, and HITL request/response structures |
+| **`src/server/sse.ts`** | NEW — SSE streaming implementation: event formatting, connection management, heartbeat keep-alive, and client disconnect handling |
+| **`src/server/hitl.ts`** | NEW — HITL over API: pending approval queue, approve/deny endpoints, timeout handling for unanswered HITL requests |
+| **`src/server/routes.ts`** | NEW — Hono route definitions: session CRUD (`POST /sessions`, `GET /sessions`, `GET /sessions/:id`, `DELETE /sessions/:id`), message streaming (`POST /sessions/:id/messages`), HITL endpoints (`GET /sessions/:id/hitl`, `POST /sessions/:id/hitl/:requestId`) |
+| **`src/server/index.ts`** | NEW — `PistachioServer` class: server lifecycle management, Hono app initialization, route mounting, graceful shutdown |
+| **`src/cli.ts`** | Added `pistachio serve` command; version bumped to 0.2.11 |
+
+### Design decisions
+
+| Decision | Reasoning |
+|----------|-----------|
+| Hono framework | Lightweight, standards-compliant, excellent TypeScript support, minimal dependencies compared to Express |
+| SSE for streaming | Native browser support, simpler than WebSockets for unidirectional agent output, automatic reconnection semantics |
+| HITL over API | Enables non-CLI clients (web UIs, IDE extensions) to participate in tool approval workflows without terminal access |
+| Session CRUD via REST | Standard REST semantics make integration straightforward for any HTTP client; consistent with existing `SessionStore` from Sprint 45 |
+| `PistachioServer` class | Encapsulates the full server lifecycle (init, start, stop) in a single testable unit; mirrors `AgentCoreV2` pattern |
+
+### New tests
+
+| File | Tests |
+|------|-------|
+| `src/server/__tests__/sse.test.ts` | 7 tests — SSE event formatting, connection management, heartbeat, client disconnect handling |
+| `src/server/__tests__/hitl.test.ts` | 7 tests — HITL queue management, approve/deny flow, timeout handling, concurrent requests |
+| `src/server/__tests__/routes.test.ts` | 14 tests — session CRUD endpoints, message streaming, HITL endpoints, error handling, validation |
+
+**Test count: 28 new tests**
+
+### New dependencies
+
+- `hono` — HTTP framework
+- `@hono/node-server` — Node.js adapter for Hono
+
+### Files created
+
+- `src/server/types.ts`
+- `src/server/sse.ts`
+- `src/server/hitl.ts`
+- `src/server/routes.ts`
+- `src/server/index.ts`
+
+### Files modified
+
+- `src/cli.ts`
+
+---
+
+## v0.2.10 — Sprint 48: Enhanced Plan Mode v2
+
+**Date:** 2026-02-23
+
+### Summary
+
+Introduces **Enhanced Plan Mode v2** — a structured 5-phase planning workflow (Explore → Design → Synthesize → Write → Exit) with dedicated tools (`plan_enter`, `plan_exit`, `plan_advance`) and persistent plan files in `.agent/plans/`. Each phase injects phase-specific instructions via synthetic messages, guiding the agent through disciplined analysis before implementation. The `StatusBar` shows live phase progress (`[PLAN: Phase 2/5 — Design]`), and a `/plans` command lists previous plan files. The `PLAN_PROFILE` is updated to allow `write_file` (for plan files) alongside the three plan workflow tools.
+
+### What changed
+
+| Area | Change |
+|------|--------|
+| **`src/core/plan-session.ts`** | NEW — `PlanSession` type with phase tracking (1–5), plan ID generation (timestamp + random), slug generation from goal text, file path building for `.agent/plans/` |
+| **`src/core/plan-prompts.ts`** | NEW — Phase-specific prompt strings for each of the 5 phases, plan file stub generator (Context/Analysis/Approach/Steps/Risks sections), synthetic message builder for phase-specific injection, plan enter response formatter |
+| **`src/tools/plan-enter.ts`** | NEW — `PlanEnterTool` creates a `PlanSession`, generates a plan file in `.agent/plans/`, switches the active profile to `PLAN_PROFILE`, and returns a formatted plan entry response |
+| **`src/tools/plan-exit.ts`** | NEW — `PlanExitTool` reads the plan file, switches the active profile back to `BUILD_PROFILE`, and returns the plan summary for the agent to act on |
+| **`src/tools/plan-advance.ts`** | NEW — `PlanAdvanceTool` advances the plan phase (1→2→3→4→5) with phase-specific instructions injected at each transition |
+| **`src/core/agent-profiles.ts`** | `PLAN_PROFILE` updated to allow `write_file` (for plan files), `plan_enter`, `plan_exit`, and `plan_advance` tools |
+| **`src/ui/StatusBar.tsx`** | Shows plan phase info when a plan session is active: `[PLAN: Phase 2/5 — Design]` |
+| **`src/ui/App.tsx`** | Accepts `planSessionRef` prop; wires `/plans` command; enhanced synthetic message injection with phase-specific instructions; plan session cleanup on `/plan` toggle |
+| **`src/core/slash-commands.ts`** | Added `/plans` command to list previous plan files |
+| **`src/cli.ts`** | Version bumped to 0.2.10; wires plan tools (`plan_enter`, `plan_exit`, `plan_advance`); creates and passes `planSessionRef` to `App` |
+| **`src/core/__tests__/agent-profiles.test.ts`** | Updated for `PLAN_PROFILE` changes (write_file and plan tools now allowed) |
+
+### Design decisions
+
+| Decision | Reasoning |
+|----------|-----------|
+| 5-phase workflow (Explore → Design → Synthesize → Write → Exit) | Mirrors professional engineering design review process; prevents premature implementation by enforcing structured analysis before any plan writing |
+| Dedicated plan tools instead of slash commands | Tools integrate naturally into the agentic loop — the LLM can invoke `plan_advance` autonomously as it completes each phase, rather than requiring user intervention |
+| Plan files in `.agent/plans/` | Persistent artifacts that survive session boundaries; can be referenced in future sessions or shared with team members |
+| Phase-specific synthetic message injection | Each phase gets tailored instructions (e.g., "Explore: read files and gather context" vs "Design: propose architecture"); prevents the agent from skipping ahead |
+| `PLAN_PROFILE` allows `write_file` | Plan files need to be written during the planning workflow; restricted to plan file paths only by convention rather than enforcement |
+| Plan ID = timestamp + random slug | Ensures unique, chronologically sortable plan file names; slug derived from goal text for human readability |
+
+### New tests
+
+| File | Tests |
+|------|-------|
+| `src/core/__tests__/plan-session.test.ts` | 14 tests — PlanSession creation, phase tracking (1–5), plan ID/slug generation, file path building, phase name mapping |
+| `src/core/__tests__/plan-prompts.test.ts` | 15 tests — phase-specific prompt generation, plan file stub content, synthetic message building, plan enter response formatting |
+| `src/tools/__tests__/plan-tools.test.ts` | 13 tests — PlanEnterTool (session creation, file writing, profile switch), PlanExitTool (file reading, profile restore, summary), PlanAdvanceTool (phase advancement, boundary checks, instruction injection) |
+
+**Test count: 42 new tests, 717 total passing**
+
+### Files created
+
+- `src/core/plan-session.ts`
+- `src/core/plan-prompts.ts`
+- `src/tools/plan-enter.ts`
+- `src/tools/plan-exit.ts`
+- `src/tools/plan-advance.ts`
+- `src/core/__tests__/plan-session.test.ts`
+- `src/core/__tests__/plan-prompts.test.ts`
+- `src/tools/__tests__/plan-tools.test.ts`
+
+### Files modified
+
+- `src/core/agent-profiles.ts`
+- `src/ui/StatusBar.tsx`
+- `src/ui/App.tsx`
+- `src/core/slash-commands.ts`
+- `src/cli.ts`
+- `src/core/__tests__/agent-profiles.test.ts`
+
+---
+
+## v0.2.9 — Sprint 47: Tree-sitter Bash Safety
+
+**Date:** 2026-02-23
+
+### Summary
+
+Introduces **chain-aware bash command analysis** for the destructive pattern detection system. A new `bash-parser.ts` module splits compound shell commands (`;`, `&&`, `||`, `|` chains) into individual segments with full quote/escape awareness and optional tree-sitter-bash integration. The `detectDestructivePatternsChainAware()` function performs two-pass analysis (full-string + per-segment) to catch both cross-pipe patterns and individual destructive commands. `DestructiveMatch` is extended with `chainPosition`, `chainTotal`, and `nested` fields. Enhanced HITL warnings now display chain position and nested-command indicators. The AI SDK adapter switches from `detectDestructivePatterns` to `detectDestructivePatternsChainAware` for both HITL warnings and auto-checkpoint decisions.
+
+### What changed
+
+| Area | Change |
+|------|--------|
+| **`src/sandbox/bash-parser.ts`** | NEW — Chain-aware bash command parser. Regex-based splitter handles `;`, `&&`, `||`, `|` operators with quote/escape awareness (single/double quotes, backslash escapes). Extracts nested commands from `$(...)`, backticks, and subshells. Optional tree-sitter-bash integration with graceful degradation to regex when tree-sitter is unavailable |
+| **`src/sandbox/destructive-patterns.ts`** | New `detectDestructivePatternsChainAware()` function with two-pass analysis: pass 1 runs full-string detection (catches cross-pipe patterns like `curl | sh`), pass 2 runs per-segment detection on each chain element. `DestructiveMatch` type extended with `chainPosition`, `chainTotal`, and `nested` fields. `formatDestructiveWarning()` enhanced to display chain position info and nested-command indicators |
+| **`src/tools/ai-sdk-adapter.ts`** | Switched from `detectDestructivePatterns` to `detectDestructivePatternsChainAware` for both HITL warning injection and auto-checkpoint triggering |
+
+### Design decisions
+
+| Decision | Reasoning |
+|----------|-----------|
+| Two-pass analysis (full-string + per-segment) | Full-string pass catches cross-pipe patterns like `curl \| sh` that would be missed if only individual segments were analyzed; per-segment pass catches destructive commands hidden in chains |
+| Regex splitter as default, tree-sitter optional | Tree-sitter-bash provides the most accurate AST-based parsing but is a native dependency; regex splitter covers the vast majority of real-world cases and keeps the install lightweight |
+| Graceful degradation | If tree-sitter is unavailable (not installed, wrong platform), the parser falls back silently to the regex splitter with no user-facing error |
+| `chainPosition` / `chainTotal` / `nested` fields | Gives the HITL warning display precise context about where in a compound command the destructive pattern was found, helping users make informed approval decisions |
+| Quote/escape-aware splitting | Prevents false positives from splitting inside quoted strings (e.g., `echo "a && b"` should not split at `&&`) |
+
+### New tests
+
+| File | Tests |
+|------|-------|
+| `src/sandbox/__tests__/bash-parser.test.ts` | 36 tests — chain splitting (`;`, `&&`, `\|\|`, `\|`), quote awareness (single, double, backtick), escape handling, nested command extraction (`$(...)`, backticks, subshells), edge cases (empty input, single command, mixed operators) |
+| `src/sandbox/__tests__/chain-aware-detection.test.ts` | 13 tests — two-pass detection (full-string + per-segment), chain position tracking, nested command detection, cross-pipe pattern matching, `formatDestructiveWarning()` with chain info |
+
+**Test count: 49 new tests, 673 total passing**
+
+### Files created
+
+- `src/sandbox/bash-parser.ts`
+- `src/sandbox/__tests__/bash-parser.test.ts`
+- `src/sandbox/__tests__/chain-aware-detection.test.ts`
+
+### Files modified
+
+- `src/sandbox/destructive-patterns.ts`
+- `src/tools/ai-sdk-adapter.ts`
+
+---
+
+## v0.2.6 — Sprint 46: Sub-Agent Framework
+
+**Date:** 2026-02-23
+
+### Summary
+
+Introduces the **Sub-Agent Framework** — `SubagentTool` rewritten with profile-based agent types. `explore` sub-agents receive read-only tools only; `general` sub-agents receive all tools minus `task_agent`. Parallel execution is supported with a cap of 3 concurrent sub-agents. Child sessions are persisted in SQLite via a `parent_id` foreign key linking to the parent session. A depth limit of 1 prevents sub-agents from spawning further sub-agents. Graceful error handling wraps failures in descriptive messages so the parent agent can continue.
+
+### What changed
+
+| Area | Change |
+|------|--------|
+| **`src/tools/subagent.ts`** | Rewritten with `AgentProfile` integration. `SubagentTool` reads the requested agent type (`explore` / `general`), calls `filterToolsForProfile()` to build a restricted tool set, enforces the depth-limit-1 guard via a `parentDepth` check, and runs sub-agents via `AgentCoreV2`. Parallel execution capped at 3 concurrent invocations via a semaphore. Errors caught and returned as descriptive failure messages |
+| **`src/cli.ts`** | Version bumped to 1.5.0. `SubagentTool` wired with `sessionStore` and `parentSessionId` so every child session is persisted with the correct `parent_id` |
+| **`src/tools/__tests__/subagent.test.ts`** | Rewritten from 8 tests to 11 tests covering profile-based tool filtering, parallel concurrency limit, depth-limit enforcement, session persistence with `parent_id`, and graceful error handling |
+
+### Design decisions
+
+| Decision | Reasoning |
+|----------|-----------|
+| `explore` = read-only tools only | Matches the `EXPLORE_PROFILE` definition from Sprint 44 — sub-agents tasked with exploration cannot accidentally mutate state |
+| `general` = all tools minus `task_agent` | Prevents recursive sub-agent spawning beyond depth 1 by removing the spawning tool from the child's tool set |
+| Depth limit = 1 | Sub-agents cannot spawn further sub-agents; prevents unbounded recursion and cost explosion |
+| Parallel cap of 3 | Balances concurrency benefit against context window cost and rate-limit risk |
+| `parent_id` in SQLite | Uses the column reserved in Sprint 45; allows session trees to be queried and displayed in future sprints |
+| Graceful failure messages | Sub-agent errors return a structured string to the parent LLM rather than propagating exceptions; parent agent can decide how to proceed |
+
+### New tests
+
+| File | Tests |
+|------|-------|
+| `src/tools/__tests__/subagent.test.ts` | 11 tests — profile-based tool filtering (`explore` read-only, `general` minus task_agent), parallel concurrency limit (max 3), depth-limit-1 enforcement, child session `parent_id` persistence, graceful error handling |
+
+**Test count: 11 tests in subagent suite (rewritten from 8), 1248 total**
+
+### Files modified
+
+- `src/tools/subagent.ts`
+- `src/cli.ts`
+- `src/tools/__tests__/subagent.test.ts`
+
+---
+
+## v0.2.4 — Sprint 45: SQLite Session Persistence
+
+**Date:** 2026-02-23
+
+### Summary
+
+Introduces **SQLite-backed session persistence** via `better-sqlite3`. A new `SessionStore` class provides full CRUD for sessions and messages, using WAL mode and prepared statements for performance, with transaction batching for multi-message writes. Integrated into `AgentCoreV2` for automatic message persistence on every turn. Adds a `/sessions` command for browsing persisted sessions. Session continue (`-c`) now attempts SQLite first before falling back to the legacy JSON sidecar. Sessions are auto-titled from the first user message.
+
+### What changed
+
+| Area | Change |
+|------|--------|
+| **`src/core/session-store.ts`** | NEW — `SessionStore` class wrapping `better-sqlite3`. WAL journal mode; prepared statements for all queries. `createSession()`, `getSession()`, `listSessions()`, `deleteSession()`, `appendMessage()`, `getMessages()`, `updateTitle()`. `tool_calls` field serialized as JSON string. `parent_id` column for sub-agent session linking |
+| **`src/core/agent.ts`** | `AgentOptions` gains `sessionStore?: SessionStore` and `sessionId?: string`. Constructor creates a new session row when `sessionStore` is provided. Each turn appends the user message and all assistant/tool messages in a single transaction. `autoTitle()` sets session title from first user message (first 60 chars) |
+| **`src/cli.ts`** | Version bumped to 1.4.0. Creates `SessionStore` instance pointing at `.agent/sessions/sessions.db`. `-c` flag checks SQLite first (most recent session by `updated_at`), falls back to legacy `.json` sidecar. Registers `cleanup()` on `SIGINT`/`SIGTERM`/`exit` to close the DB connection |
+| **`src/ui/App.tsx`** | `/sessions` command handler: queries `sessionStore.listSessions()` and renders a formatted table (ID prefix, title, message count, last updated) as a static item |
+| **`src/core/slash-commands.ts`** | `/sessions` added to the command registry with description "List persisted sessions" |
+
+### Design decisions
+
+| Decision | Reasoning |
+|----------|-----------|
+| `better-sqlite3` (sync API) | Avoids async complexity in the message-append hot path; sync writes are fast enough for per-turn persistence and simplify error handling |
+| WAL mode | Allows concurrent reads during writes; standard choice for application-level SQLite |
+| Prepared statements | Prevents SQL injection and improves repeated-query performance |
+| Transaction batching for messages | All messages from a single agent turn written atomically — no partial-turn state in the DB |
+| `parent_id` column | Reserved for sub-agent sessions (Sprint 46); foreign key to `sessions.id` |
+| Auto-title from first message | Mirrors Claude Code / OpenCode UX; title set once and never overwritten automatically |
+| SQLite-first resume | New sessions go to SQLite; legacy `.json` sidecars still resumable for backward compatibility |
+
+### New tests
+
+| File | Tests |
+|------|-------|
+| `src/core/__tests__/session-store.test.ts` | 28 tests — `createSession`, `getSession`, `listSessions` (ordering), `deleteSession`, `appendMessage`, `getMessages` (round-trip with tool_calls JSON), `updateTitle`, `parent_id` linking, WAL mode verification, connection cleanup |
+
+**Test count: 28 new tests, 1243 total (1215 + 28)**
+
+### Files created
+
+- `src/core/session-store.ts`
+- `src/core/__tests__/session-store.test.ts`
+
+### Files modified
+
+- `src/core/agent.ts`
+- `src/cli.ts`
+- `src/ui/App.tsx`
+- `src/core/slash-commands.ts`
+
+---
+
+## v0.2.3 — Sprint 44: Agent Configuration System
+
+**Date:** 2026-02-23
+
+### Summary
+
+Introduces the **Agent Profile System** — a first-class concept where agent "types" (build, plan, explore, general) are defined as data configurations, not code. Each profile specifies a persona, tool access rules, system prompt extensions, and behavioral constraints. This is the foundation for the sub-agent framework (S46) and enhanced plan mode (S48).
+
+### What changed
+
+| Area | Change |
+|------|--------|
+| **`src/core/agent-profiles.ts`** | NEW — Defines `AgentProfile` type, `ToolRule` interface, `isToolAllowed()` evaluator, `filterToolsForProfile()` helper, and 4 built-in profiles: `BUILD_PROFILE` (default, all tools), `PLAN_PROFILE` (read-only + plan writes + tracking), `EXPLORE_PROFILE` (read + search only), `GENERAL_PROFILE` (broad access minus sub-agent spawning). Supports glob patterns in tool rules (e.g. `search_*`) with first-match-wins semantics |
+| **`src/core/agent-registry.ts`** | NEW — `AgentRegistry` class with `register()`, `get()`, `getOrThrow()`, `list()`, `listProfiles()`. Auto-registers 4 built-in profiles. `loadCustomProfiles()` reads `.agent/agents/*.json` for project-specific agent definitions |
+| **`src/core/agent.ts`** | `AgentOptions` gains `profile?: AgentProfile`. Constructor uses profile's `maxSteps` as fallback. `profile` exposed as public readonly for UI display. `PromptBuilder.buildSystemPrompt()` now receives the profile for persona and extension injection |
+| **`src/core/prompt-builder.ts`** | `buildSystemPrompt()` accepts optional `AgentProfile`. Profile persona overrides context persona. New Section B.9 injects profile's `systemPromptExtension` (e.g. plan mode constraints) |
+| **`src/tools/ai-sdk-adapter.ts`** | `adaptTool()` and `adaptTools()` accept `profileRef?: { current: AgentProfile \| undefined }`. Profile-based tool blocking replaces plan mode's `isSafe` check — denied tools return a descriptive error message naming the active profile. Legacy `planModeRef` kept as fallback |
+| **`src/ui/App.tsx`** | `AppProps` gains `profileRef`. `/plan` toggle now swaps `profileRef.current` between `BUILD_PROFILE` and `PLAN_PROFILE` via dynamic import |
+| **`src/cli.ts`** | Version bumped to 1.3.0. Creates `AgentRegistry`, loads custom profiles, creates `profileRef` initialized to `BUILD_PROFILE`, passes both `profileRef` and `profile` through the wiring chain |
+
+### Design decisions
+
+| Decision | Reasoning |
+|----------|-----------|
+| Profiles as data, not subclasses | Avoids class hierarchy; agents are just config applied to `AgentCoreV2` |
+| First-match-wins rule evaluation | Simpler mental model than deny-trumps-all; order provides clear override semantics |
+| `defaultToolAccess` per profile | `build` defaults to allow (open), `plan`/`explore` default to deny (locked down) |
+| Profile persona overrides context persona | Gives sub-agents their own identity without modifying ProjectContext |
+| Legacy `planModeRef` kept | Backward compatibility until all plan mode consumers migrate to profiles |
+| `profileRef` as mutable ref | Same callback bridge pattern used by spinnerFns/hitlFns — avoids stale closures |
+
+### New tests
+
+| File | Tests |
+|------|-------|
+| `src/core/__tests__/agent-profiles.test.ts` | 21 tests — built-in profile definitions, `isToolAllowed()` for all 4 profiles, glob patterns, first-match-wins, `filterToolsForProfile()` |
+| `src/core/__tests__/agent-registry.test.ts` | 9 tests — built-in registration, get/getOrThrow, register custom, overwrite, listProfiles, loadCustomProfiles with missing directory |
+
+**Test count: 30 new tests, 1215 total (1185 + 30)**
+
+### Files created
+
+- `src/core/agent-profiles.ts`
+- `src/core/agent-registry.ts`
+- `src/core/__tests__/agent-profiles.test.ts`
+- `src/core/__tests__/agent-registry.test.ts`
+
+### Files modified
+
+- `src/core/agent.ts`
+- `src/core/prompt-builder.ts`
+- `src/tools/ai-sdk-adapter.ts`
+- `src/ui/App.tsx`
+- `src/cli.ts`
+- `package.json`
+
+### Gap Analysis & Sprint Plan
+
+- `.agent/GAP_ANALYSIS_OPENCODE.md` — comprehensive feature comparison with OpenCode
+- `.agent/SPRINT_PLAN_S44_S52.md` — 9-sprint roadmap (S44–S52) from v0.2.3 → v0.2.14
+
+---
+
 ## v0.2.2 — Sprint 43b: Safety & Guardrails
 
 **Date:** 2026-02-23

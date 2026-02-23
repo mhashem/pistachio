@@ -1,41 +1,65 @@
 /**
- * SubagentTool — spawn a focused subagent to execute a delegated task.
+ * SubagentTool — S46: Enhanced sub-agent framework.
  *
- * Modelled after the OpenCode CLI Task tool architecture:
- *   - Each invocation creates an isolated AgentCoreV2 instance (own context window)
- *   - Subagent receives a filtered toolset (task_agent removed to prevent recursion)
- *   - One-shot execution: parent calls chat() once, receives a single result string
- *   - Stateless: no multi-turn conversation between parent and subagent
+ * Upgrades from Sprint 29:
+ *   - Agent profiles: sub-agents get profile-appropriate tools and personas
+ *   - Subagent types: "explore" (read-only), "general" (broad), "plan" (plan mode)
+ *   - Parallel execution: AI SDK can emit multiple task_agent calls per turn
+ *   - Session persistence: child sessions linked via parent_id in SQLite
+ *   - Tool filtering: profile-based tool access (not just task_agent removal)
+ *   - Depth limit: max 1 level (sub-agents cannot spawn further sub-agents)
  *
  * Circular dependency solution: cli.ts passes a lazy `() => ToolSet` getter.
  * The getter is called only at execute() time, after the full ToolSet is built.
- *
- * Sprint 29 (v0.8.3).
  */
 import type { LanguageModel, ToolSet } from 'ai';
 import type { Tool } from '../types/tools.js';
 import { AgentCoreV2 } from '../core/agent.js';
 import type { ProjectContext } from '../types/agent.js';
 import { logger } from '../core/logger.js';
+import {
+  BUILT_IN_PROFILES,
+  EXPLORE_PROFILE,
+  GENERAL_PROFILE,
+  isToolAllowed,
+  type AgentProfile,
+} from '../core/agent-profiles.js';
+import type { SessionStore } from '../core/session-store.js';
 
-/** System persona injected into every subagent instance. */
-const SUBAGENT_PERSONA =
-  'You are **Pistachio Subagent**, a focused AI agent executing a single delegated task. ' +
-  'Complete the task autonomously using your available tools. ' +
-  'When done, return a concise but complete result that the parent agent can act on.';
+/** Maximum concurrent sub-agents per parent turn. */
+const MAX_CONCURRENT = 3;
+
+/** Active sub-agent count for concurrency control. */
+let activeSubagents = 0;
+
+export interface SubagentToolOptions {
+  /** Lazy getter — called at execute() time to access the fully-built ToolSet. */
+  getTools: () => ToolSet;
+  /** Parent session ID — used for linking child sessions. */
+  parentSessionId?: string;
+  /** SQLite session store for child session persistence. */
+  sessionStore?: SessionStore;
+}
 
 export class SubagentTool implements Tool {
   name = 'task_agent';
   description =
     'Spawn a focused subagent to execute a self-contained task autonomously. ' +
     'The subagent runs in its own context window with its own tool calls. ' +
-    'Use this to delegate independent research, analysis, or file operations ' +
-    'that can run in parallel or would bloat the current context. ' +
-    'The subagent cannot communicate back mid-task — it returns a single result.';
+    'Available subagent types:\n' +
+    '- "explore": Read-only agent for codebase exploration and analysis (fast, no edits)\n' +
+    '- "general": General-purpose agent for multi-step tasks (can read, write, execute)\n' +
+    'Up to 3 subagents can run in parallel — emit multiple task_agent calls in one turn.';
   isSafe = true;
   parameters = {
     type: 'object',
     properties: {
+      subagent_type: {
+        type: 'string',
+        enum: ['explore', 'general'],
+        description:
+          'Type of subagent: "explore" for read-only research, "general" for broad tasks.',
+      },
       description: {
         type: 'string',
         description: '3-5 word summary of what the subagent will do.',
@@ -47,27 +71,75 @@ export class SubagentTool implements Tool {
           'it cannot ask follow-up questions.',
       },
     },
-    required: ['description', 'prompt'],
+    required: ['subagent_type', 'description', 'prompt'],
   };
 
-  constructor(
-    private model: LanguageModel,
-    /** Lazy getter — called at execute() time to access the fully-built ToolSet. */
-    private getTools: () => ToolSet,
-  ) {}
+  private model: LanguageModel;
+  private getTools: () => ToolSet;
+  /** Set after construction once SessionStore is initialized. */
+  public parentSessionId?: string;
+  /** Set after construction once SessionStore is initialized. */
+  public sessionStore?: SessionStore;
 
-  async execute({ description, prompt }: { description: string; prompt: string }): Promise<string> {
-    // Build filtered toolset: exclude task_agent to prevent infinite recursion
+  constructor(model: LanguageModel, options: SubagentToolOptions) {
+    this.model = model;
+    this.getTools = options.getTools;
+    this.parentSessionId = options.parentSessionId;
+    this.sessionStore = options.sessionStore;
+  }
+
+  async execute({
+    subagent_type,
+    description,
+    prompt,
+  }: {
+    subagent_type: string;
+    description: string;
+    prompt: string;
+  }): Promise<string> {
+    // Concurrency check
+    if (activeSubagents >= MAX_CONCURRENT) {
+      return `Error: Maximum ${MAX_CONCURRENT} concurrent subagents reached. Wait for existing subagents to complete.`;
+    }
+
+    // Resolve profile
+    const profileName = subagent_type || 'general';
+    const profile: AgentProfile = BUILT_IN_PROFILES[profileName] ?? GENERAL_PROFILE;
+
+    // Filter tools based on profile
     const parentTools = this.getTools();
     const subTools: ToolSet = {};
     for (const [key, val] of Object.entries(parentTools)) {
-      if (key !== 'task_agent') subTools[key] = val;
+      // Always exclude task_agent from sub-agents (depth limit = 1)
+      if (key === 'task_agent') continue;
+      // Check if the profile allows this tool
+      if (isToolAllowed(profile, key)) {
+        subTools[key] = val;
+      }
     }
 
-    const subContext: ProjectContext = { persona: SUBAGENT_PERSONA };
+    // Create child session ID
+    const childSessionId = `sub-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+
+    // Create child session in SQLite
+    if (this.sessionStore) {
+      try {
+        this.sessionStore.create({
+          id: childSessionId,
+          title: description,
+          agentName: profile.name,
+          parentId: this.parentSessionId,
+        });
+      } catch (err: unknown) {
+        const msg = err instanceof Error ? err.message : String(err);
+        logger.warn(`Failed to create child session: ${msg}`);
+      }
+    }
+
+    const subContext: ProjectContext = {};
 
     logger.info(
-      `SubagentTool: spawning subagent — "${description}" (${Object.keys(subTools).length} tools)`,
+      `SubagentTool: spawning "${profile.name}" subagent — "${description}" (${Object.keys(subTools).length} tools)`,
     );
 
     const subAgent = new AgentCoreV2(
@@ -75,13 +147,38 @@ export class SubagentTool implements Tool {
       subContext,
       [], // no skills — subagents execute, not customise
       subTools,
-      { maxSteps: 10 },
+      {
+        maxSteps: profile.maxSteps ?? 10,
+        profile,
+        sessionStore: this.sessionStore,
+        sessionId: childSessionId,
+      },
     );
 
-    const result = await subAgent.chat(prompt);
+    activeSubagents++;
+    try {
+      const result = await subAgent.chat(prompt);
 
-    logger.info(`SubagentTool: subagent "${description}" done — ${result.length} chars returned`);
+      // Mark child session as completed
+      if (this.sessionStore) {
+        try {
+          this.sessionStore.updateStatus(childSessionId, 'completed');
+        } catch {
+          // Non-critical
+        }
+      }
 
-    return result;
+      logger.info(
+        `SubagentTool: "${profile.name}" subagent "${description}" done — ${result.length} chars returned`,
+      );
+
+      return result;
+    } catch (error: unknown) {
+      const errorMsg = error instanceof Error ? error.message : String(error);
+      logger.error(`SubagentTool: "${profile.name}" subagent "${description}" failed: ${errorMsg}`);
+      return `Error: Subagent "${description}" failed: ${errorMsg}`;
+    } finally {
+      activeSubagents--;
+    }
   }
 }

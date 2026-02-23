@@ -3,7 +3,7 @@
 Single source of truth for **what is currently implemented and shipped**.
 Updated at the end of every sprint.
 
-*Version: 0.2.2 · Last Updated: 2026-02-23 (Sprint 43b — Safety & Guardrails)*
+*Version: 0.2.13 · Last Updated: 2026-02-23 (Sprint 51 — LSP Integration)*
 
 ---
 
@@ -218,6 +218,121 @@ Updated at the end of every sprint.
 | **Test-failure context injection** | Failed test output auto-captured and injected as structured context into next LLM turn |
 | **`/branch` slash command** | Save/load conversation branch points: `/branch save <name>`, `/branch load <name>`, `/branch list` |
 | **Plan mode tool enforcement** | `/plan` blocks mutating tools at adapter level via `planModeRef`; read-only tools still work |
+
+## Phase 14: Agent Configuration System (Sprint 44) ✅
+
+| Feature | Detail |
+|---------|--------|
+| **`AgentProfile` type** | Data-driven agent configuration: `name`, `persona`, `systemPromptExtension`, `toolRules` (glob patterns with allow/deny), `defaultToolAccess`, `maxSteps`, `canSpawnSubagents` |
+| **4 built-in profiles** | `build` (default, all tools, 25 steps), `plan` (read-only + plan writes, 15 steps), `explore` (read + search only, 10 steps), `general` (broad access minus sub-agents, 10 steps) |
+| **`AgentRegistry`** | Registry class: `register()`, `get()`, `getOrThrow()`, `list()`, `listProfiles()`. Loads built-in + custom `.agent/agents/*.json` profiles |
+| **Profile-based tool filtering** | `isToolAllowed()` evaluates tool name against profile rules (first-match-wins, glob support). `filterToolsForProfile()` filters tool arrays |
+| **Profile in `AgentCoreV2`** | Constructor accepts `AgentProfile` via `AgentOptions.profile`. Profile persona and `systemPromptExtension` injected into system prompt |
+| **Profile-based adapter blocking** | `adaptTool()` checks active `profileRef` — denied tools return descriptive error naming the profile. Replaces plan mode's `isSafe` check |
+| **`/plan` profile swap** | Toggling `/plan` now swaps `profileRef.current` between `BUILD_PROFILE` and `PLAN_PROFILE` |
+
+---
+
+## Phase 15: SQLite Session Persistence (Sprint 45) ✅
+
+| Feature | Detail |
+|---------|--------|
+| **`SessionStore` class** | `src/core/session-store.ts` — wraps `better-sqlite3` with WAL journal mode and prepared statements for all queries; synchronous API avoids async complexity in the message-append hot path |
+| **Session CRUD** | `createSession()`, `getSession()`, `listSessions()` (ordered by `updated_at` desc), `deleteSession()`, `updateTitle()`; `parent_id` column for sub-agent session linking |
+| **Message persistence** | `appendMessage()` and `getMessages()` with `tool_calls` serialized as JSON string; all messages from a single agent turn written in one transaction via `appendMessages()` batch method |
+| **`AgentCoreV2` integration** | `AgentOptions` gains `sessionStore?: SessionStore` and `sessionId?: string`; constructor creates session row on init; each turn appends user + assistant/tool messages atomically; `autoTitle()` sets title from first user message (first 60 chars) |
+| **`/sessions` command** | Lists persisted sessions as a formatted table: ID prefix, title, message count, last updated timestamp |
+| **SQLite-first session resume** | `pistachio chat -c` checks SQLite for the most recent session (by `updated_at`) before falling back to legacy `.agent/sessions/*.json` sidecar |
+| **Auto-title from first message** | Session title derived from first 60 characters of the first user message; set once, never automatically overwritten |
+| **`parent_id` column** | Foreign key reserved for sub-agent sessions (Sprint 46); allows session trees to be queried and displayed |
+
+---
+
+## Phase 16: Sub-Agent Framework (Sprint 46) ✅
+
+| Feature | Detail |
+|---------|--------|
+| **Profile-based subagent types** | `SubagentTool` accepts an `agentType` parameter (`explore` or `general`); maps directly to `EXPLORE_PROFILE` and `GENERAL_PROFILE` from the Agent Configuration System (Sprint 44) |
+| **Tool filtering per profile** | `explore` sub-agents receive read-only tools only (no write, shell, or spawning tools); `general` sub-agents receive all tools minus `task_agent`; filtering applied via `filterToolsForProfile()` |
+| **Parallel execution (up to 3 concurrent)** | Multiple sub-agent invocations requested in the same turn are executed concurrently; a semaphore caps concurrency at 3 to limit rate-limit risk and context window cost |
+| **Child session persistence (`parent_id`)** | Every sub-agent run creates a new SQLite session row with `parent_id` set to the parent session's ID; uses the column reserved in Sprint 45; enables future session-tree queries |
+| **Depth limit = 1** | Sub-agents cannot spawn further sub-agents; the `task_agent` tool is removed from all sub-agent tool sets and a `parentDepth` guard enforces the limit at runtime |
+| **Graceful error handling** | Sub-agent failures are caught and returned as structured descriptive strings to the parent LLM rather than propagating exceptions; parent agent can reason about and recover from sub-agent errors |
+
+---
+
+## Phase 17: Tree-sitter Bash Safety (Sprint 47) ✅
+
+| Feature | Detail |
+|---------|--------|
+| **Chain-aware command analysis** | `src/sandbox/bash-parser.ts` — splits compound shell commands at `;`, `&&`, `||`, `|` operators into individual segments for per-command destructive pattern analysis |
+| **Nested command extraction** | Extracts commands from `$(...)` command substitutions, backtick substitutions, and subshell `(...)` groups for recursive analysis |
+| **Per-command destructive classification** | `detectDestructivePatternsChainAware()` returns `DestructiveMatch` objects with `chainPosition`, `chainTotal`, and `nested` fields indicating exactly where in a compound command the threat was found |
+| **Two-pass detection** | Pass 1: full-string analysis catches cross-pipe patterns (e.g., `curl \| sh`); Pass 2: per-segment analysis catches individual destructive commands hidden in chains |
+| **Quote/escape-aware splitting** | Regex splitter respects single quotes, double quotes, and backslash escapes — prevents false positives from splitting inside quoted strings |
+| **Optional tree-sitter-bash integration** | When `tree-sitter-bash` is available, uses AST-based parsing for maximum accuracy; gracefully degrades to regex splitter when unavailable |
+| **Enhanced HITL warnings** | `formatDestructiveWarning()` displays chain position (e.g., "command 2 of 3 in chain") and nested-command indicators for compound shell commands |
+
+---
+
+## Phase 18: Enhanced Plan Mode v2 (Sprint 48) ✅
+
+| Feature | Detail |
+|---------|--------|
+| **5-phase structured planning workflow** | Explore → Design → Synthesize → Write → Exit; each phase has dedicated instructions injected as synthetic messages, enforcing disciplined analysis before implementation |
+| **`plan_enter` tool** | Creates a `PlanSession`, generates a plan file in `.agent/plans/` with Context/Analysis/Approach/Steps/Risks sections, switches the active profile to `PLAN_PROFILE` |
+| **`plan_exit` tool** | Reads the completed plan file, switches the active profile back to `BUILD_PROFILE`, and returns the plan summary for the agent to act on |
+| **`plan_advance` tool** | Advances the plan phase (1→2→3→4→5) with phase-specific instructions injected at each transition |
+| **Plan files in `.agent/plans/`** | Persistent plan artifacts with structured sections: Context, Analysis, Approach, Steps, Risks; filenames include timestamp + goal-derived slug for human readability |
+| **Phase-specific synthetic injection** | Each turn injects phase-appropriate instructions into the conversation (e.g., Phase 1: "Read files and gather context"; Phase 3: "Synthesize findings into a coherent approach") |
+| **StatusBar plan phase display** | `[PLAN: Phase X/5 — PhaseName]` shown in the status bar when a plan session is active; updates live as phases advance |
+| **`/plans` command** | Lists previous plan files from `.agent/plans/` directory |
+| **PLAN_PROFILE updated** | Allows `write_file` (for plan files), `plan_enter`, `plan_exit`, and `plan_advance` tools in addition to existing read-only tools |
+
+---
+
+## Phase 19: Server Mode (Sprint 49) ✅
+
+| Feature | Detail |
+|---------|--------|
+| **`pistachio serve` command** | Starts Pistachio as an HTTP server exposing a REST API for session management, streaming, and HITL |
+| **`PistachioServer` class** | `src/server/index.ts` — server lifecycle management: Hono app init, route mounting, graceful shutdown |
+| **Session CRUD endpoints** | `POST /sessions`, `GET /sessions`, `GET /sessions/:id`, `DELETE /sessions/:id` — standard REST semantics backed by `SessionStore` |
+| **SSE streaming** | `src/server/sse.ts` — Server-Sent Events for real-time agent output; event formatting, heartbeat keep-alive, client disconnect handling |
+| **HITL over API** | `src/server/hitl.ts` — pending approval queue with approve/deny endpoints; timeout handling for unanswered requests; enables non-CLI clients to participate in tool approval |
+| **Hono framework** | Lightweight, standards-compliant HTTP framework with `@hono/node-server` adapter; minimal dependency footprint |
+| **Server types** | `src/server/types.ts` — TypeScript types for request/response payloads, session state, SSE event shapes, and HITL structures |
+| **Route definitions** | `src/server/routes.ts` — all API routes including message streaming (`POST /sessions/:id/messages`) and HITL management (`GET /sessions/:id/hitl`, `POST /sessions/:id/hitl/:requestId`) |
+
+---
+
+## Phase 20: Client SDK + JSON API (Sprint 50) ✅
+
+| Feature | Detail |
+|---------|--------|
+| **`PistachioClient` class** | `src/sdk/client.ts` — typed SDK client for Pistachio server API; session management, message streaming, structured error handling |
+| **`SessionsAPI`** | Encapsulates session CRUD operations (create, get, list, delete) behind a typed interface; delegates HTTP to client's configured `fetch` |
+| **SSE stream parsing** | Client-side deserialization of Server-Sent Events for real-time agent output; pairs with server-side `src/server/sse.ts` from Sprint 49 |
+| **`PistachioError`** | Structured error type with error codes for programmatic error handling in consuming applications |
+| **Local mode** | Custom `fetch` option enables in-process testing and embedding without a running HTTP server |
+| **SDK types** | `src/sdk/types.ts` — TypeScript types for SDK configuration, session payloads, message shapes, SSE event types, and error codes |
+| **Barrel export** | `src/sdk/index.ts` — public entry point exporting `PistachioClient`, `SessionsAPI`, `PistachioError`, and all SDK types |
+
+---
+
+## Phase 21: LSP Integration (Sprint 51) ✅
+
+| Feature | Detail |
+|---------|--------|
+| **`LspClient` class** | `src/lsp/client.ts` — JSON-RPC 2.0 over stdio; initialize/shutdown lifecycle, request/notification/response handling, pending request tracking with timeouts |
+| **`LspDetector`** | `src/lsp/detector.ts` — auto-detects and launches language servers for TypeScript (`typescript-language-server`), Go (`gopls`), Rust (`rust-analyzer`), Python (`pylsp`) based on workspace file extensions |
+| **Barrel export** | `src/lsp/index.ts` — public entry point for `LspClient`, `LspDetector`, and related types |
+| **`lsp_diagnostics` tool** | Retrieves diagnostics (errors, warnings) from the language server for a given file; enables automatic error detection after edits |
+| **`lsp_hover` tool** | Returns hover information (type signatures, documentation) for a symbol at a given file position |
+| **`lsp_definition` tool** | Navigates to the definition location of a symbol at a given file position |
+| **`lsp_references` tool** | Finds all references to a symbol at a given file position across the workspace |
+
+---
 
 ## Hotfixes Applied
 

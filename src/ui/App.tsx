@@ -38,6 +38,8 @@ import type { SpinnerFns } from '../tools/ai-sdk-adapter.js';
 import type { SnapshotManager } from '../snapshots/snapshot-manager.js';
 import type { CustomCommand } from '../core/command-loader.js';
 import { expandCommandTemplate } from '../core/command-loader.js';
+import type { AgentProfile } from '../core/agent-profiles.js';
+import type { SessionStore } from '../core/session-store.js';
 import chalk from 'chalk';
 import figures from 'figures';
 import TerminalRenderer from 'marked-terminal';
@@ -304,6 +306,12 @@ interface AppProps {
   customCommands?: CustomCommand[];
   /** Mutable ref synced with plan mode state — used by adaptTools to block mutating tools. */
   planModeRef?: { current: boolean };
+  /** S44: Mutable ref to active agent profile — swapped on /plan toggle. */
+  profileRef?: { current: AgentProfile | undefined };
+  /** S45: SQLite session store for /sessions command. */
+  sessionStore?: SessionStore;
+  /** S48: Mutable ref to active plan session — shared with plan tools. */
+  planSessionRef?: { current: import('../core/plan-session.js').PlanSession | null };
 }
 
 // ---------------------------------------------------------------------------
@@ -358,6 +366,9 @@ export const App: React.FC<AppProps> = ({
   showOnboarding,
   customCommands = [],
   planModeRef,
+  profileRef,
+  sessionStore,
+  planSessionRef,
 }) => {
   const { exit } = useApp();
   const [state, dispatch] = useReducer(reducer, initialState);
@@ -387,7 +398,14 @@ export const App: React.FC<AppProps> = ({
   // Sprint 42: Sync plan mode state to mutable ref for tool-level enforcement
   useEffect(() => {
     if (planModeRef) planModeRef.current = state.planMode;
-  }, [state.planMode, planModeRef]);
+    // S44: Swap agent profile when plan mode toggles
+    if (profileRef) {
+      // Dynamic import to avoid circular deps at module level
+      import('../core/agent-profiles.js').then(({ BUILD_PROFILE, PLAN_PROFILE }) => {
+        profileRef.current = state.planMode ? PLAN_PROFILE : BUILD_PROFILE;
+      });
+    }
+  }, [state.planMode, planModeRef, profileRef]);
 
   // Start with onboarding if needed
   useEffect(() => {
@@ -473,7 +491,10 @@ export const App: React.FC<AppProps> = ({
     };
   }, [agent]);
 
-  // Wire onMaxStepsReached — surface a warning in the static history
+  // Wire onMaxStepsReached — S52: Elevated to "ask" mode instead of just warning.
+  // When the agent hits the step limit or a loop is detected, we inject a
+  // synthetic user message that redirects the agent to ask for guidance
+  // rather than continuing to loop or silently stopping.
   useEffect(() => {
     agent.onMaxStepsReached = () => {
       setStaticItems((prev) => [
@@ -482,11 +503,19 @@ export const App: React.FC<AppProps> = ({
           id: `max-steps-${Date.now()}`,
           type: 'user' as const,
           content: chalk.yellow(
-            `  ⚠  Agent hit the step limit — it may be stuck in a loop.\n` +
-              `     Type a follow-up or run /compact to free context.`,
+            `  ⚠  Agent hit the step limit — possible loop detected.\n` +
+              `     The agent will ask for your guidance on how to proceed.`,
           ),
         },
       ]);
+
+      // Inject a synthetic message to redirect the agent to ask the user
+      agent.injectSyntheticContext(
+        'SYSTEM NOTICE: You have hit the maximum step limit. You may be stuck in a loop — ' +
+          'repeating the same actions without progress. STOP making tool calls. Instead, ' +
+          'summarize what you have tried so far, explain what is blocking you, and ask the ' +
+          'user for specific guidance on how to proceed. Do NOT retry the same approach.',
+      );
     };
   }, [agent]);
 
@@ -819,10 +848,14 @@ export const App: React.FC<AppProps> = ({
         return;
       }
 
-      // Sprint 35: Toggle plan mode
+      // Sprint 35 / S48: Toggle plan mode
       if (lower === '/plan') {
         dispatch({ type: 'TOGGLE_PLAN_MODE' });
         const newMode = !state.planMode;
+        // S48: Clear plan session when exiting plan mode manually
+        if (!newMode && planSessionRef) {
+          planSessionRef.current = null;
+        }
         setStaticItems((prev) => [
           ...prev,
           {
@@ -836,7 +869,67 @@ export const App: React.FC<AppProps> = ({
         return;
       }
 
-      // TODO: /export, /resume, /settings, /clear — Phase 4
+      // S45: /sessions — list recent sessions from SQLite
+      if (lower === '/sessions') {
+        let content: string;
+        if (sessionStore) {
+          try {
+            const sessions = sessionStore.list(10);
+            if (sessions.length === 0) {
+              content = chalk.dim('  No sessions found.');
+            } else {
+              const lines = sessions.map((s, i) => {
+                const status = s.status === 'active' ? chalk.green('●') : chalk.dim('○');
+                const msgs = chalk.dim(`${s.message_count} msgs`);
+                const date = chalk.dim(s.updated_at);
+                return `  ${status} ${chalk.bold(`#${i + 1}`)} ${s.title}  ${msgs}  ${date}`;
+              });
+              content = '\n' + lines.join('\n') + '\n';
+            }
+          } catch {
+            content = chalk.red('  Failed to list sessions.');
+          }
+        } else {
+          content = chalk.dim('  Session store not available.');
+        }
+        setStaticItems((prev) => [
+          ...prev,
+          { id: `sessions-${Date.now()}`, type: 'user' as const, content },
+        ]);
+        return;
+      }
+
+      // S48: /plans — list plan files
+      if (lower === '/plans') {
+        let content: string;
+        try {
+          const fsPromises = await import('fs/promises');
+          const pathMod = await import('path');
+          const plansDir = pathMod.resolve('.agent/plans');
+          try {
+            const files = await fsPromises.readdir(plansDir);
+            const mdFiles = files.filter((f: string) => f.endsWith('.md')).sort().reverse();
+            if (mdFiles.length === 0) {
+              content = chalk.dim('  No plan files found in .agent/plans/');
+            } else {
+              const lines = mdFiles.map((f: string, i: number) => {
+                const name = f.replace('.md', '');
+                return `  ${chalk.dim(`${i + 1}.`)} ${chalk.bold(name)}  ${chalk.dim(`.agent/plans/${f}`)}`;
+              });
+              content = '\n' + lines.join('\n') + '\n';
+            }
+          } catch {
+            content = chalk.dim('  No .agent/plans/ directory found.');
+          }
+        } catch {
+          content = chalk.red('  Failed to list plans.');
+        }
+        setStaticItems((prev) => [
+          ...prev,
+          { id: `plans-${Date.now()}`, type: 'user' as const, content },
+        ]);
+        return;
+      }
 
       // Sprint 34: Handle custom slash commands
       if (trimmed.startsWith('/')) {
@@ -941,10 +1034,18 @@ export const App: React.FC<AppProps> = ({
         toolStatusFns.lastTestFailure = undefined; // Clear after injection
       }
 
-      // Sprint 35: Prefix input with plan mode instruction when active
-      const agentInput = state.planMode
-        ? `[PLAN MODE — read-only exploration, do NOT modify files]\n${contextPrefix}${expandedInput}`
-        : `${contextPrefix}${expandedInput}`;
+      // S48: Enhanced plan mode synthetic injection with phase-specific instructions
+      let agentInput: string;
+      if (state.planMode && planSessionRef?.current) {
+        // Dynamic import to avoid circular deps at module level
+        const { buildPlanSyntheticMessage } = await import('../core/plan-prompts.js');
+        const synthetic = buildPlanSyntheticMessage(planSessionRef.current);
+        agentInput = `${synthetic}\n\n${contextPrefix}${expandedInput}`;
+      } else if (state.planMode) {
+        agentInput = `[PLAN MODE — read-only exploration, do NOT modify files]\n${contextPrefix}${expandedInput}`;
+      } else {
+        agentInput = `${contextPrefix}${expandedInput}`;
+      }
 
       try {
         if (isStreaming) {
@@ -1262,6 +1363,12 @@ export const App: React.FC<AppProps> = ({
         phase={state.phase.type}
         sessionCost={state.sessionCostStr || undefined}
         planMode={state.planMode}
+        planPhase={planSessionRef?.current?.phase}
+        planPhaseName={
+          planSessionRef?.current
+            ? (() => { const phases: Record<number, string> = { 1: 'Explore', 2: 'Design', 3: 'Synthesize', 4: 'Write', 5: 'Exit' }; return phases[planSessionRef.current.phase]; })()
+            : undefined
+        }
         autoApprove={state.autoApprove}
       />
 

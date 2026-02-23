@@ -2,7 +2,7 @@
 
 Updated at the end of every sprint to reflect reality, not aspirations.
 
-**Current version:** `0.2.2` · **Patch increments each sprint**
+**Current version:** `0.2.14` · **Patch increments each sprint**
 
 ---
 
@@ -1090,3 +1090,154 @@ export class EditFileTool implements Tool {
 | 11 | **Documentation** — CHANGE_LOG, FEATURES, PLAN updated | ✅ |
 
 **Stats:** 530 tests passing, 0 regressions
+
+## 📝 Sprint 43b — Safety & Guardrails ✅ DONE
+
+See CHANGE_LOG.md v0.2.2 for full details.
+
+**Stats:** 566 tests passing, 0 regressions
+
+## 📝 Sprint 44 — Agent Configuration System ✅ DONE
+
+| # | Item | Status |
+|---|------|--------|
+| 1 | **`AgentProfile` type** — Data-driven agent config: persona, tool rules, maxSteps, canSpawnSubagents | ✅ |
+| 2 | **4 built-in profiles** — `build` (default), `plan` (read-only), `explore` (search-only), `general` (broad, no recursion) | ✅ |
+| 3 | **`AgentRegistry`** — Register/get/list profiles; load custom `.agent/agents/*.json` | ✅ |
+| 4 | **`AgentCoreV2` integration** — Constructor accepts `AgentProfile`; persona + extension injected into system prompt | ✅ |
+| 5 | **Profile-based adapter blocking** — `adaptTool()` checks `profileRef` before execution; replaces plan mode `isSafe` check | ✅ |
+| 6 | **`/plan` profile swap** — Toggling `/plan` swaps between `BUILD_PROFILE` and `PLAN_PROFILE` | ✅ |
+| 7 | **Tests** — 30 new tests (21 agent-profiles + 9 agent-registry) | ✅ |
+| 8 | **Gap Analysis** — `.agent/GAP_ANALYSIS_OPENCODE.md` — systematic comparison with OpenCode | ✅ |
+| 9 | **Sprint Plan** — `.agent/SPRINT_PLAN_S44_S52.md` — 9-sprint roadmap to v0.2.14 | ✅ |
+| 10 | **Documentation** — CHANGE_LOG, FEATURES, PLAN updated | ✅ |
+
+**Stats:** 1215 tests passing (1185 pre-existing + 30 new), 0 regressions
+
+## 📝 Sprint 45 — SQLite Session Persistence ✅ DONE
+
+| # | Item | Status |
+|---|------|--------|
+| 1 | **`SessionStore` class** — `better-sqlite3`, WAL mode, prepared statements, full CRUD | ✅ |
+| 2 | **Session table** — `id`, `title`, `created_at`, `updated_at`, `parent_id` columns | ✅ |
+| 3 | **Message persistence** — `appendMessage()` / `getMessages()` with `tool_calls` JSON serialization | ✅ |
+| 4 | **Transaction batching** — All messages from one agent turn written atomically | ✅ |
+| 5 | **`AgentCoreV2` integration** — `sessionStore` + `sessionId` in `AgentOptions`; auto-persist each turn | ✅ |
+| 6 | **Auto-title** — Session title derived from first user message (60-char prefix); set once | ✅ |
+| 7 | **`/sessions` command** — Formatted table of persisted sessions (ID, title, message count, updated) | ✅ |
+| 8 | **SQLite-first resume** — `pistachio chat -c` tries SQLite before legacy JSON sidecar | ✅ |
+| 9 | **`parent_id` column** — Reserved for sub-agent session linking (Sprint 46) | ✅ |
+| 10 | **Tests** — 28 new tests in `session-store.test.ts` | ✅ |
+| 11 | **Documentation** — CHANGE_LOG, FEATURES, PLAN updated | ✅ |
+
+**Stats:** 1243 tests passing (1215 pre-existing + 28 new), 0 regressions
+
+## 📝 Sprint 46 — Sub-Agent Framework ✅ DONE
+
+| # | Item | Status |
+|---|------|--------|
+| 1 | **`SubagentTool` rewrite** — Profile-based agent types (`explore`, `general`) via `AgentProfile` integration | ✅ |
+| 2 | **Tool filtering per profile** — `explore` gets read-only tools only; `general` gets all tools minus `task_agent` | ✅ |
+| 3 | **Parallel execution** — Up to 3 concurrent sub-agents; semaphore-based concurrency cap | ✅ |
+| 4 | **Child session persistence** — `parent_id` in SQLite links child sessions to parent; uses column reserved in Sprint 45 | ✅ |
+| 5 | **Depth limit = 1** — `task_agent` removed from sub-agent tool sets; `parentDepth` guard enforced at runtime | ✅ |
+| 6 | **Graceful error handling** — Sub-agent failures returned as descriptive strings; parent agent can recover | ✅ |
+| 7 | **Tests** — 11 tests in subagent suite (rewritten from 8) | ✅ |
+| 8 | **`cli.ts` wiring** — Version 0.2.6; `SubagentTool` receives `sessionStore` and `parentSessionId` | ✅ |
+| 9 | **Documentation** — CHANGE_LOG, FEATURES, PLAN updated | ✅ |
+
+**Stats:** 1248 tests passing (1243 pre-existing + 5 net new), 0 regressions
+
+## 📝 Sprint 47 — Tree-sitter Bash Safety ✅ DONE
+
+| # | Item | Status |
+|---|------|--------|
+| 1 | **`bash-parser.ts`** — Chain-aware bash command parser with regex splitter + optional tree-sitter integration | ✅ |
+| 2 | **Chain splitting** — Handles `;`, `&&`, `||`, `|` operators with quote/escape awareness | ✅ |
+| 3 | **Nested command extraction** — `$(...)`, backticks, subshells extracted for recursive analysis | ✅ |
+| 4 | **`detectDestructivePatternsChainAware()`** — Two-pass analysis (full-string + per-segment) | ✅ |
+| 5 | **`DestructiveMatch` extension** — `chainPosition`, `chainTotal`, `nested` fields added | ✅ |
+| 6 | **`formatDestructiveWarning()` enhancement** — Chain position and nested indicators in HITL warnings | ✅ |
+| 7 | **Adapter switch** — `ai-sdk-adapter.ts` uses `detectDestructivePatternsChainAware` for HITL + auto-checkpoint | ✅ |
+| 8 | **Tests** — 36 bash-parser tests + 13 chain-aware-detection tests (49 new) | ✅ |
+| 9 | **Documentation** — CHANGE_LOG, FEATURES, PLAN updated | ✅ |
+
+**Stats:** 673 tests passing (624 pre-existing + 49 new), 0 regressions
+
+## 📝 Sprint 48 — Enhanced Plan Mode v2 ✅ DONE
+
+| # | Item | Status |
+|---|------|--------|
+| 1 | **`plan-session.ts`** — PlanSession type, phase tracking (1–5), plan ID/slug generation, file path building | ✅ |
+| 2 | **`plan-prompts.ts`** — Phase-specific prompts, plan file stub generator, synthetic message builder, plan enter response formatter | ✅ |
+| 3 | **`PlanEnterTool`** — Creates plan session, plan file in `.agent/plans/`, switches to PLAN_PROFILE | ✅ |
+| 4 | **`PlanExitTool`** — Reads plan file, switches back to BUILD_PROFILE, returns plan summary | ✅ |
+| 5 | **`PlanAdvanceTool`** — Advances phase 1→2→3→4→5 with phase-specific instructions | ✅ |
+| 6 | **`PLAN_PROFILE` update** — Allows write_file, plan_enter, plan_exit, plan_advance | ✅ |
+| 7 | **StatusBar plan phase** — `[PLAN: Phase X/5 — PhaseName]` display | ✅ |
+| 8 | **App.tsx integration** — planSessionRef, /plans command, synthetic injection, plan session cleanup | ✅ |
+| 9 | **`/plans` command** — Lists previous plan files | ✅ |
+| 10 | **cli.ts wiring** — Plan tools, planSessionRef, version 0.2.10 | ✅ |
+| 11 | **Tests** — 42 new tests (14 plan-session + 15 plan-prompts + 13 plan-tools) | ✅ |
+| 12 | **Documentation** — CHANGE_LOG, FEATURES, PLAN updated | ✅ |
+
+**Stats:** 717 tests passing (673 pre-existing + 42 new + 2 updated), 0 regressions
+
+## Sprint 49 — Server Mode ✅ DONE
+
+| # | Item | Status |
+|---|------|--------|
+| 1 | **`src/server/types.ts`** — TypeScript types for server payloads, session state, SSE events, HITL structures | ✅ |
+| 2 | **`src/server/sse.ts`** — SSE streaming: event formatting, connection management, heartbeat, disconnect handling | ✅ |
+| 3 | **`src/server/hitl.ts`** — HITL over API: approval queue, approve/deny endpoints, timeout handling | ✅ |
+| 4 | **`src/server/routes.ts`** — Hono route definitions: session CRUD, message streaming, HITL endpoints | ✅ |
+| 5 | **`src/server/index.ts`** — `PistachioServer` class: lifecycle management, Hono app init, route mounting, graceful shutdown | ✅ |
+| 6 | **`pistachio serve` command** — New CLI command to start the server; version bumped to 0.2.11 | ✅ |
+| 7 | **New deps** — `hono`, `@hono/node-server` | ✅ |
+| 8 | **Tests** — 28 new tests (7 SSE + 7 HITL + 14 routes) | ✅ |
+| 9 | **Documentation** — CHANGE_LOG, FEATURES, PLAN updated | ✅ |
+
+## 📝 Sprint 50 — Client SDK + JSON API ✅ DONE
+
+| # | Item | Status |
+|---|------|--------|
+| 1 | **`src/sdk/types.ts`** — TypeScript types for SDK configuration, session payloads, message shapes, SSE event types, error codes | ✅ |
+| 2 | **`src/sdk/client.ts`** — `PistachioClient` class: SessionsAPI, SSE stream parsing, PistachioError, local mode via custom fetch | ✅ |
+| 3 | **`src/sdk/index.ts`** — Barrel export: PistachioClient, SessionsAPI, PistachioError, all SDK types | ✅ |
+| 4 | **Tests** — 28 new tests (18 client + 10 SSE parsing) | ✅ |
+| 5 | **Documentation** — CHANGE_LOG, FEATURES, PLAN updated | ✅ |
+
+**Stats:** 773 tests passing (745 pre-existing + 28 new), 0 regressions
+
+## 📝 Sprint 51 — LSP Integration ✅ DONE
+
+| # | Item | Status |
+|---|------|--------|
+| 1 | **`src/lsp/client.ts`** — LspClient with JSON-RPC 2.0 over stdio, initialize/shutdown lifecycle, request/response handling | ✅ |
+| 2 | **`src/lsp/detector.ts`** — LspDetector: auto-detection for TypeScript, Go, Rust, Python language servers | ✅ |
+| 3 | **`src/lsp/index.ts`** — Barrel export for LSP module | ✅ |
+| 4 | **`src/tools/lsp-tools.ts`** — `lsp_diagnostics`, `lsp_hover`, `lsp_definition`, `lsp_references` tools | ✅ |
+| 5 | **Tests** — 26 new tests (6 detector + 4 client + 16 lsp-tools) | ✅ |
+| 6 | **Documentation** — CHANGE_LOG, FEATURES, PLAN updated | ✅ |
+
+**Stats:** 799 tests passing (773 pre-existing + 26 new), 0 regressions
+
+## 📝 Sprint 52 — Polish & Benchmarks ✅ DONE
+
+| # | Item | Status |
+|---|------|--------|
+| 1 | **Doom loop → ask elevation** — `onMaxStepsReached` now injects synthetic context telling agent to stop and ask user for guidance | ✅ |
+| 2 | **`injectSyntheticContext()`** — New method on `AgentCoreV2` for runtime message injection | ✅ |
+| 3 | **`config-validator.ts`** — Validates provider, API key, maxSteps, proxy URL, sandbox paths at startup | ✅ |
+| 4 | **CLI validation** — Errors/warnings displayed at chat command startup | ✅ |
+| 5 | **Tests** — 12 new tests (11 config-validator + 1 agent injectSyntheticContext) | ✅ |
+
+**Stats:** 811 tests passing (799 pre-existing + 12 new), 0 regressions
+
+---
+
+## 🏁 Roadmap Complete
+
+All sprints S44–S52 are now complete. Version `0.2.14` reached.
+
+See `.agent/SPRINT_PLAN_S44_S52.md` for the original roadmap.

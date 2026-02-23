@@ -244,4 +244,17 @@ describe('AgentCoreV2', () => {
 
     expect(response).toBe("I'm not sure how to respond to that.");
   });
+
+  it('injectSyntheticContext adds a user message to history', async () => {
+    const model = createTextModel(['Response']);
+    const agent = new AgentCoreV2(model, { name: 'Test' }, [], {});
+
+    await agent.chat('Initial message');
+    agent.injectSyntheticContext('SYSTEM NOTICE: You are stuck.');
+
+    const messages = agent.getMessages();
+    const syntheticMsg = messages.find((m) => m.content.includes('SYSTEM NOTICE'));
+    expect(syntheticMsg).toBeDefined();
+    expect(syntheticMsg!.role).toBe('user');
+  });
 });

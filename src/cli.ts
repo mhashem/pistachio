@@ -40,9 +40,25 @@ import {
 } from './tools/git.js';
 import { GetSymbolDefinitionTool, FindReferencesTool } from './tools/code-intel.js';
 import { SubagentTool } from './tools/subagent.js';
+import { PlanEnterTool } from './tools/plan-enter.js';
+import { PlanExitTool } from './tools/plan-exit.js';
+import { PlanAdvanceTool } from './tools/plan-advance.js';
+import {
+  LspDiagnosticsTool,
+  LspHoverTool,
+  LspDefinitionTool,
+  LspReferencesTool,
+  type LspClientRef,
+} from './tools/lsp-tools.js';
+import { detectPrimaryLanguageServer } from './lsp/detector.js';
+import { LspClient } from './lsp/client.js';
 import { type Tool } from './types/tools.js';
 import type { ToolSet } from 'ai';
 import { config } from './core/config.js';
+import { validateConfig } from './core/config-validator.js';
+import { AgentRegistry } from './core/agent-registry.js';
+import { BUILD_PROFILE, PLAN_PROFILE, type AgentProfile } from './core/agent-profiles.js';
+import { SessionStore } from './core/session-store.js';
 import { logger, setLoggerSession } from './core/logger.js';
 import * as dotenv from 'dotenv';
 import figures from 'figures';
@@ -61,7 +77,7 @@ import * as path from 'path';
 // Suppress dotenv's own console output; we surface env info in the session header.
 const dotenvResult = dotenv.config({ quiet: true } as any);
 
-const VERSION = '1.2.0';
+const VERSION = '2.1.0';
 
 // ---------------------------------------------------------------------------
 // No-op spinner — Ink handles spinner display via React state.
@@ -136,6 +152,19 @@ const startChat = async (options: ChatOptions) => {
       process.chdir(workingDir);
       console.log(chalk.green(`${figures.tick} Working in isolated worktree: ${workingDir}`));
       console.log(chalk.dim(`  Branch: ${worktreeManager.getBranch()}`));
+    }
+
+    // S52: Config validation at startup
+    const configIssues = validateConfig();
+    const configErrors = configIssues.filter((i) => i.level === 'error');
+    const configWarnings = configIssues.filter((i) => i.level === 'warning');
+    for (const w of configWarnings) {
+      logger.warn(`Config: ${w.message}`);
+    }
+    if (configErrors.length > 0) {
+      for (const e of configErrors) {
+        console.error(chalk.red(`${figures.cross} Config error [${e.key}]: ${e.message}`));
+      }
     }
 
     const contextManager = new ContextManager();
@@ -313,6 +342,12 @@ const startChat = async (options: ChatOptions) => {
     // dependency between SubagentTool and the full adapted ToolSet.
     const aiToolsRef: ToolSet = {};
 
+    // S44: Agent profile ref — declared early so plan tools can reference it at construction
+    const profileRef: { current: AgentProfile | undefined } = { current: BUILD_PROFILE };
+
+    // S48: Plan session ref — shared between plan tools and UI
+    const planSessionRef: { current: import('./core/plan-session.js').PlanSession | null } = { current: null };
+
     // -------------------------------------------------------------------
     // Sandbox configuration
     // -------------------------------------------------------------------
@@ -341,6 +376,10 @@ const startChat = async (options: ChatOptions) => {
     }
 
     const todoStore = new TodoStore();
+
+    // S51: LSP client ref — lazily initialized when a language server is detected
+    const lspClientRef: LspClientRef = { current: null };
+
     const coreTools: Tool[] = [
       new ReadFileTool(),
       new ReadFileWindowTool(),
@@ -376,8 +415,27 @@ const startChat = async (options: ChatOptions) => {
         contextManager.getWorkspaceFiles(),
       ),
       new FindReferencesTool(process.cwd()),
-      // Sprint 29: SubagentTool — lazy getter breaks circular dep
-      new SubagentTool(model, () => aiToolsRef),
+      // Sprint 29 → S46: SubagentTool with profiles and session persistence
+      // parentSessionId and sessionStore are set later, after SessionStore is created
+      new SubagentTool(model, { getTools: () => aiToolsRef }),
+      // S48: Plan workflow tools
+      new PlanEnterTool({
+        profileRef,
+        planSessionRef,
+        planProfile: PLAN_PROFILE,
+        projectRoot: process.cwd(),
+      }),
+      new PlanExitTool({
+        profileRef,
+        planSessionRef,
+        buildProfile: BUILD_PROFILE,
+      }),
+      new PlanAdvanceTool({ planSessionRef }),
+      // S51: LSP-powered code intelligence tools
+      new LspDiagnosticsTool(process.cwd(), lspClientRef),
+      new LspHoverTool(process.cwd(), lspClientRef),
+      new LspDefinitionTool(process.cwd(), lspClientRef),
+      new LspReferencesTool(process.cwd(), lspClientRef),
     ];
 
     // -------------------------------------------------------------------
@@ -399,6 +457,28 @@ const startChat = async (options: ChatOptions) => {
       }
     }
 
+    // -------------------------------------------------------------------
+    // S51: LSP auto-detection and startup (non-blocking)
+    // -------------------------------------------------------------------
+    detectPrimaryLanguageServer(process.cwd())
+      .then(async (lspConfig) => {
+        if (!lspConfig) return;
+        logger.info(`LSP: Detected ${lspConfig.language} project — starting ${lspConfig.command}`);
+        try {
+          const client = new LspClient(lspConfig);
+          await client.start();
+          lspClientRef.current = client;
+          logger.info(`LSP: ${lspConfig.language} language server ready`);
+        } catch (err: unknown) {
+          const msg = err instanceof Error ? err.message : String(err);
+          logger.warn(`LSP: Failed to start ${lspConfig.command}: ${msg}`);
+        }
+      })
+      .catch((err: unknown) => {
+        const msg = err instanceof Error ? err.message : String(err);
+        logger.debug(`LSP detection skipped: ${msg}`);
+      });
+
     const allTools: Tool[] = coreTools.map(wrapWithToolStatus);
 
     const spinnerFns: SpinnerFns = {
@@ -408,6 +488,14 @@ const startChat = async (options: ChatOptions) => {
 
     // Sprint 42: Plan mode ref — shared with adaptTools to block mutating tools
     const planModeRef = { current: false };
+
+    // -------------------------------------------------------------------
+    // S44: Agent profile system — registry + active profile ref
+    // -------------------------------------------------------------------
+    const agentRegistry = new AgentRegistry();
+    agentRegistry.loadCustomProfiles(process.cwd());
+
+    // profileRef and planSessionRef declared earlier (before coreTools construction)
 
     // -------------------------------------------------------------------
     // Snapshot manager — undo/redo for file changes
@@ -436,6 +524,7 @@ const startChat = async (options: ChatOptions) => {
       snapshotManager,
       planModeRef,
       sandboxConfig.destructivePatterns,
+      profileRef,
     );
 
     // Sprint 29: Populate lazy ref so SubagentTool can access the full ToolSet at execute() time
@@ -449,36 +538,89 @@ const startChat = async (options: ChatOptions) => {
     // LLM params, or HTTP headers on every call (Sprint 23).
     const llmHooks = new LLMHooks();
 
+    // -------------------------------------------------------------------
+    // S45: SQLite session persistence
+    // -------------------------------------------------------------------
+    let sessionStore: SessionStore | undefined;
+    try {
+      sessionStore = new SessionStore();
+      sessionStore.create({ id: sessionId, agentName: 'build' });
+      logger.info(`SQLite session created: ${sessionId}`);
+
+      // S46: Wire sessionStore and parentSessionId to SubagentTool
+      const subagentTool = coreTools.find((t) => t.name === 'task_agent') as SubagentTool | undefined;
+      if (subagentTool) {
+        subagentTool.sessionStore = sessionStore;
+        subagentTool.parentSessionId = sessionId;
+      }
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : String(err);
+      logger.warn(`SessionStore init failed (falling back to in-memory): ${msg}`);
+      sessionStore = undefined;
+    }
+
     const agent = new AgentCoreV2(
       model,
       contextManager.getProjectContext(),
       contextManager.getSkills(),
       aiTools,
-      { maxSteps: config.get('maxSteps'), llmHooks },
+      {
+        maxSteps: config.get('maxSteps'),
+        llmHooks,
+        profile: BUILD_PROFILE,
+        sessionStore,
+        sessionId,
+      },
     );
 
     // -------------------------------------------------------------------
-    // Sprint 38: Session continue — restore last session if -c flag used
+    // Session continue — restore last session if -c flag used
+    // S45: Try SQLite first, fall back to JSON files
     // -------------------------------------------------------------------
     if (options.continue) {
-      const sessDir = path.join(process.cwd(), '.agent', 'sessions');
-      try {
-        const files = (await fs.readdir(sessDir))
-          .filter((f) => f.endsWith('.json'))
-          .sort()
-          .reverse();
-        if (files.length > 0) {
-          const lastSession = path.join(sessDir, files[0]);
-          const raw = await fs.readFile(lastSession, 'utf-8');
-          const messages = JSON.parse(raw);
-          agent.loadHistory(messages);
-          logger.info(`Resumed session from ${files[0]}`);
-          if (!options.print) {
-            console.log(chalk.green(`${figures.tick} Resumed session: ${files[0]}`));
+      let resumed = false;
+
+      // Try SQLite first
+      if (sessionStore) {
+        try {
+          const latest = sessionStore.getLatest();
+          if (latest && latest.id !== sessionId) {
+            const messages = sessionStore.getMessages(latest.id);
+            if (messages.length > 0) {
+              agent.loadHistory(messages as any);
+              logger.info(`Resumed session from SQLite: ${latest.id} (${latest.title})`);
+              if (!options.print) {
+                console.log(chalk.green(`${figures.tick} Resumed session: ${latest.title}`));
+              }
+              resumed = true;
+            }
           }
+        } catch {
+          // Fall through to JSON
         }
-      } catch {
-        // No sessions to resume — continue fresh
+      }
+
+      // Fall back to JSON files
+      if (!resumed) {
+        const sessDir = path.join(process.cwd(), '.agent', 'sessions');
+        try {
+          const files = (await fs.readdir(sessDir))
+            .filter((f) => f.endsWith('.json'))
+            .sort()
+            .reverse();
+          if (files.length > 0) {
+            const lastSession = path.join(sessDir, files[0]);
+            const raw = await fs.readFile(lastSession, 'utf-8');
+            const messages = JSON.parse(raw);
+            agent.loadHistory(messages);
+            logger.info(`Resumed session from JSON: ${files[0]}`);
+            if (!options.print) {
+              console.log(chalk.green(`${figures.tick} Resumed session: ${files[0]}`));
+            }
+          }
+        } catch {
+          // No sessions to resume — continue fresh
+        }
       }
     }
 
@@ -552,15 +694,24 @@ const startChat = async (options: ChatOptions) => {
       });
     }
 
-    // Close MCP server processes on exit
-    const closeMcpClients = () => {
+    // Close MCP server processes and SQLite on exit
+    const cleanup = () => {
       for (const client of mcpClients) {
         client.close();
       }
+      // S51: Stop LSP server
+      if (lspClientRef.current) {
+        lspClientRef.current.stop().catch(() => {});
+        lspClientRef.current = null;
+      }
+      if (sessionStore) {
+        sessionStore.updateStatus(sessionId, 'idle');
+        sessionStore.close();
+      }
     };
-    process.on('exit', closeMcpClients);
+    process.on('exit', cleanup);
     process.on('SIGINT', () => {
-      closeMcpClients();
+      cleanup();
       process.exit(0);
     });
 
@@ -578,6 +729,9 @@ const startChat = async (options: ChatOptions) => {
         showOnboarding: needsOnboarding(),
         customCommands,
         planModeRef,
+        profileRef,
+        sessionStore,
+        planSessionRef,
       }),
     );
   } catch (error: unknown) {
@@ -629,6 +783,45 @@ configCmd
     } else {
       console.log(JSON.stringify(config.store, null, 2));
     }
+  });
+
+// S49: Server mode
+program
+  .command('serve')
+  .description('Start the Pistachio server (REST + SSE API)')
+  .option('--port <port>', 'Port to listen on', '3141')
+  .action(async (opts) => {
+    const port = Number(opts.port);
+    const { SessionStore } = await import('./core/session-store.js');
+    const { PistachioServer } = await import('./server/index.js');
+
+    let sessionStore: SessionStore;
+    try {
+      sessionStore = new SessionStore();
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : String(err);
+      console.error(chalk.red(`${figures.cross} Failed to open session store: ${msg}`));
+      process.exit(1);
+    }
+
+    const server = new PistachioServer({
+      sessionStore,
+      processMessage: async (_sessionId, content, channel) => {
+        channel.emit('message.text', { text: `Echo: ${content}` });
+        channel.emit('message.done', {});
+        return `Echo: ${content}`;
+      },
+    });
+
+    const handle = server.listen(port);
+    console.log(chalk.green(`${figures.tick} Pistachio server listening on http://localhost:${handle.port}`));
+    console.log(chalk.dim('  Press Ctrl+C to stop'));
+
+    process.on('SIGINT', () => {
+      handle.close();
+      sessionStore.close();
+      process.exit(0);
+    });
   });
 
 // Default: show help

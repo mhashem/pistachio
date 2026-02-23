@@ -10,6 +10,10 @@ interface StatusBarProps {
   sessionCost?: string;
   /** Whether plan mode is active (read-only exploration). */
   planMode?: boolean;
+  /** S48: Current plan phase (1–5) when in plan mode. */
+  planPhase?: number;
+  /** S48: Current plan phase name (e.g. "Explore"). */
+  planPhaseName?: string;
   /** Whether auto-approve is enabled (accept all edits). */
   autoApprove?: boolean;
 }
@@ -27,6 +31,8 @@ export const StatusBar: React.FC<StatusBarProps> = ({
   phase,
   sessionCost,
   planMode,
+  planPhase,
+  planPhaseName,
   autoApprove,
 }) => {
   const pct = Math.round(usagePct * 100);
@@ -43,7 +49,11 @@ export const StatusBar: React.FC<StatusBarProps> = ({
   return (
     <Box marginTop={1}>
       {autoApprove && <Text color="green" bold>{'►► accept edits on  '}</Text>}
-      {planMode && <Text color="yellow" bold>{' [PLAN] '}</Text>}
+      {planMode && planPhase && planPhaseName ? (
+        <Text color="yellow" bold>{` [PLAN: Phase ${planPhase}/5 — ${planPhaseName}] `}</Text>
+      ) : planMode ? (
+        <Text color="yellow" bold>{' [PLAN] '}</Text>
+      ) : null}
       <Text dimColor>{`  ${modelName}  ·  ${providerName}  ·  `}</Text>
       <Text color={ctxColor} dimColor={!ctxColor}>{`${pct}% ctx`}</Text>
       {sessionCost && <Text dimColor>{`  ·  ${sessionCost}`}</Text>}
