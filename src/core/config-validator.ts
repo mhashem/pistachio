@@ -1,0 +1,159 @@
+/**
+ * S52 — Config validation.
+ *
+ * Validates config values at startup and provides clear error messages
+ * for misconfiguration.
+ */
+import { config } from './config.js';
+import { logger } from './logger.js';
+
+export interface ConfigIssue {
+  key: string;
+  level: 'error' | 'warning';
+  message: string;
+}
+
+const VALID_PROVIDERS = ['gemini', 'openai', 'claude', 'anthropic', 'ollama'];
+
+/**
+ * Validate config and return any issues found.
+ * Errors are fatal (should block startup); warnings are informational.
+ */
+export function validateConfig(): ConfigIssue[] {
+  const issues: ConfigIssue[] = [];
+
+  // Provider validation
+  const provider = config.get('provider');
+  if (!provider) {
+    issues.push({
+      key: 'provider',
+      level: 'error',
+      message: 'No provider set. Run: pistachio config set provider <gemini|openai|claude|ollama>',
+    });
+  } else if (!VALID_PROVIDERS.includes(provider.toLowerCase())) {
+    issues.push({
+      key: 'provider',
+      level: 'warning',
+      message: `Unknown provider "${provider}". Known providers: ${VALID_PROVIDERS.join(', ')}. Custom providers may work if configured correctly.`,
+    });
+  }
+
+  // API key validation (only for cloud providers)
+  const apiKey = config.get('apiKey');
+  if (provider && ['gemini', 'openai', 'claude', 'anthropic'].includes(provider.toLowerCase())) {
+    // Check env vars for provider-specific keys
+    const envKeys: Record<string, string[]> = {
+      gemini: ['GOOGLE_API_KEY', 'GEMINI_API_KEY'],
+      openai: ['OPENAI_API_KEY'],
+      claude: ['ANTHROPIC_API_KEY'],
+      anthropic: ['ANTHROPIC_API_KEY'],
+    };
+
+    const providerEnvKeys = envKeys[provider.toLowerCase()] ?? [];
+    const hasEnvKey = providerEnvKeys.some((k) => process.env[k]);
+
+    if (!apiKey && !hasEnvKey) {
+      issues.push({
+        key: 'apiKey',
+        level: 'warning',
+        message: `No API key found for ${provider}. Set via: pistachio config set apiKey <key> or environment variable (${providerEnvKeys.join(' / ')}).`,
+      });
+    }
+  }
+
+  // maxSteps validation
+  const maxSteps = config.get('maxSteps');
+  if (typeof maxSteps === 'number') {
+    if (maxSteps < 1) {
+      issues.push({
+        key: 'maxSteps',
+        level: 'error',
+        message: `maxSteps must be >= 1 (got ${maxSteps}).`,
+      });
+    } else if (maxSteps > 100) {
+      issues.push({
+        key: 'maxSteps',
+        level: 'warning',
+        message: `maxSteps is ${maxSteps} — very high values may cause runaway agent loops. Recommended: 10–50.`,
+      });
+    }
+  }
+
+  // Model validation
+  const model = config.get('model');
+  if (!model) {
+    issues.push({
+      key: 'model',
+      level: 'warning',
+      message: 'No model set — will use provider default.',
+    });
+  }
+
+  // Proxy validation
+  const proxy = config.get('proxy');
+  if (proxy) {
+    try {
+      new URL(proxy);
+    } catch {
+      issues.push({
+        key: 'proxy',
+        level: 'error',
+        message: `Invalid proxy URL: "${proxy}". Must be a valid URL (e.g., http://proxy.example.com:8080).`,
+      });
+    }
+  }
+
+  // Ollama host validation
+  const ollamaHost = config.get('ollamaHost');
+  if (provider === 'ollama' && ollamaHost) {
+    try {
+      new URL(ollamaHost);
+    } catch {
+      issues.push({
+        key: 'ollamaHost',
+        level: 'error',
+        message: `Invalid ollamaHost URL: "${ollamaHost}". Must be a valid URL.`,
+      });
+    }
+  }
+
+  // Sandbox validation
+  const sandbox = config.get('sandbox');
+  if (sandbox?.enabled) {
+    if (sandbox.additionalReadPaths?.some((p: string) => !p.startsWith('/'))) {
+      issues.push({
+        key: 'sandbox.additionalReadPaths',
+        level: 'warning',
+        message: 'Sandbox read paths should be absolute paths.',
+      });
+    }
+    if (sandbox.additionalWritePaths?.some((p: string) => !p.startsWith('/'))) {
+      issues.push({
+        key: 'sandbox.additionalWritePaths',
+        level: 'warning',
+        message: 'Sandbox write paths should be absolute paths.',
+      });
+    }
+  }
+
+  return issues;
+}
+
+/**
+ * Run validation and log any issues.
+ * Returns true if there are no errors (warnings are OK).
+ */
+export function validateAndLog(): boolean {
+  const issues = validateConfig();
+
+  for (const issue of issues) {
+    if (issue.level === 'error') {
+      logger.error(`Config error [${issue.key}]: ${issue.message}`);
+    } else {
+      logger.warn(`Config warning [${issue.key}]: ${issue.message}`);
+    }
+  }
+
+  const errors = issues.filter((i) => i.level === 'error');
+  return errors.length === 0;
+}

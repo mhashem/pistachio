@@ -20,9 +20,11 @@ export const SLASH_COMMANDS: ReadonlyArray<SlashCommand> = [
   { name: '/help', description: 'Show available commands' },
   { name: '/history', description: 'Show conversation history' },
   { name: '/plan', description: 'Toggle plan mode (read-only exploration)' },
+  { name: '/plans', description: 'List previous plan files' },
   { name: '/redo', description: 'Redo previously undone file changes' },
   { name: '/restore', description: 'Restore workspace to a previous git checkpoint' },
   { name: '/resume', description: 'Load a previous session' },
+  { name: '/sessions', description: 'List recent sessions (SQLite)' },
   { name: '/settings', description: 'Change provider, model, or preferences' },
   { name: '/undo', description: "Undo last turn's file changes" },
 ];

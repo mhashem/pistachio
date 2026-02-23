@@ -1,14 +1,18 @@
 import { ProjectContext, Skill } from '../types/agent.js';
+import type { AgentProfile } from './agent-profiles.js';
 
 export class PromptBuilder {
-  buildSystemPrompt(context: ProjectContext, skills: Skill[]): string {
+  buildSystemPrompt(context: ProjectContext, skills: Skill[], profile?: AgentProfile): string {
     const parts: string[] = [];
 
     // ── Section A: Identity & Role ────────────────────────────────────────────
     const projectName = context.name ?? 'the workspace';
-    const personaIntro = context.persona
-      ? context.persona.trim()
-      : `You are **Pistachio**, a senior-level AI Code Agent working in ${projectName}.`;
+    // Profile persona takes precedence, then context persona, then default
+    const personaIntro = profile?.persona
+      ? profile.persona.trim()
+      : context.persona
+        ? context.persona.trim()
+        : `You are **Pistachio**, a senior-level AI Code Agent working in ${projectName}.`;
 
     parts.push(personaIntro);
     parts.push('');
@@ -70,6 +74,11 @@ You operate in a strict four-phase loop. Follow it for EVERY non-trivial request
 - Before running any shell command, describe what it does in plain English.
 - For commands with side effects (installs, network calls, process kills), explain the impact.
 - NEVER pipe untrusted URLs to shell (\`curl URL | sh\` is forbidden unless the user provides the exact URL).`);
+
+    // ── Section B.9: Agent Profile Extension ────────────────────────────────
+    if (profile?.systemPromptExtension) {
+      parts.push(profile.systemPromptExtension);
+    }
 
     // ── Section C: Tool Selection Guide ──────────────────────────────────────
     parts.push(`

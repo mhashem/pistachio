@@ -1,17 +1,19 @@
 /**
- * Sprint 29 — SubagentTool tests.
+ * Sprint 29 → S46 — SubagentTool tests.
+ *
+ * Tests the enhanced sub-agent framework with agent profiles,
+ * parallel execution limits, and session persistence.
  */
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import type { ToolSet } from 'ai';
 import { SubagentTool } from '../subagent.js';
 
 // ── Hoisted shared state ──────────────────────────────────────────────────────
-// vi.hoisted() runs before vi.mock() factories, making these values accessible
-// inside the factory scope.
 
 const state = vi.hoisted(() => ({
   capturedTools: {} as ToolSet,
   capturedContext: {} as any,
+  capturedOptions: {} as any,
   chatFn: vi.fn<(prompt: string) => Promise<string>>().mockResolvedValue('Subagent result text.'),
 }));
 
@@ -23,9 +25,10 @@ vi.mock('../../core/logger.js', () => ({
 
 // Use a real function (not vi.fn().mockImplementation) so `new` works in ESM.
 vi.mock('../../core/agent.js', () => {
-  function MockAgentCoreV2(model: any, ctx: any, _skills: any, tools: ToolSet) {
+  function MockAgentCoreV2(model: any, ctx: any, _skills: any, tools: ToolSet, options: any) {
     state.capturedContext = ctx;
     state.capturedTools = tools;
+    state.capturedOptions = options ?? {};
   }
   MockAgentCoreV2.prototype.chat = function (prompt: string) {
     return state.chatFn(prompt);
@@ -43,10 +46,18 @@ function makeTools(names: string[]): ToolSet {
   return ts;
 }
 
+function createTool(overrides: Partial<ConstructorParameters<typeof SubagentTool>[1]> = {}) {
+  return new SubagentTool(mockModel, {
+    getTools: () => makeTools(['read_file', 'write_file', 'search_files', 'task_agent']),
+    ...overrides,
+  });
+}
+
 beforeEach(() => {
   vi.clearAllMocks();
   state.capturedTools = {};
   state.capturedContext = {};
+  state.capturedOptions = {};
   state.chatFn.mockResolvedValue('Subagent result text.');
 });
 
@@ -54,14 +65,15 @@ beforeEach(() => {
 
 describe('SubagentTool', () => {
   it('has name "task_agent" and is safe', () => {
-    const tool = new SubagentTool(mockModel, () => ({}));
+    const tool = createTool();
     expect(tool.name).toBe('task_agent');
     expect(tool.isSafe).toBe(true);
   });
 
   it('returns the result of subAgent.chat(prompt)', async () => {
-    const tool = new SubagentTool(mockModel, () => makeTools(['read_file']));
+    const tool = createTool();
     const result = await tool.execute({
+      subagent_type: 'general',
       description: 'read some files',
       prompt: 'Read all files in src/',
     });
@@ -70,46 +82,75 @@ describe('SubagentTool', () => {
 
   it('passes prompt directly to subAgent.chat', async () => {
     const promptText = 'Summarise all TypeScript interfaces in src/types/';
-    const tool = new SubagentTool(mockModel, () => makeTools(['read_file', 'search_files']));
-    await tool.execute({ description: 'analyse types', prompt: promptText });
+    const tool = createTool();
+    await tool.execute({ subagent_type: 'general', description: 'analyse types', prompt: promptText });
     expect(state.chatFn).toHaveBeenCalledWith(promptText);
   });
 
-  it('filters out task_agent from the subagent toolset to prevent recursion', async () => {
-    const parentTools = makeTools(['read_file', 'task_agent', 'write_file']);
-    const tool = new SubagentTool(mockModel, () => parentTools);
-    await tool.execute({ description: 'test', prompt: 'do something' });
+  it('always filters out task_agent from subagent toolset (depth limit)', async () => {
+    const tool = createTool();
+    await tool.execute({ subagent_type: 'general', description: 'test', prompt: 'do something' });
     expect(state.capturedTools).toHaveProperty('read_file');
     expect(state.capturedTools).toHaveProperty('write_file');
     expect(state.capturedTools).not.toHaveProperty('task_agent');
   });
+});
 
-  it('passes all non-task_agent tools through to the subagent', async () => {
-    const parentTools = makeTools(['read_file', 'write_file', 'run_shell_command', 'task_agent']);
-    const tool = new SubagentTool(mockModel, () => parentTools);
-    await tool.execute({ description: 'multi-tool task', prompt: 'run tests' });
-    expect(Object.keys(state.capturedTools)).toHaveLength(3);
+describe('Agent profiles', () => {
+  it('explore type should only get read-only tools', async () => {
+    const parentTools = makeTools([
+      'read_file', 'write_file', 'search_files', 'list_directory',
+      'run_shell_command', 'edit_file', 'task_agent',
+    ]);
+    const tool = new SubagentTool(mockModel, { getTools: () => parentTools });
+    await tool.execute({ subagent_type: 'explore', description: 'explore', prompt: 'look around' });
+
+    expect(state.capturedTools).toHaveProperty('read_file');
+    expect(state.capturedTools).toHaveProperty('search_files');
+    expect(state.capturedTools).toHaveProperty('list_directory');
+    expect(state.capturedTools).not.toHaveProperty('write_file');
+    expect(state.capturedTools).not.toHaveProperty('edit_file');
+    expect(state.capturedTools).not.toHaveProperty('run_shell_command');
     expect(state.capturedTools).not.toHaveProperty('task_agent');
   });
 
-  it('works when parent toolset has no task_agent key', async () => {
-    const parentTools = makeTools(['read_file', 'search_files']);
-    const tool = new SubagentTool(mockModel, () => parentTools);
-    await tool.execute({ description: 'safe', prompt: 'analyse' });
-    expect(Object.keys(state.capturedTools)).toHaveLength(2);
+  it('general type should get broad tools minus task_agent', async () => {
+    const parentTools = makeTools(['read_file', 'write_file', 'run_shell_command', 'task_agent']);
+    const tool = new SubagentTool(mockModel, { getTools: () => parentTools });
+    await tool.execute({ subagent_type: 'general', description: 'build', prompt: 'implement feature' });
+
+    expect(state.capturedTools).toHaveProperty('read_file');
+    expect(state.capturedTools).toHaveProperty('write_file');
+    expect(state.capturedTools).toHaveProperty('run_shell_command');
+    expect(state.capturedTools).not.toHaveProperty('task_agent');
   });
 
-  it('uses a focused persona in the subagent context', async () => {
-    const tool = new SubagentTool(mockModel, () => ({}));
-    await tool.execute({ description: 'focus', prompt: 'do focused work' });
-    expect(state.capturedContext.persona).toContain('Subagent');
-    expect(state.capturedContext.persona).toContain('delegated task');
+  it('should use explore profile settings (maxSteps=10)', async () => {
+    const tool = createTool();
+    await tool.execute({ subagent_type: 'explore', description: 'scan', prompt: 'scan code' });
+    expect(state.capturedOptions.profile?.name).toBe('explore');
+    expect(state.capturedOptions.maxSteps).toBe(10);
   });
 
+  it('should use general profile settings (maxSteps=10)', async () => {
+    const tool = createTool();
+    await tool.execute({ subagent_type: 'general', description: 'fix', prompt: 'fix bug' });
+    expect(state.capturedOptions.profile?.name).toBe('general');
+    expect(state.capturedOptions.maxSteps).toBe(10);
+  });
+
+  it('should default to general profile for unknown types', async () => {
+    const tool = createTool();
+    await tool.execute({ subagent_type: 'unknown_type', description: 'test', prompt: 'test' });
+    expect(state.capturedOptions.profile?.name).toBe('general');
+  });
+});
+
+describe('Lazy tool getter', () => {
   it('calls the lazy getter at execute() time, not at construction', async () => {
     const lateToolsRef: ToolSet = {};
     const getToolsFn = vi.fn(() => lateToolsRef);
-    const tool = new SubagentTool(mockModel, getToolsFn);
+    const tool = new SubagentTool(mockModel, { getTools: getToolsFn });
 
     // Getter not called at construction time
     expect(getToolsFn).not.toHaveBeenCalled();
@@ -117,8 +158,22 @@ describe('SubagentTool', () => {
     // Populate ref after construction — simulates cli.ts Object.assign pattern
     Object.assign(lateToolsRef, makeTools(['read_file']));
 
-    await tool.execute({ description: 'lazy test', prompt: 'check lazy loading' });
+    await tool.execute({ subagent_type: 'general', description: 'lazy test', prompt: 'check lazy loading' });
     expect(getToolsFn).toHaveBeenCalledOnce();
     expect(state.capturedTools).toHaveProperty('read_file');
+  });
+});
+
+describe('Error handling', () => {
+  it('should return error message when subagent.chat throws', async () => {
+    state.chatFn.mockRejectedValue(new Error('LLM API timeout'));
+    const tool = createTool();
+    const result = await tool.execute({
+      subagent_type: 'general',
+      description: 'failing task',
+      prompt: 'do something',
+    });
+    expect(result).toContain('Error');
+    expect(result).toContain('LLM API timeout');
   });
 });

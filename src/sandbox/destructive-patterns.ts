@@ -2,12 +2,27 @@
  * Destructive command detection — identifies dangerous shell commands
  * before they execute. Used to enhance HITL warnings and trigger
  * automatic git checkpoints.
+ *
+ * S47: Upgraded to chain-aware analysis. Commands are split into individual
+ * segments (pipes, &&, ||, ;, subshells) and each is classified independently.
+ * This catches dangerous commands hidden in chains like `echo ok && rm -rf /`.
  */
+
+import {
+  extractAllCommandsSync,
+  type ExtractedCommand,
+} from './bash-parser.js';
 
 export interface DestructiveMatch {
   pattern: string;
   severity: 'critical' | 'warning';
   matchedText: string;
+  /** Which command in a chain triggered this (1-based). Undefined for legacy single-string mode. */
+  chainPosition?: number;
+  /** Total commands in the chain. Undefined for legacy single-string mode. */
+  chainTotal?: number;
+  /** Whether the dangerous command is inside a subshell / command substitution. */
+  nested?: boolean;
 }
 
 interface PatternDef {
@@ -101,8 +116,66 @@ export function detectDestructivePatterns(
 }
 
 /**
+ * S47: Chain-aware destructive command analysis.
+ *
+ * Two-pass approach:
+ *   1. Run patterns against the full command string (catches cross-segment patterns
+ *      like `curl ... | bash` that span pipes)
+ *   2. Split into segments and classify each independently (catches hidden commands
+ *      in chains like `echo "safe" && rm -rf /`)
+ *
+ * Results are deduplicated by matched text to avoid double-reporting.
+ */
+export function detectDestructivePatternsChainAware(
+  command: string,
+  customPatterns?: string[],
+): DestructiveMatch[] {
+  const commands = extractAllCommandsSync(command);
+
+  // If only one command (no chains), delegate to simple detection
+  if (commands.length <= 1) {
+    return detectDestructivePatterns(command, customPatterns);
+  }
+
+  // Pass 1: full-string patterns (catches cross-segment patterns like curl | sh)
+  const fullMatches = detectDestructivePatterns(command, customPatterns);
+
+  // Pass 2: per-segment patterns with position info
+  const segmentMatches: DestructiveMatch[] = [];
+  for (const cmd of commands) {
+    const cmdMatches = detectDestructivePatterns(cmd.text, customPatterns);
+    for (const m of cmdMatches) {
+      segmentMatches.push({
+        ...m,
+        chainPosition: cmd.position,
+        chainTotal: cmd.total,
+        nested: cmd.nested,
+      });
+    }
+  }
+
+  // Merge: deduplicate by matchedText, preferring segment matches (have position info)
+  const seen = new Set<string>();
+  const result: DestructiveMatch[] = [];
+
+  for (const m of segmentMatches) {
+    seen.add(m.matchedText);
+    result.push(m);
+  }
+  for (const m of fullMatches) {
+    if (!seen.has(m.matchedText)) {
+      result.push(m);
+    }
+  }
+
+  return result;
+}
+
+/**
  * Format destructive matches into a human-readable warning string
  * suitable for prepending to HITL confirmation messages.
+ *
+ * S47: Enhanced with chain position information.
  */
 export function formatDestructiveWarning(matches: DestructiveMatch[]): string {
   if (matches.length === 0) return '';
@@ -115,7 +188,12 @@ export function formatDestructiveWarning(matches: DestructiveMatch[]): string {
 
   const lines = matches.map((m) => {
     const sev = m.severity === 'critical' ? '[CRITICAL]' : '[WARNING]';
-    return `  ${sev} ${m.pattern}: "${m.matchedText}"`;
+    const pos =
+      m.chainPosition !== undefined && m.chainTotal !== undefined && m.chainTotal > 1
+        ? ` in position ${m.chainPosition} of ${m.chainTotal}-command chain`
+        : '';
+    const nest = m.nested ? ' (inside subshell)' : '';
+    return `  ${sev} ${m.pattern}: "${m.matchedText}"${pos}${nest}`;
   });
 
   return `${header}\n${lines.join('\n')}`;

@@ -6,8 +6,10 @@ import type { SnapshotManager } from '../snapshots/snapshot-manager.js';
 import { logger } from '../core/logger.js';
 import {
   detectDestructivePatterns,
+  detectDestructivePatternsChainAware,
   formatDestructiveWarning,
 } from '../sandbox/destructive-patterns.js';
+import { type AgentProfile, isToolAllowed } from '../core/agent-profiles.js';
 import * as fs from 'fs/promises';
 
 /**
@@ -56,6 +58,7 @@ export function adaptTool(
   snapshotManager?: SnapshotManager,
   planModeRef?: { current: boolean },
   destructivePatterns?: string[],
+  profileRef?: { current: AgentProfile | undefined },
 ) {
   return tool({
     description: t.description,
@@ -65,8 +68,16 @@ export function adaptTool(
       // 1. Stop global spinner for tool feedback
       spinnerFns?.stop();
 
-      // 0. Plan mode — block mutating tools
-      if (planModeRef?.current && !t.isSafe) {
+      // 0. Agent profile tool restriction — check if the active profile allows this tool
+      const activeProfile = profileRef?.current;
+      if (activeProfile && !isToolAllowed(activeProfile, t.name)) {
+        spinnerFns?.start('Thinking...');
+        const mode = activeProfile.name;
+        return `Error: "${t.name}" is blocked for the "${mode}" agent. Only allowed tools: ${activeProfile.toolRules.filter((r) => r.access === 'allow').map((r) => r.pattern).join(', ') || 'read-only tools'}. ${mode === 'plan' ? 'Exit plan mode first with /plan.' : ''}`;
+      }
+
+      // 0b. Legacy plan mode fallback — block mutating tools (kept for backward compat)
+      if (!activeProfile && planModeRef?.current && !t.isSafe) {
         spinnerFns?.start('Thinking...');
         return `Error: "${t.name}" is blocked in plan mode. Only read-only tools are allowed. Exit plan mode first with /plan.`;
       }
@@ -122,9 +133,12 @@ export function adaptTool(
           // Non-critical — proceed without diff preview
         }
 
-        // Destructive command detection for shell commands
+        // Destructive command detection for shell commands (S47: chain-aware)
         if (t.name === 'run_shell_command' && args.command) {
-          const destructiveMatches = detectDestructivePatterns(args.command, destructivePatterns);
+          const destructiveMatches = detectDestructivePatternsChainAware(
+            args.command,
+            destructivePatterns,
+          );
           if (destructiveMatches.length > 0) {
             const warning = formatDestructiveWarning(destructiveMatches);
             msg = msg ? `${warning}\n${msg}` : warning;
@@ -187,9 +201,12 @@ export function adaptTool(
         }
       }
 
-      // 4b. Auto-checkpoint before critical destructive shell commands
+      // 4b. Auto-checkpoint before critical destructive shell commands (S47: chain-aware)
       if (snapshotManager && t.name === 'run_shell_command' && args.command) {
-        const shellMatches = detectDestructivePatterns(args.command, destructivePatterns);
+        const shellMatches = detectDestructivePatternsChainAware(
+          args.command,
+          destructivePatterns,
+        );
         if (shellMatches.some((m) => m.severity === 'critical')) {
           try {
             await snapshotManager.captureGitCheckpoint();
@@ -270,6 +287,7 @@ export function adaptTools(
   snapshotManager?: SnapshotManager,
   planModeRef?: { current: boolean },
   destructivePatterns?: string[],
+  profileRef?: { current: AgentProfile | undefined },
 ): ToolSet {
   const result: ToolSet = {};
   for (const t of tools) {
@@ -281,6 +299,7 @@ export function adaptTools(
       snapshotManager,
       planModeRef,
       destructivePatterns,
+      profileRef,
     ) as any;
   }
 

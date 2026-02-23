@@ -8,6 +8,8 @@ import { LLMStream } from './llm-stream.js';
 import { Message } from '../types/provider.js';
 import type { LLMHooks } from '../hooks/llm-hooks.js';
 import { session } from './session.js';
+import type { AgentProfile } from './agent-profiles.js';
+import type { SessionStore } from './session-store.js';
 
 const MAX_TOKENS = 100_000;
 /** Warn the user when token usage passes this fraction. */
@@ -34,10 +36,16 @@ const DEFAULT_MAX_STEPS = 25;
  * - HITL, truncation, and spinner are handled by tool adapter wrappers
  */
 export interface AgentOptions {
-  /** Maximum tool-call round-trips per turn. Defaults to 10. */
+  /** Maximum tool-call round-trips per turn. Defaults to 25. */
   maxSteps?: number;
   /** Optional LLM-level hook chain (system/params/headers transforms). */
   llmHooks?: LLMHooks;
+  /** Agent profile — defines persona, tool restrictions, and behavior. Defaults to 'build'. */
+  profile?: AgentProfile;
+  /** S45: SQLite session store for persistence. */
+  sessionStore?: SessionStore;
+  /** S45: Session ID for persistence. Required if sessionStore is provided. */
+  sessionId?: string;
 }
 
 export class AgentCoreV2 {
@@ -57,6 +65,12 @@ export class AgentCoreV2 {
   private maxSteps: number;
   private llmHooks?: LLMHooks;
   private turnCount = 0;
+  /** The active agent profile. Exposed for UI display. */
+  public readonly profile?: AgentProfile;
+  /** S45: SQLite session store for persistence. */
+  private sessionStore?: SessionStore;
+  /** S45: Session ID for persistence. */
+  public readonly sessionId?: string;
 
   constructor(
     private model: LanguageModel,
@@ -65,12 +79,16 @@ export class AgentCoreV2 {
     private tools: ToolSet,
     options: AgentOptions = {},
   ) {
-    this.maxSteps = options.maxSteps ?? DEFAULT_MAX_STEPS;
+    this.profile = options.profile;
+    this.sessionStore = options.sessionStore;
+    this.sessionId = options.sessionId;
+    // Profile maxSteps < explicit option < default
+    this.maxSteps = options.maxSteps ?? options.profile?.maxSteps ?? DEFAULT_MAX_STEPS;
     this.llmHooks = options.llmHooks;
     const promptBuilder = new PromptBuilder();
-    this.systemPrompt = promptBuilder.buildSystemPrompt(context, skills);
+    this.systemPrompt = promptBuilder.buildSystemPrompt(context, skills, options.profile);
     logger.info(
-      `AgentCoreV2 initialized — maxSteps: ${this.maxSteps}, systemPromptLen: ${this.systemPrompt.length} chars`,
+      `AgentCoreV2 initialized — profile: ${options.profile?.name ?? 'default'}, maxSteps: ${this.maxSteps}, sessionId: ${this.sessionId ?? 'none'}, systemPromptLen: ${this.systemPrompt.length} chars`,
     );
   }
 
@@ -82,6 +100,14 @@ export class AgentCoreV2 {
       `[Turn ${turn}] User input (${userInput.length} chars, history: ${this.messages.length} msgs, ctx: ${(tokensBefore * 100).toFixed(1)}%): ${userInput.slice(0, 200)}${userInput.length > 200 ? '…' : ''}`,
     );
     this.messages.push({ role: 'user', content: userInput });
+
+    // S45: Persist user message to SQLite
+    this.persistMessage({ role: 'user', content: userInput });
+
+    // Auto-title on first user message
+    if (this.turnCount === 1) {
+      this.autoTitle(userInput);
+    }
 
     // Auto-compact when context is critically full before pruning
     if (tokensBefore >= COMPACTION_AUTO_PCT) {
@@ -109,6 +135,9 @@ export class AgentCoreV2 {
     // Persist all response messages (assistant + tool results from all steps)
     this.messages.push(...result.responseMessages);
 
+    // S45: Persist response messages to SQLite
+    this.persistResponseMessages(result.responseMessages);
+
     const tokensAfter = this.getTokenUsagePct();
     logger.info(
       `[Turn ${turn}] Done — finishReason: ${result.finishReason}, steps: ${result.stepCount}, responseLen: ${result.text?.length ?? 0} chars, ctx: ${(tokensAfter * 100).toFixed(1)}%`,
@@ -132,6 +161,14 @@ export class AgentCoreV2 {
       `[Turn ${turn}] User input/stream (${userInput.length} chars, history: ${this.messages.length} msgs, ctx: ${(tokensBefore * 100).toFixed(1)}%): ${userInput.slice(0, 200)}${userInput.length > 200 ? '…' : ''}`,
     );
     this.messages.push({ role: 'user', content: userInput });
+
+    // S45: Persist user message to SQLite
+    this.persistMessage({ role: 'user', content: userInput });
+
+    // Auto-title on first user message
+    if (this.turnCount === 1) {
+      this.autoTitle(userInput);
+    }
 
     // Auto-compact when context is critically full before pruning
     if (tokensBefore >= COMPACTION_AUTO_PCT) {
@@ -175,6 +212,9 @@ export class AgentCoreV2 {
     // Persist all response messages (set by onComplete above)
     if (streamMeta) {
       this.messages.push(...streamMeta.responseMessages);
+
+      // S45: Persist response messages to SQLite
+      this.persistResponseMessages(streamMeta.responseMessages);
     }
 
     const tokensAfter = this.getTokenUsagePct();
@@ -423,5 +463,59 @@ export class AgentCoreV2 {
     }
 
     return result;
+  }
+
+  /**
+   * S52: Inject a synthetic context message into the conversation.
+   * Used by the doom loop → ask elevation to redirect the agent.
+   */
+  injectSyntheticContext(text: string): void {
+    this.messages.push({ role: 'user', content: text });
+    logger.info(`Injected synthetic context: ${text.slice(0, 120)}…`);
+  }
+
+  // ─── S45: Session Persistence Helpers ──────────────────────────────────
+
+  /**
+   * Persist a single legacy message to SQLite (fire-and-forget).
+   */
+  private persistMessage(msg: { role: string; content: string; tool_calls?: any[]; tool_call_id?: string; name?: string }): void {
+    if (!this.sessionStore || !this.sessionId) return;
+    try {
+      this.sessionStore.addMessage(this.sessionId, msg);
+    } catch (err: unknown) {
+      const errMsg = err instanceof Error ? err.message : String(err);
+      logger.warn(`Failed to persist message: ${errMsg}`);
+    }
+  }
+
+  /**
+   * Convert ModelMessage[] to legacy format and persist all to SQLite.
+   */
+  private persistResponseMessages(responseMessages: ModelMessage[]): void {
+    if (!this.sessionStore || !this.sessionId) return;
+    try {
+      const legacy = this.coreToLegacyMessages(responseMessages);
+      if (legacy.length > 0) {
+        this.sessionStore.addMessages(this.sessionId, legacy);
+      }
+    } catch (err: unknown) {
+      const errMsg = err instanceof Error ? err.message : String(err);
+      logger.warn(`Failed to persist response messages: ${errMsg}`);
+    }
+  }
+
+  /**
+   * Auto-generate a session title from the first user message.
+   */
+  private autoTitle(userInput: string): void {
+    if (!this.sessionStore || !this.sessionId) return;
+    try {
+      const { SessionStore: SS } = require('./session-store.js');
+      const title = SS.generateTitle(userInput);
+      this.sessionStore.updateTitle(this.sessionId, title);
+    } catch {
+      // Non-critical
+    }
   }
 }
