@@ -53,6 +53,31 @@ export const REVIEWER_PROFILE: AgentProfile = {
   canSpawnSubagents: false,
 };
 
+// ── Verifier Profile ─────────────────────────────────────────────────────────
+
+export const VERIFIER_PROFILE: AgentProfile = {
+  name: 'verifier',
+  description:
+    'Test execution agent. Can run tests, build commands, and read files to verify functionality.',
+  persona:
+    'You are **Pistachio Verifier**, a strict execution agent. ' +
+    'Your job is to verify implementations by executing test commands or writing temporary test scripts. ' +
+    'You CANNOT modify existing source code. You CAN write new temporary test files if needed, and run shell commands.',
+  systemPromptExtension: `## Verifier Constraints
+
+1. MUST NOT modify existing application source code.
+2. CAN create new test files (e.g. \`test.ts\`) to verify functionality if no existing tests cover it.
+3. MUST run shell commands (like \`npm test\`, \`tsc\`, or \`node test.js\`) to prove the implementation works.
+4. MUST provide a clear summary of what commands were run and their exact exit status/output.`,
+  toolRules: REVIEWER_TOOLS.map((name) => ({
+    pattern: name,
+    access: 'allow' as ToolAccess,
+  })).concat([{ pattern: 'write_file', access: 'allow' }]),
+  defaultToolAccess: 'deny',
+  maxSteps: 10,
+  canSpawnSubagents: false,
+};
+
 // ── Agent Definitions ────────────────────────────────────────────────────────
 
 export const PLANNER_DEFINITION: AgentDefinition = {
@@ -70,5 +95,11 @@ export const REVIEWER_DEFINITION: AgentDefinition = {
 export const IMPLEMENTER_DEFINITION: AgentDefinition = {
   profile: BUILD_PROFILE,
   role: 'implementer',
+  maxRetries: 2,
+};
+
+export const VERIFIER_DEFINITION: AgentDefinition = {
+  profile: VERIFIER_PROFILE,
+  role: 'verifier',
   maxRetries: 2,
 };

@@ -32,8 +32,14 @@ import {
   buildPlanReviewPrompt,
   buildCodeReviewPrompt,
   buildImplementerPrompt,
+  buildVerifierPrompt,
 } from './prompts.js';
-import { PLANNER_DEFINITION, REVIEWER_DEFINITION, IMPLEMENTER_DEFINITION } from './profiles.js';
+import {
+  PLANNER_DEFINITION,
+  REVIEWER_DEFINITION,
+  IMPLEMENTER_DEFINITION,
+  VERIFIER_DEFINITION,
+} from './profiles.js';
 import { logger } from '../logger.js';
 
 // ── Depth Guard ──────────────────────────────────────────────────────────────
@@ -222,6 +228,41 @@ async function runImplementer(
   return 'Error: Implementer failed after all retry attempts.';
 }
 
+async function runVerifier(
+  config: OrchestratorConfig,
+  state: SharedState,
+  onEvent?: PipelineEventHandler,
+): Promise<string> {
+  const maxAttempts = VERIFIER_DEFINITION.maxRetries + 1;
+
+  for (let iteration = 1; iteration <= maxAttempts; iteration++) {
+    config.signal?.throwIfAborted();
+
+    emit(onEvent, 'agent-start', { agentRole: 'verifier', iteration });
+
+    const suffix = `${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+    const agent = createPipelineAgent(VERIFIER_DEFINITION, config, suffix);
+    const prompt = buildVerifierPrompt(state, iteration);
+
+    try {
+      const response = await agent.chat(prompt);
+      state.reasoningTraces.get('verifier' as any)?.push(response);
+      emit(onEvent, 'agent-complete', { agentRole: 'verifier', iteration });
+      return response;
+    } catch (error: unknown) {
+      const msg = error instanceof Error ? error.message : String(error);
+      logger.error(`Verifier iteration ${iteration} error: ${msg}`);
+      addReflection(state.reflections, reflectionFromError('verifier' as any, iteration, msg));
+
+      if (iteration < maxAttempts) {
+        emit(onEvent, 'agent-retry', { agentRole: 'verifier', iteration });
+      }
+    }
+  }
+
+  return 'Error: Verifier failed after all retry attempts.';
+}
+
 // ── Strategy Executors ───────────────────────────────────────────────────────
 
 async function executeDirect(
@@ -229,6 +270,7 @@ async function executeDirect(
   state: SharedState,
   onEvent?: PipelineEventHandler,
 ): Promise<string> {
+  logger.info('[PIPELINE] ⠋ Stage: [CODING]');
   const result = await runImplementer(config, state, onEvent);
   state.implementationSummary = result;
   return result;
@@ -241,6 +283,7 @@ async function executePlanImplementReview(
 ): Promise<string> {
   const maxCycles = config.maxPipelineRetries ?? 2;
 
+  logger.info('[PIPELINE] ⠋ Stage: [PLANNING]');
   // Planner
   const plan = await runPlanner(config, state, onEvent);
   if (!plan) {
@@ -251,10 +294,17 @@ async function executePlanImplementReview(
   for (let cycle = 0; cycle <= maxCycles; cycle++) {
     config.signal?.throwIfAborted();
 
+    logger.info('[PIPELINE] ⠋ Stage: [CODING]');
     // Implementer
     const implResult = await runImplementer(config, state, onEvent);
     state.implementationSummary = implResult;
 
+    logger.info('[PIPELINE] ⠋ Stage: [VERIFYING]');
+    // Verifier
+    const verifierResult = await runVerifier(config, state, onEvent);
+    state.verificationSummary = verifierResult;
+
+    logger.info('[PIPELINE] ⠋ Stage: [REVIEWING]');
     // Code review
     const codeReview = await runReviewer(config, state, 'code', onEvent);
     state.codeReview = codeReview;
@@ -271,7 +321,7 @@ async function executePlanImplementReview(
 
     if (cycle < maxCycles) {
       logger.info(
-        `Pipeline: code review rejected (cycle ${cycle + 1}/${maxCycles + 1}) — retrying implementer`,
+        `↺ Self-Correcting: Pipeline code review rejected (cycle ${cycle + 1}/${maxCycles + 1}) — retrying implementer`,
       );
     }
   }
@@ -285,65 +335,103 @@ async function executeFullPipeline(
   onEvent?: PipelineEventHandler,
 ): Promise<string> {
   const maxCycles = config.maxPipelineRetries ?? 2;
+  let currentCycle = 0;
 
-  // ── Gate 1: Plan review ────────────────────────────────────────────────
-  for (let planCycle = 0; planCycle <= maxCycles; planCycle++) {
+  while (currentCycle <= maxCycles) {
     config.signal?.throwIfAborted();
+    currentCycle++;
 
-    const plan = await runPlanner(config, state, onEvent);
-    if (!plan) {
-      return 'Error: Planner failed to produce a valid plan after all attempts.';
+    logger.info('[PIPELINE] ⠋ Stage: [PLANNING]');
+    // ── Gate 1: Plan review ────────────────────────────────────────────────
+    let planApproved = false;
+    for (let planCycle = 0; planCycle <= maxCycles; planCycle++) {
+      config.signal?.throwIfAborted();
+
+      const plan = await runPlanner(config, state, onEvent);
+      if (!plan) {
+        return 'Error: Planner failed to produce a valid plan after all attempts.';
+      }
+      state.plan = plan;
+
+      logger.info('[PIPELINE] ⠋ Stage: [REVIEWING PLAN]');
+      const planReview = await runReviewer(config, state, 'plan', onEvent);
+      state.planReview = planReview;
+
+      if (planReview.approved) {
+        emit(onEvent, 'gate-pass', { agentRole: 'reviewer', data: { gate: 'plan' } });
+        planApproved = true;
+        break;
+      }
+
+      emit(onEvent, 'gate-fail', { agentRole: 'reviewer', data: { gate: 'plan' } });
+      addReflection(state.reflections, reflectionFromReview('planner', planCycle + 1, planReview));
+
+      if (planCycle === maxCycles) {
+        // Plan never approved — proceed with best-effort plan
+        logger.warn(
+          'Full pipeline: plan never approved after all cycles — proceeding with last plan',
+        );
+      }
     }
-    state.plan = plan;
 
-    const planReview = await runReviewer(config, state, 'plan', onEvent);
-    state.planReview = planReview;
+    logger.info('[PIPELINE] ⠋ Stage: [CODING]');
+    // ── Gate 2: Code review ────────────────────────────────────────────────
+    let codeApproved = false;
+    let needsReplan = false;
 
-    if (planReview.approved) {
-      emit(onEvent, 'gate-pass', { agentRole: 'reviewer', data: { gate: 'plan' } });
-      break;
+    for (let codeCycle = 0; codeCycle <= maxCycles; codeCycle++) {
+      config.signal?.throwIfAborted();
+
+      const implResult = await runImplementer(config, state, onEvent);
+      state.implementationSummary = implResult;
+
+      logger.info('[PIPELINE] ⠋ Stage: [VERIFYING]');
+      const verifierResult = await runVerifier(config, state, onEvent);
+      state.verificationSummary = verifierResult;
+
+      logger.info('[PIPELINE] ⠋ Stage: [REVIEWING]');
+      const codeReview = await runReviewer(config, state, 'code', onEvent);
+      state.codeReview = codeReview;
+
+      if (codeReview.approved) {
+        emit(onEvent, 'gate-pass', { agentRole: 'reviewer', data: { gate: 'code' } });
+        codeApproved = true;
+        return implResult;
+      }
+
+      emit(onEvent, 'gate-fail', { agentRole: 'reviewer', data: { gate: 'code' } });
+
+      if (codeReview.requiresReplan) {
+        logger.warn('↺ Self-Correcting: Reviewer requested a replan due to fundamental flaws.');
+        needsReplan = true;
+        addReflection(
+          state.reflections,
+          reflectionFromReview('planner', currentCycle + 1, codeReview),
+        );
+        break;
+      }
+
+      addReflection(
+        state.reflections,
+        reflectionFromReview('implementer', codeCycle + 1, codeReview),
+      );
+
+      if (codeCycle < maxCycles) {
+        logger.info(
+          `↺ Self-Correcting: Code review rejected (cycle ${codeCycle + 1}/${maxCycles + 1}) — retrying implementer`,
+        );
+      }
     }
 
-    emit(onEvent, 'gate-fail', { agentRole: 'reviewer', data: { gate: 'plan' } });
-    addReflection(state.reflections, reflectionFromReview('planner', planCycle + 1, planReview));
-
-    if (planCycle === maxCycles) {
-      // Plan never approved — proceed with best-effort plan
-      logger.warn(
-        'Full pipeline: plan never approved after all cycles — proceeding with last plan',
+    if (!needsReplan && !codeApproved) {
+      return (
+        state.implementationSummary ??
+        'Error: Pipeline exhausted all retry cycles without approval.'
       );
     }
   }
 
-  // ── Gate 2: Code review ────────────────────────────────────────────────
-  for (let codeCycle = 0; codeCycle <= maxCycles; codeCycle++) {
-    config.signal?.throwIfAborted();
-
-    const implResult = await runImplementer(config, state, onEvent);
-    state.implementationSummary = implResult;
-
-    const codeReview = await runReviewer(config, state, 'code', onEvent);
-    state.codeReview = codeReview;
-
-    if (codeReview.approved) {
-      emit(onEvent, 'gate-pass', { agentRole: 'reviewer', data: { gate: 'code' } });
-      return implResult;
-    }
-
-    emit(onEvent, 'gate-fail', { agentRole: 'reviewer', data: { gate: 'code' } });
-    addReflection(
-      state.reflections,
-      reflectionFromReview('implementer', codeCycle + 1, codeReview),
-    );
-
-    if (codeCycle < maxCycles) {
-      logger.info(
-        `Full pipeline: code review rejected (cycle ${codeCycle + 1}/${maxCycles + 1}) — retrying implementer`,
-      );
-    }
-  }
-
-  return state.implementationSummary ?? 'Error: Pipeline exhausted all retry cycles.';
+  return state.implementationSummary ?? 'Error: Pipeline exhausted all global retry cycles.';
 }
 
 // ── Public API ───────────────────────────────────────────────────────────────
@@ -432,6 +520,7 @@ function createInitialState(
       ['planner', []],
       ['reviewer', []],
       ['implementer', []],
+      ['verifier', []],
     ]),
     userTask,
   };

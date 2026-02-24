@@ -137,6 +137,8 @@ describe('orchestrate — plan-implement-review strategy', () => {
       '```json\n' + JSON.stringify(makePlan()) + '\n```',
       // Implementer
       'Implemented the fix successfully',
+      // Verifier
+      'Ran tests, they passed',
       // Reviewer (code)
       '```json\n' + JSON.stringify(makeApprovedVerdict()) + '\n```',
     ]);
@@ -172,6 +174,8 @@ describe('orchestrate — full-pipeline strategy', () => {
       '```json\n' + JSON.stringify(makeApprovedVerdict()) + '\n```',
       // Implementer
       'Implemented everything',
+      // Verifier
+      'Ran tests, they passed',
       // Reviewer (code) — approved
       '```json\n' + JSON.stringify(makeApprovedVerdict()) + '\n```',
     ]);
@@ -199,6 +203,8 @@ describe('gate failure and reflexion', () => {
       '```json\n' + JSON.stringify(makePlan()) + '\n```',
       // Implementer (attempt 1)
       'First attempt',
+      // Verifier
+      'Ran tests, they passed',
       // Reviewer — rejected
       '```json\n' + JSON.stringify(makeRejectedVerdict()) + '\n```',
     ]);
@@ -273,6 +279,8 @@ describe('reviewer error', () => {
       '```json\n' + JSON.stringify(makePlan()) + '\n```',
       // Implementer
       'Implemented successfully',
+      // Verifier
+      'Ran tests, they passed',
       // Reviewer — invalid JSON (parse failure → advisory pass)
       'This is not valid JSON at all',
     ]);
