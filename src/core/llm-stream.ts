@@ -340,13 +340,13 @@ function makeStepHandler(turn: number) {
     const outputSig =
       toolResults && toolResults.length > 0
         ? JSON.stringify(
-          toolResults.map((tr: any) => {
-            const result = tr.result ?? tr.output ?? '';
-            // Truncate to 500 chars for comparison — enough to detect different errors
-            const str = typeof result === 'string' ? result : JSON.stringify(result);
-            return str.slice(0, 500);
-          }),
-        )
+            toolResults.map((tr: any) => {
+              const result = tr.result ?? tr.output ?? '';
+              // Truncate to 500 chars for comparison — enough to detect different errors
+              const str = typeof result === 'string' ? result : JSON.stringify(result);
+              return str.slice(0, 500);
+            }),
+          )
         : '';
 
     // Compare both input AND output signatures
@@ -533,9 +533,9 @@ export const LLMStream = {
         typeof rawReasoning === 'string'
           ? rawReasoning
           : (rawReasoning as any[])
-            .map((r: any) => r.text ?? r.reasoning ?? '')
-            .filter(Boolean)
-            .join('');
+              .map((r: any) => r.text ?? r.reasoning ?? '')
+              .filter(Boolean)
+              .join('');
       if (reasoningText) {
         logger.debug(
           `[Turn ${input.turn}] Reasoning: ${reasoningText.slice(0, 200)}${reasoningText.length > 200 ? '…' : ''}`,
@@ -577,7 +577,7 @@ export const LLMStream = {
    * Fires input.onComplete with final StreamMeta after the stream ends.
    * Fires input.onMaxStepsReached if maxSteps or a loop is detected.
    */
-  async* stream(input: StreamInput): AsyncIterable<string> {
+  async *stream(input: StreamInput): AsyncIterable<string> {
     const { model, system, llmOptions, providerId, modelId, providerOptions, requestUrl } =
       await prepareCall(input);
 

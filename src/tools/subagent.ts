@@ -24,6 +24,7 @@ import {
   type AgentProfile,
 } from '../core/agent-profiles.js';
 import type { SessionStore } from '../core/session-store.js';
+import type { OrchestratorConfig } from '../core/orchestration/types.js';
 
 /** Maximum concurrent sub-agents per parent turn. */
 const MAX_CONCURRENT = 3;
@@ -38,6 +39,8 @@ export interface SubagentToolOptions {
   parentSessionId?: string;
   /** SQLite session store for child session persistence. */
   sessionStore?: SessionStore;
+  /** Optional orchestrator config factory — enables multi-agent pipeline delegation. */
+  orchestratorConfig?: () => OrchestratorConfig | undefined;
 }
 
 export class SubagentTool implements Tool {
@@ -79,12 +82,15 @@ export class SubagentTool implements Tool {
   public parentSessionId?: string;
   /** Set after construction once SessionStore is initialized. */
   public sessionStore?: SessionStore;
+  /** Optional orchestrator config factory. */
+  private orchestratorConfig?: () => OrchestratorConfig | undefined;
 
   constructor(model: LanguageModel, options: SubagentToolOptions) {
     this.model = model;
     this.getTools = options.getTools;
     this.parentSessionId = options.parentSessionId;
     this.sessionStore = options.sessionStore;
+    this.orchestratorConfig = options.orchestratorConfig;
   }
 
   async execute({
@@ -96,6 +102,22 @@ export class SubagentTool implements Tool {
     description: string;
     prompt: string;
   }): Promise<string> {
+    // Orchestrator delegation path — if configured, route through multi-agent pipeline
+    if (this.orchestratorConfig) {
+      const orchConfig = this.orchestratorConfig();
+      if (orchConfig) {
+        try {
+          const { orchestrate } = await import('../core/orchestration/orchestrator.js');
+          const { result } = await orchestrate(prompt, orchConfig);
+          return result;
+        } catch (error: unknown) {
+          const errorMsg = error instanceof Error ? error.message : String(error);
+          logger.warn(`Orchestrator failed, falling back to simple subagent: ${errorMsg}`);
+          // Fall through to original behavior
+        }
+      }
+    }
+
     // Concurrency check
     if (activeSubagents >= MAX_CONCURRENT) {
       return `Error: Maximum ${MAX_CONCURRENT} concurrent subagents reached. Wait for existing subagents to complete.`;

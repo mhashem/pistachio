@@ -8,10 +8,12 @@
 import { readFileSync, existsSync, readdirSync } from 'fs';
 import * as path from 'path';
 import { BUILT_IN_PROFILES, type AgentProfile, type ToolAccess } from './agent-profiles.js';
+import type { AgentDefinition } from './orchestration/types.js';
 import { logger } from './logger.js';
 
 export class AgentRegistry {
   private profiles: Map<string, AgentProfile> = new Map();
+  private definitions: Map<string, AgentDefinition> = new Map();
 
   constructor() {
     // Register all built-in profiles
@@ -60,6 +62,25 @@ export class AgentRegistry {
    */
   listProfiles(): AgentProfile[] {
     return [...this.profiles.values()];
+  }
+
+  /**
+   * Register an agent definition (profile + orchestration role metadata).
+   * Also registers the profile if not already present.
+   */
+  registerDefinition(definition: AgentDefinition): void {
+    this.definitions.set(definition.role, definition);
+    if (!this.profiles.has(definition.profile.name)) {
+      this.profiles.set(definition.profile.name, definition.profile);
+    }
+    logger.info(`AgentRegistry: registered definition for role "${definition.role}"`);
+  }
+
+  /**
+   * Get an agent definition by role. Returns undefined if not found.
+   */
+  getDefinition(role: string): AgentDefinition | undefined {
+    return this.definitions.get(role);
   }
 
   /**

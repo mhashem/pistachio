@@ -26,14 +26,12 @@ export class OAuth2TokenManager {
   private oauth2Client: OAuth2Client;
   private cached: CachedToken | null = null;
   private inflight: Promise<string> | null = null;
+  private fetchFn: typeof globalThis.fetch;
 
-  constructor(config: OAuth2Config, _fetchFn?: typeof globalThis.fetch) {
+  constructor(config: OAuth2Config, fetchFn?: typeof globalThis.fetch) {
     this.config = config;
-    this.oauth2Client = new OAuth2Client(
-      config.clientId,
-      config.clientSecret,
-      config.tokenUrl,
-    );
+    this.fetchFn = fetchFn ?? globalThis.fetch;
+    this.oauth2Client = new OAuth2Client(config.clientId, config.clientSecret, config.tokenUrl);
   }
 
   /**
@@ -104,7 +102,7 @@ export class OAuth2TokenManager {
       const body = new URLSearchParams({ grant_type: 'client_credentials' });
       const credentials = Buffer.from(`${clientId}:${clientSecret}`).toString('base64');
 
-      const res = await fetch(tokenUrl, {
+      const res = await this.fetchFn(tokenUrl, {
         method: 'POST',
         headers: {
           Authorization: `Basic ${credentials}`,

@@ -1,0 +1,140 @@
+import { describe, it, expect } from 'vitest';
+import {
+  buildPlannerPrompt,
+  buildPlanReviewPrompt,
+  buildCodeReviewPrompt,
+  buildImplementerPrompt,
+} from '../prompts.js';
+import { createReflectionMemory, addReflection } from '../reflexion.js';
+import type { SharedState } from '../types.js';
+
+function makeState(overrides?: Partial<SharedState>): SharedState {
+  return {
+    triageResult: {
+      complexity: 'moderate',
+      obvious: false,
+      risk: 'medium',
+      rationale: 'Test rationale',
+      strategy: 'full-pipeline',
+    },
+    reflections: createReflectionMemory(),
+    reasoningTraces: new Map([
+      ['planner', []],
+      ['reviewer', []],
+      ['implementer', []],
+    ]),
+    userTask: 'Add authentication to the API',
+    ...overrides,
+  };
+}
+
+describe('buildPlannerPrompt', () => {
+  it('includes ReAct preamble', () => {
+    const prompt = buildPlannerPrompt(makeState(), 1);
+    expect(prompt).toContain('Reasoning Protocol (ReAct)');
+    expect(prompt).toContain('Thought');
+    expect(prompt).toContain('Action');
+    expect(prompt).toContain('Observation');
+  });
+
+  it('includes user task', () => {
+    const prompt = buildPlannerPrompt(makeState(), 1);
+    expect(prompt).toContain('Add authentication to the API');
+  });
+
+  it('includes triage context', () => {
+    const prompt = buildPlannerPrompt(makeState(), 1);
+    expect(prompt).toContain('moderate');
+    expect(prompt).toContain('medium');
+  });
+
+  it('does not include reflections on first iteration', () => {
+    const prompt = buildPlannerPrompt(makeState(), 1);
+    expect(prompt).not.toContain('Reflection Memory');
+    expect(prompt).not.toContain('retry iteration');
+  });
+
+  it('includes reflections on retry iterations', () => {
+    const state = makeState();
+    addReflection(state.reflections, {
+      agentRole: 'planner',
+      iteration: 1,
+      timestamp: Date.now(),
+      successes: [],
+      failures: ['Missed edge case'],
+      lessons: ['Consider edge cases'],
+    });
+
+    const prompt = buildPlannerPrompt(state, 2);
+    expect(prompt).toContain('retry iteration 2');
+    expect(prompt).toContain('Reflection Memory');
+    expect(prompt).toContain('Missed edge case');
+  });
+});
+
+describe('buildPlanReviewPrompt', () => {
+  it('includes plan context when plan is present', () => {
+    const state = makeState({
+      plan: {
+        summary: 'Add JWT auth',
+        steps: [
+          {
+            order: 1,
+            description: 'Install JWT lib',
+            files: ['package.json'],
+            outcome: 'JWT available',
+          },
+        ],
+        newFiles: ['src/auth.ts'],
+        modifiedFiles: ['src/server.ts'],
+        acceptanceCriteria: ['JWT tokens validated'],
+        signatures: ['validateToken()'],
+      },
+    });
+
+    const prompt = buildPlanReviewPrompt(state);
+    expect(prompt).toContain('Expert Reviewer (Plan Review)');
+    expect(prompt).toContain('Add JWT auth');
+    expect(prompt).toContain('Install JWT lib');
+    expect(prompt).toContain('JSON');
+  });
+});
+
+describe('buildCodeReviewPrompt', () => {
+  it('includes implementation summary', () => {
+    const state = makeState({
+      implementationSummary: 'Added JWT validation middleware',
+    });
+
+    const prompt = buildCodeReviewPrompt(state);
+    expect(prompt).toContain('Expert Reviewer (Code Review)');
+    expect(prompt).toContain('Added JWT validation middleware');
+  });
+});
+
+describe('buildImplementerPrompt', () => {
+  it('includes plan when available', () => {
+    const state = makeState({
+      plan: {
+        summary: 'Add auth',
+        steps: [
+          {
+            order: 1,
+            description: 'Create middleware',
+            files: ['src/auth.ts'],
+            outcome: 'Auth works',
+          },
+        ],
+        newFiles: ['src/auth.ts'],
+        modifiedFiles: [],
+        acceptanceCriteria: ['Middleware validates tokens'],
+        signatures: [],
+      },
+    });
+
+    const prompt = buildImplementerPrompt(state, 1);
+    expect(prompt).toContain('Implementer Agent');
+    expect(prompt).toContain('Add auth');
+    expect(prompt).toContain('Create middleware');
+  });
+});
