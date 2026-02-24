@@ -23,7 +23,7 @@ import { ProviderTransform } from '../providers/transform.js';
 import type { LLMHooks } from '../hooks/llm-hooks.js';
 import { ConfigPipeline } from './config-pipeline.js';
 import { session } from './session.js';
-import { parseGeminiError, formatGeminiError } from '../providers/ai-sdk/gemini-errors.js';
+import { parseGeminiError, formatGeminiError } from '../providers/ai-sdk/index.js';
 
 // ── Types ─────────────────────────────────────────────────────────────────────
 
@@ -193,12 +193,14 @@ export function makeRepairFn(tools: ToolSet) {
  */
 async function resolveCallContext(
   model: LanguageModel,
-): Promise<{ providerId: string; modelId: string }> {
-  const [providerId, modelId] = await Promise.all([
+): Promise<{ providerId: string; rawProviderId: string; modelId: string }> {
+  const [rawProviderId, modelId] = await Promise.all([
     Promise.resolve((model as any).provider ?? 'unknown'),
     Promise.resolve((model as any).modelId ?? 'unknown'),
   ]);
-  return { providerId, modelId };
+  // Normalize Vertex AI provider ID to 'gemini' for downstream consumers
+  const providerId = rawProviderId.startsWith('google.vertex') ? 'gemini' : rawProviderId;
+  return { providerId, rawProviderId, modelId };
 }
 
 /**
@@ -306,7 +308,7 @@ function makeStepHandler(turn: number) {
  *   4. ConfigPipeline      — resolve temperature/topP options (Sprint 24)
  */
 async function prepareCall(input: CallInput) {
-  const { providerId, modelId } = await resolveCallContext(input.model);
+  const { providerId, rawProviderId, modelId } = await resolveCallContext(input.model);
 
   // Sprint 22: Wrap model with provider-specific middleware (e.g. Anthropic caching)
   const middleware = ProviderTransform.createMiddleware(providerId);
@@ -331,10 +333,11 @@ async function prepareCall(input: CallInput) {
   // Uses `any` to satisfy the AI SDK's JSONObject constraint — the actual
   // values are valid JSON structures from the config store.
   let providerOptions: any;
-  if (providerId === 'google.generative-ai' || providerId === 'google') {
+  if (providerId === 'gemini') {
     const geminiOpts = ConfigPipeline.getGeminiProviderOptions();
     if (geminiOpts) {
-      providerOptions = { google: geminiOpts };
+      // Use 'vertex' key for @ai-sdk/google-vertex provider
+      providerOptions = { vertex: geminiOpts };
     }
   }
 

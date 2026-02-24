@@ -86,14 +86,18 @@ describe('OAuth2TokenManager', () => {
   });
 
   it('throws on HTTP 401 error', async () => {
-    mockFetchSpy.mockResolvedValue(new Response('Unauthorized', { status: 401, statusText: 'Unauthorized' }));
+    mockFetchSpy.mockResolvedValue(
+      new Response('Unauthorized', { status: 401, statusText: 'Unauthorized' }),
+    );
 
     const mgr = new OAuth2TokenManager(BASE_CONFIG, mockFetch);
     await expect(mgr.getToken()).rejects.toThrow('OAuth2 token fetch failed: 401 Unauthorized');
   });
 
   it('throws on HTTP 500 error', async () => {
-    mockFetchSpy.mockResolvedValue(new Response('Internal Server Error', { status: 500, statusText: 'Internal Server Error' }));
+    mockFetchSpy.mockResolvedValue(
+      new Response('Internal Server Error', { status: 500, statusText: 'Internal Server Error' }),
+    );
 
     const mgr = new OAuth2TokenManager(BASE_CONFIG, mockFetch);
     await expect(mgr.getToken()).rejects.toThrow('OAuth2 token fetch failed: 500');

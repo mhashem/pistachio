@@ -48,29 +48,54 @@ describe('validateConfig', () => {
       additionalWritePaths: [],
       destructivePatterns: [],
     });
-    mockStore.set('geminiAuthMode', 'apiKey');
     mockStore.set('streaming', true);
+    mockStore.set('geminiOAuth2', undefined);
+    mockStore.set('geminiBaseURL', undefined);
+    // Clean env vars
+    delete process.env.GEMINI_OAUTH2_TOKEN_URL;
+    delete process.env.GEMINI_OAUTH2_CLIENT_ID;
+    delete process.env.GEMINI_OAUTH2_CLIENT_SECRET;
+    delete process.env.GEMINI_BASE_URL;
   });
 
-  it('returns empty array for valid config', () => {
-    // Set env var so API key check passes
-    process.env.GOOGLE_API_KEY = 'test-key';
+  it('returns empty array for valid config with OAuth2', () => {
+    mockStore.set('geminiOAuth2', {
+      tokenUrl: 'https://auth.example.com/token',
+      clientId: 'id',
+      clientSecret: 'secret',
+    });
     const issues = validateConfig();
     const errors = issues.filter((i) => i.level === 'error');
     expect(errors).toHaveLength(0);
-    delete process.env.GOOGLE_API_KEY;
   });
 
-  it('warns for missing API key on cloud provider', () => {
-    delete process.env.GOOGLE_API_KEY;
-    delete process.env.GEMINI_API_KEY;
-    delete process.env.GOOGLE_GENERATIVE_AI_API_KEY;
+  it('errors when gemini provider has no OAuth2 config', () => {
+    const issues = validateConfig();
+    const oauth2Issues = issues.filter((i) => i.key === 'geminiOAuth2');
+    expect(oauth2Issues.some((i) => i.level === 'error')).toBe(true);
+    expect(oauth2Issues.some((i) => i.message.includes('Gemini requires OAuth2'))).toBe(true);
+  });
+
+  it('warns for missing API key on non-gemini cloud provider', () => {
+    mockStore.set('provider', 'openai');
     mockStore.set('apiKey', undefined);
+    delete process.env.OPENAI_API_KEY;
     const issues = validateConfig();
     const apiKeyIssues = issues.filter((i) => i.key === 'apiKey');
     expect(apiKeyIssues).toHaveLength(1);
     expect(apiKeyIssues[0].level).toBe('warning');
     expect(apiKeyIssues[0].message).toContain('No API key');
+  });
+
+  it('no API key warning for gemini (uses OAuth2 instead)', () => {
+    mockStore.set('geminiOAuth2', {
+      tokenUrl: 'https://auth.example.com/token',
+      clientId: 'id',
+      clientSecret: 'secret',
+    });
+    const issues = validateConfig();
+    const apiKeyIssues = issues.filter((i) => i.key === 'apiKey');
+    expect(apiKeyIssues).toHaveLength(0);
   });
 
   it('warns for unknown provider', () => {
@@ -154,44 +179,6 @@ describe('validateConfig', () => {
     expect(hostIssues[0].level).toBe('error');
   });
 
-  // --- geminiAuthMode validation ---
-
-  it('errors for invalid geminiAuthMode', () => {
-    mockStore.set('geminiAuthMode', 'oauth');
-    const issues = validateConfig();
-    const authIssues = issues.filter((i) => i.key === 'geminiAuthMode' && i.level === 'error');
-    expect(authIssues).toHaveLength(1);
-    expect(authIssues[0].message).toContain('Invalid geminiAuthMode');
-  });
-
-  it('accepts valid geminiAuthMode values', () => {
-    mockStore.set('geminiAuthMode', 'bearer');
-    mockStore.set('apiKey', 'some-token');
-    const issues = validateConfig();
-    const authErrors = issues.filter((i) => i.key === 'geminiAuthMode' && i.level === 'error');
-    expect(authErrors).toHaveLength(0);
-  });
-
-  it('warns when bearer mode has no token', () => {
-    mockStore.set('geminiAuthMode', 'bearer');
-    mockStore.set('apiKey', undefined);
-    delete process.env.GEMINI_BEARER_TOKEN;
-    const issues = validateConfig();
-    const authWarnings = issues.filter((i) => i.key === 'geminiAuthMode' && i.level === 'warning');
-    expect(authWarnings).toHaveLength(1);
-    expect(authWarnings[0].message).toContain('no token found');
-  });
-
-  it('no warning when bearer mode has GEMINI_BEARER_TOKEN env var', () => {
-    mockStore.set('geminiAuthMode', 'bearer');
-    mockStore.set('apiKey', undefined);
-    process.env.GEMINI_BEARER_TOKEN = 'my-token';
-    const issues = validateConfig();
-    const authWarnings = issues.filter((i) => i.key === 'geminiAuthMode' && i.level === 'warning');
-    expect(authWarnings).toHaveLength(0);
-    delete process.env.GEMINI_BEARER_TOKEN;
-  });
-
   // --- OAuth2 validation ---
 
   it('errors for incomplete OAuth2 config (missing clientSecret)', () => {
@@ -200,10 +187,11 @@ describe('validateConfig', () => {
       clientId: 'my-client',
     });
     const issues = validateConfig();
-    const oauth2Issues = issues.filter((i) => i.key === 'geminiOAuth2');
+    const oauth2Issues = issues.filter(
+      (i) => i.key === 'geminiOAuth2' && i.message.includes('Incomplete'),
+    );
     expect(oauth2Issues).toHaveLength(1);
     expect(oauth2Issues[0].level).toBe('error');
-    expect(oauth2Issues[0].message).toContain('Incomplete OAuth2 config');
     expect(oauth2Issues[0].message).toContain('clientSecret');
     mockStore.set('geminiOAuth2', undefined);
   });
@@ -234,38 +222,22 @@ describe('validateConfig', () => {
     mockStore.set('geminiOAuth2', undefined);
   });
 
-  it('no API key warning for Gemini when OAuth2 is fully configured', () => {
-    mockStore.set('apiKey', undefined);
-    mockStore.set('geminiOAuth2', {
-      tokenUrl: 'https://auth.example.com/token',
-      clientId: 'id',
-      clientSecret: 'secret',
-    });
-    delete process.env.GOOGLE_API_KEY;
-    delete process.env.GEMINI_API_KEY;
-    delete process.env.GOOGLE_GENERATIVE_AI_API_KEY;
+  it('errors for invalid geminiBaseURL', () => {
+    mockStore.set('geminiBaseURL', 'not-a-url');
     const issues = validateConfig();
-    const apiKeyIssues = issues.filter((i) => i.key === 'apiKey');
-    expect(apiKeyIssues).toHaveLength(0);
-    mockStore.set('geminiOAuth2', undefined);
+    const urlIssues = issues.filter((i) => i.key === 'geminiBaseURL');
+    expect(urlIssues).toHaveLength(1);
+    expect(urlIssues[0].level).toBe('error');
+    expect(urlIssues[0].message).toContain('Invalid geminiBaseURL');
+    mockStore.set('geminiBaseURL', undefined);
   });
 
-  it('errors for invalid geminiFullUrl', () => {
-    mockStore.set('geminiFullUrl', 'not-a-url');
+  it('accepts valid geminiBaseURL', () => {
+    mockStore.set('geminiBaseURL', 'https://proxy.corp.com/vertex');
     const issues = validateConfig();
-    const fullUrlIssues = issues.filter((i) => i.key === 'geminiFullUrl');
-    expect(fullUrlIssues).toHaveLength(1);
-    expect(fullUrlIssues[0].level).toBe('error');
-    expect(fullUrlIssues[0].message).toContain('Invalid geminiFullUrl');
-    mockStore.set('geminiFullUrl', undefined);
-  });
-
-  it('accepts valid geminiFullUrl', () => {
-    mockStore.set('geminiFullUrl', 'https://proxy.corp.com/gemini/generate');
-    const issues = validateConfig();
-    const fullUrlIssues = issues.filter((i) => i.key === 'geminiFullUrl');
-    expect(fullUrlIssues).toHaveLength(0);
-    mockStore.set('geminiFullUrl', undefined);
+    const urlIssues = issues.filter((i) => i.key === 'geminiBaseURL');
+    expect(urlIssues).toHaveLength(0);
+    mockStore.set('geminiBaseURL', undefined);
   });
 
   // --- streaming validation ---
@@ -273,14 +245,12 @@ describe('validateConfig', () => {
   it('no issues when streaming is true (default)', () => {
     mockStore.set('streaming', true);
     const issues = validateConfig();
-    // streaming=true is the default, no issues expected from this field
     expect(issues.filter((i) => i.key === 'streaming')).toHaveLength(0);
   });
 
   it('no error when streaming is false', () => {
     mockStore.set('streaming', false);
     const issues = validateConfig();
-    // streaming=false is valid — only logs info, no issues added
     expect(issues.filter((i) => i.key === 'streaming')).toHaveLength(0);
   });
 });

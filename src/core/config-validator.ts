@@ -44,10 +44,14 @@ export function validateConfig(): ConfigIssue[] {
     !!process.env.GEMINI_OAUTH2_TOKEN_URL ||
     !!process.env.GEMINI_OAUTH2_CLIENT_ID ||
     !!process.env.GEMINI_OAUTH2_CLIENT_SECRET;
-  const hasOAuth2Config = !!(geminiOAuth2?.tokenUrl || geminiOAuth2?.clientId || geminiOAuth2?.clientSecret);
+  const hasOAuth2Config = !!(
+    geminiOAuth2?.tokenUrl ||
+    geminiOAuth2?.clientId ||
+    geminiOAuth2?.clientSecret
+  );
 
+  // Check all 3 fields are present when any OAuth2 config is partially set
   if (hasOAuth2Env || hasOAuth2Config) {
-    // Check all 3 fields are present (env vars take precedence over config)
     const tokenUrl = process.env.GEMINI_OAUTH2_TOKEN_URL ?? geminiOAuth2?.tokenUrl;
     const clientId = process.env.GEMINI_OAUTH2_CLIENT_ID ?? geminiOAuth2?.clientId;
     const clientSecret = process.env.GEMINI_OAUTH2_CLIENT_SECRET ?? geminiOAuth2?.clientSecret;
@@ -76,21 +80,7 @@ export function validateConfig(): ConfigIssue[] {
     }
   }
 
-  // Gemini full URL validation
-  const geminiFullUrl = process.env.GEMINI_FULL_URL ?? config.get('geminiFullUrl');
-  if (geminiFullUrl) {
-    try {
-      new URL(geminiFullUrl);
-    } catch {
-      issues.push({
-        key: 'geminiFullUrl',
-        level: 'error',
-        message: `Invalid geminiFullUrl: "${geminiFullUrl}". Must be a valid URL.`,
-      });
-    }
-  }
-
-  // Determine if Gemini has a complete OAuth2 config (for skipping API key warning)
+  // Determine if Gemini has a complete OAuth2 config
   const hasCompleteOAuth2 = (() => {
     const tokenUrl = process.env.GEMINI_OAUTH2_TOKEN_URL ?? geminiOAuth2?.tokenUrl;
     const clientId = process.env.GEMINI_OAUTH2_CLIENT_ID ?? geminiOAuth2?.clientId;
@@ -98,31 +88,48 @@ export function validateConfig(): ConfigIssue[] {
     return !!(tokenUrl && clientId && clientSecret);
   })();
 
-  // API key validation (only for cloud providers)
+  // Gemini requires OAuth2
+  if (provider?.toLowerCase() === 'gemini' && !hasCompleteOAuth2) {
+    issues.push({
+      key: 'geminiOAuth2',
+      level: 'error',
+      message:
+        'Gemini requires OAuth2 config. Set GEMINI_OAUTH2_TOKEN_URL, GEMINI_OAUTH2_CLIENT_ID, and GEMINI_OAUTH2_CLIENT_SECRET.',
+    });
+  }
+
+  // Gemini base URL validation
+  const geminiBaseURL = process.env.GEMINI_BASE_URL ?? config.get('geminiBaseURL');
+  if (geminiBaseURL) {
+    try {
+      new URL(geminiBaseURL as string);
+    } catch {
+      issues.push({
+        key: 'geminiBaseURL',
+        level: 'error',
+        message: `Invalid geminiBaseURL: "${geminiBaseURL}". Must be a valid URL.`,
+      });
+    }
+  }
+
+  // API key validation (cloud providers except gemini — gemini uses OAuth2)
   const apiKey = config.get('apiKey');
-  if (provider && ['gemini', 'openai', 'claude', 'anthropic'].includes(provider.toLowerCase())) {
-    // Skip API key warning for Gemini when OAuth2 is fully configured
-    if (provider.toLowerCase() === 'gemini' && hasCompleteOAuth2) {
-      // OAuth2 handles auth — no API key needed
-    } else {
-      // Check env vars for provider-specific keys
-      const envKeys: Record<string, string[]> = {
-        gemini: ['GEMINI_API_KEY', 'GOOGLE_GENERATIVE_AI_API_KEY', 'GOOGLE_API_KEY'],
-        openai: ['OPENAI_API_KEY'],
-        claude: ['ANTHROPIC_API_KEY'],
-        anthropic: ['ANTHROPIC_API_KEY'],
-      };
+  if (provider && ['openai', 'claude', 'anthropic'].includes(provider.toLowerCase())) {
+    const envKeys: Record<string, string[]> = {
+      openai: ['OPENAI_API_KEY'],
+      claude: ['ANTHROPIC_API_KEY'],
+      anthropic: ['ANTHROPIC_API_KEY'],
+    };
 
-      const providerEnvKeys = envKeys[provider.toLowerCase()] ?? [];
-      const hasEnvKey = providerEnvKeys.some((k) => process.env[k]);
+    const providerEnvKeys = envKeys[provider.toLowerCase()] ?? [];
+    const hasEnvKey = providerEnvKeys.some((k) => process.env[k]);
 
-      if (!apiKey && !hasEnvKey) {
-        issues.push({
-          key: 'apiKey',
-          level: 'warning',
-          message: `No API key found for ${provider}. Set via: pistachio config set apiKey <key> or environment variable (${providerEnvKeys.join(' / ')}).`,
-        });
-      }
+    if (!apiKey && !hasEnvKey) {
+      issues.push({
+        key: 'apiKey',
+        level: 'warning',
+        message: `No API key found for ${provider}. Set via: pistachio config set apiKey <key> or environment variable (${providerEnvKeys.join(' / ')}).`,
+      });
     }
   }
 
@@ -178,27 +185,6 @@ export function validateConfig(): ConfigIssue[] {
         key: 'ollamaHost',
         level: 'error',
         message: `Invalid ollamaHost URL: "${ollamaHost}". Must be a valid URL.`,
-      });
-    }
-  }
-
-  // Gemini auth mode validation
-  const geminiAuthMode = config.get('geminiAuthMode');
-  if (geminiAuthMode && !['apiKey', 'bearer'].includes(geminiAuthMode)) {
-    issues.push({
-      key: 'geminiAuthMode',
-      level: 'error',
-      message: `Invalid geminiAuthMode "${geminiAuthMode}". Must be "apiKey" or "bearer".`,
-    });
-  }
-  if (provider === 'gemini' && geminiAuthMode === 'bearer') {
-    const hasBearerToken = !!process.env.GEMINI_BEARER_TOKEN || !!apiKey;
-    if (!hasBearerToken) {
-      issues.push({
-        key: 'geminiAuthMode',
-        level: 'warning',
-        message:
-          'Gemini bearer auth enabled but no token found. Set GEMINI_BEARER_TOKEN env var or apiKey in config.',
       });
     }
   }
