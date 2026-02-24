@@ -23,7 +23,7 @@ import { ProviderTransform } from '../providers/transform.js';
 import type { LLMHooks } from '../hooks/llm-hooks.js';
 import { ConfigPipeline } from './config-pipeline.js';
 import { session } from './session.js';
-import { parseGeminiError, formatGeminiError } from '../providers/ai-sdk/index.js';
+import { formatGeminiError, parseGeminiError } from '../providers/ai-sdk/index.js';
 
 // ── Types ─────────────────────────────────────────────────────────────────────
 
@@ -184,6 +184,94 @@ export function makeRepairFn(tools: ToolSet) {
 // ── Internal helpers ──────────────────────────────────────────────────────────
 
 /**
+ * Attempts to extract the base request URL from an AI SDK model object.
+ * The AI SDK stores a `config.url` function on model instances: `({ path }) => \`${baseURL}${path}\``
+ * We call it with an empty path to resolve the base URL.
+ * For wrapped models (middleware), we check the inner `modelId`/`config` on the wrapping layer.
+ */
+function extractRequestUrl(model: LanguageModel): string {
+  try {
+    const m = model as any;
+    // Direct model: config.url({ path: '' }) → baseURL
+    const urlFn = m?.config?.url;
+    if (typeof urlFn === 'function') {
+      const resolved = urlFn({ path: '', modelId: m.modelId ?? '' });
+      if (typeof resolved === 'string') return resolved;
+    }
+    // Wrapped model (wrapLanguageModel): inner model is stored as `model` property
+    const inner = m?.model ?? m?.wrappedModel;
+    if (inner) {
+      const innerUrlFn = inner?.config?.url;
+      if (typeof innerUrlFn === 'function') {
+        const resolved = innerUrlFn({ path: '', modelId: inner.modelId ?? '' });
+        if (typeof resolved === 'string') return resolved;
+      }
+    }
+  } catch {
+    // Swallow — URL extraction is best-effort
+  }
+  return 'unknown';
+}
+
+/**
+ * Builds a loggable representation of the LLM API request body.
+ * Messages content is truncated to avoid bloating logs while still being useful for debugging.
+ */
+function buildRequestBodyLog(params: {
+  method: 'generateText' | 'streamText';
+  requestUrl: string;
+  providerId: string;
+  modelId: string;
+  system: string;
+  messages: ModelMessage[];
+  tools: ToolSet;
+  maxSteps: number;
+  turn: number;
+  llmOptions: Record<string, any>;
+  providerOptions?: any;
+}) {
+  const truncateStr = (s: string, max = 500) =>
+    s.length > max ? s.slice(0, max) + `… [truncated, total ${s.length} chars]` : s;
+
+  const truncatedMessages = params.messages.map((m: any) => {
+    if (typeof m.content === 'string') {
+      return { ...m, content: truncateStr(m.content, 300) };
+    }
+    if (Array.isArray(m.content)) {
+      return {
+        ...m,
+        content: m.content.map((part: any) => {
+          if (part.type === 'text' && typeof part.text === 'string') {
+            return { ...part, text: truncateStr(part.text, 300) };
+          }
+          if (part.type === 'tool-result' && typeof part.result === 'string') {
+            return { ...part, result: truncateStr(part.result, 300) };
+          }
+          return part;
+        }),
+      };
+    }
+    return m;
+  });
+
+  return {
+    method: params.method,
+    requestUrl: params.requestUrl,
+    provider: params.providerId,
+    model: params.modelId,
+    turn: params.turn,
+    maxSteps: params.maxSteps,
+    system: truncateStr(params.system, 500),
+    messages: truncatedMessages,
+    messageCount: params.messages.length,
+    tools: Object.keys(params.tools),
+    toolCount: Object.keys(params.tools).length,
+    ...params.llmOptions,
+    ...(params.providerOptions ? { providerOptions: params.providerOptions } : {}),
+  };
+}
+
+/**
  * Lightweight parallel initialization of call-time metadata.
  *
  * Currently the sources are synchronous (model.provider, model.modelId are
@@ -252,13 +340,13 @@ function makeStepHandler(turn: number) {
     const outputSig =
       toolResults && toolResults.length > 0
         ? JSON.stringify(
-            toolResults.map((tr: any) => {
-              const result = tr.result ?? tr.output ?? '';
-              // Truncate to 500 chars for comparison — enough to detect different errors
-              const str = typeof result === 'string' ? result : JSON.stringify(result);
-              return str.slice(0, 500);
-            }),
-          )
+          toolResults.map((tr: any) => {
+            const result = tr.result ?? tr.output ?? '';
+            // Truncate to 500 chars for comparison — enough to detect different errors
+            const str = typeof result === 'string' ? result : JSON.stringify(result);
+            return str.slice(0, 500);
+          }),
+        )
         : '';
 
     // Compare both input AND output signatures
@@ -341,7 +429,15 @@ async function prepareCall(input: CallInput) {
     }
   }
 
-  return { model, system, llmOptions, providerId, modelId, providerOptions };
+  return {
+    model,
+    system,
+    llmOptions,
+    providerId,
+    modelId,
+    providerOptions,
+    requestUrl: extractRequestUrl(model),
+  };
 }
 
 // ── Public API ─────────────────────────────────────────────────────────────────
@@ -354,7 +450,7 @@ export const LLMStream = {
    * is not needed.  The agent's normal streaming chat path uses stream() below.
    */
   async generate(input: CallInput): Promise<GenerateResult> {
-    const { model, system, llmOptions, providerId, modelId, providerOptions } =
+    const { model, system, llmOptions, providerId, modelId, providerOptions, requestUrl } =
       await prepareCall(input);
 
     // LiteLLM proxy compat: inject _noop when proxy detected, no tools registered,
@@ -379,6 +475,22 @@ export const LLMStream = {
     logger.debug(
       `[Turn ${input.turn}] LLMStream.generate — provider: ${providerId}, model: ${modelId}, messages: ${input.messages.length}`,
     );
+
+    // Log the request body for debugging
+    const requestBodyLog = buildRequestBodyLog({
+      method: 'generateText',
+      requestUrl,
+      providerId,
+      modelId,
+      system,
+      messages: input.messages,
+      tools: resolvedTools,
+      maxSteps: input.maxSteps,
+      turn: input.turn,
+      llmOptions,
+      providerOptions,
+    });
+    logger.info(`[Turn ${input.turn}] LLM API request: ${JSON.stringify(requestBodyLog, null, 2)}`);
 
     const { onStepFinish, getLoopDetected, getStepCount } = makeStepHandler(input.turn);
 
@@ -421,9 +533,9 @@ export const LLMStream = {
         typeof rawReasoning === 'string'
           ? rawReasoning
           : (rawReasoning as any[])
-              .map((r: any) => r.text ?? r.reasoning ?? '')
-              .filter(Boolean)
-              .join('');
+            .map((r: any) => r.text ?? r.reasoning ?? '')
+            .filter(Boolean)
+            .join('');
       if (reasoningText) {
         logger.debug(
           `[Turn ${input.turn}] Reasoning: ${reasoningText.slice(0, 200)}${reasoningText.length > 200 ? '…' : ''}`,
@@ -465,8 +577,8 @@ export const LLMStream = {
    * Fires input.onComplete with final StreamMeta after the stream ends.
    * Fires input.onMaxStepsReached if maxSteps or a loop is detected.
    */
-  async *stream(input: StreamInput): AsyncIterable<string> {
-    const { model, system, llmOptions, providerId, modelId, providerOptions } =
+  async* stream(input: StreamInput): AsyncIterable<string> {
+    const { model, system, llmOptions, providerId, modelId, providerOptions, requestUrl } =
       await prepareCall(input);
 
     // LiteLLM proxy compat: same as generate() — inject _noop when needed.
@@ -490,6 +602,22 @@ export const LLMStream = {
     logger.debug(
       `[Turn ${input.turn}] LLMStream.stream — provider: ${providerId}, model: ${modelId}, messages: ${input.messages.length}`,
     );
+
+    // Log the request body for debugging
+    const requestBodyLog = buildRequestBodyLog({
+      method: 'streamText',
+      requestUrl,
+      providerId,
+      modelId,
+      system,
+      messages: input.messages,
+      tools: resolvedTools,
+      maxSteps: input.maxSteps,
+      turn: input.turn,
+      llmOptions,
+      providerOptions,
+    });
+    logger.info(`[Turn ${input.turn}] LLM API request: ${JSON.stringify(requestBodyLog, null, 2)}`);
 
     const { onStepFinish, getLoopDetected, getStepCount } = makeStepHandler(input.turn);
 
