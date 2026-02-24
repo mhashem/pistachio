@@ -60,11 +60,11 @@ export const DiffViewer: React.FC<{ diff: string }> = ({ diff }) => {
 
     if (l.kind === 'removed') {
       const row = (`${num}  -${l.text}`).padEnd(cols);
-      return <Text key={i}>{chalk.bgRed.white(row)}</Text>;
+      return <Text key={i}>{chalk.bgRedBright.white(row)}</Text>;
     }
     if (l.kind === 'added') {
       const row = (`${num}  +${l.text}`).padEnd(cols);
-      return <Text key={i}>{chalk.bgGreen.black(row)}</Text>;
+      return <Text key={i}>{chalk.bgGreenBright.black(row)}</Text>;
     }
     // context
     return <Text key={i} dimColor>{`${num}   ${l.text}`}</Text>;
@@ -79,7 +79,7 @@ export const DiffViewer: React.FC<{ diff: string }> = ({ diff }) => {
       borderTop={false}
       borderBottom={false}
       borderColor="green"
-      marginLeft={2}
+      marginLeft={1}
       marginY={1}
     >
       {lines.map(renderLine)}

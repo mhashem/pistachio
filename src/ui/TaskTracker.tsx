@@ -22,7 +22,7 @@ export const TaskTracker: React.FC<TaskTrackerProps> = ({ toolStatuses }) => {
   const inProgress = toolStatuses.filter((t) => t.status === 'running').length;
 
   return (
-    <Box flexDirection="column" marginY={1} marginLeft={2}>
+    <Box flexDirection="column" marginY={1} marginLeft={1}>
       <Text dimColor>
         {`${toolStatuses.length} tasks (${done} done, ${inProgress} in progress)`}
       </Text>
