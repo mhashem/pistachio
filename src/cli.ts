@@ -63,6 +63,7 @@ import {
   PLANNER_DEFINITION,
   REVIEWER_DEFINITION,
   IMPLEMENTER_DEFINITION,
+  VERIFIER_DEFINITION,
 } from './core/orchestration/profiles.js';
 import { SessionStore } from './core/session-store.js';
 import { logger, setLoggerSession } from './core/logger.js';
@@ -560,6 +561,7 @@ const startChat = async (options: ChatOptions) => {
     agentRegistry.registerDefinition(PLANNER_DEFINITION);
     agentRegistry.registerDefinition(REVIEWER_DEFINITION);
     agentRegistry.registerDefinition(IMPLEMENTER_DEFINITION);
+    agentRegistry.registerDefinition(VERIFIER_DEFINITION);
 
     // profileRef and planSessionRef declared earlier (before coreTools construction)
 

@@ -26,7 +26,7 @@ export interface TriageResult {
 
 // ── Reflexion ─────────────────────────────────────────────────────────────────
 
-export type AgentRole = 'planner' | 'reviewer' | 'implementer';
+export type AgentRole = 'planner' | 'reviewer' | 'implementer' | 'verifier';
 
 export interface Reflection {
   agentRole: AgentRole;
@@ -70,6 +70,7 @@ export interface ReviewIssue {
 
 export interface ReviewVerdict {
   approved: boolean;
+  requiresReplan?: boolean;
   issues: ReviewIssue[];
   suggestions: string[];
   summary: string;
@@ -82,6 +83,7 @@ export interface SharedState {
   plan?: StructuredPlan;
   planReview?: ReviewVerdict;
   implementationSummary?: string;
+  verificationSummary?: string;
   codeReview?: ReviewVerdict;
   reflections: ReflectionMemory;
   reasoningTraces: Map<AgentRole, string[]>;

@@ -52,6 +52,7 @@ Respond with a JSON object inside a \`\`\`json code fence:
 \`\`\`json
 {
   "approved": true,
+  "requiresReplan": false,
   "issues": [
     {
       "severity": "blocker",
@@ -67,6 +68,7 @@ Respond with a JSON object inside a \`\`\`json code fence:
 
 Rules:
 - Set "approved" to false if there are ANY blocker issues.
+- Set "requiresReplan" to true ONLY if the original plan is fundamentally flawed (e.g. missing dependencies, architecturally impossible) and needs to be completely rewritten.
 - "warning" issues do not block approval.
 - Be specific about locations and suggestions.`;
 
@@ -120,11 +122,12 @@ export function buildPlannerPrompt(state: SharedState, iteration: number): strin
 
 You are a **Pistachio Planner** — an expert software architect. Your job is to:
 1. Analyze the user's task and the codebase context
-2. Create a detailed, actionable implementation plan
-3. Identify all files that need to be created or modified
-4. Define clear acceptance criteria
+2. Generate a "Symbol Map" using your LSP tools (\`get_symbol_definition\`, \`find_references\`) to understand cross-file dependencies and how changes might impact other parts of the system.
+3. Create a detailed, actionable implementation plan
+4. Identify all files that need to be created or modified
+5. Define clear acceptance criteria
 
-Use your available tools to explore the codebase before creating the plan.
+Use your available tools to explore the codebase and map out dependencies before creating the plan.
 
 ${triageBlock(state)}
 
@@ -217,4 +220,33 @@ ${planBlock(state)}
 - Report a summary of all changes made
 
 Respond with a clear summary of what was implemented and the results of any tests run.${reflectionBlock(state, 'implementer', iteration)}`;
+}
+
+export function buildVerifierPrompt(state: SharedState, iteration: number): string {
+  return `${REACT_PREAMBLE}
+
+## Role: Verifier Agent
+
+You are a **Pistachio Verifier**. Your job is to verify the recent implementation by running relevant tests, builds, or scripts.
+You MUST NOT edit existing application source code. You MUST run shell commands to prove the code works.
+
+${triageBlock(state)}
+
+## User Task
+
+${state.userTask}
+
+${planBlock(state)}
+
+## Implementation Summary
+
+${state.implementationSummary ?? 'No implementation summary available.'}
+
+## Instructions
+
+- Identify the best command to verify the changes (e.g., \`npm test\`, \`tsc\`, \`npm run build\`, or run a specific test file).
+- Execute the command using your tools. If tests do not exist for the change, you CAN write a temporary test script.
+- Output a clear summary of the verification results, including the exact command run and whether it passed or failed.
+
+Respond with your verification summary.${reflectionBlock(state, 'verifier' as any, iteration)}`;
 }
