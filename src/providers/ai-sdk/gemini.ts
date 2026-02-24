@@ -1,6 +1,7 @@
 import { createVertex } from '@ai-sdk/google-vertex';
 import type { LanguageModel } from 'ai';
 import { OAuth2TokenManager, type OAuth2Config } from './oauth2-token-manager.js';
+import { logger } from '../../core/logger.js';
 
 export type { OAuth2Config } from './oauth2-token-manager.js';
 
@@ -20,6 +21,8 @@ export function createGeminiModel(options: GeminiModelOptions): LanguageModel {
   const baseFetch = customFetch ?? globalThis.fetch;
 
   const authFetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = input instanceof Request ? input.url : input.toString();
+    logger.debug('[Gemini] fetch request', { url, method: init?.method ?? 'GET' });
     const token = await tokenManager.getToken();
     const h = new Headers(init?.headers);
     h.delete('x-goog-api-key');
@@ -35,9 +38,7 @@ export function createGeminiModel(options: GeminiModelOptions): LanguageModel {
 
   const provider = createVertex({
     // Project/location are embedded in the baseURL for custom endpoints.
-    project: 'custom',
-    location: 'custom',
-    ...(baseURL && { baseURL }),
+    baseURL: baseURL,
     fetch: authFetch,
     // Suppress google-auth-library ADC by providing a no-op authClient
     googleAuthOptions: {
