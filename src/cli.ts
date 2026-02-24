@@ -58,6 +58,12 @@ import { config } from './core/config.js';
 import { validateConfig } from './core/config-validator.js';
 import { AgentRegistry } from './core/agent-registry.js';
 import { BUILD_PROFILE, PLAN_PROFILE, type AgentProfile } from './core/agent-profiles.js';
+import {
+  REVIEWER_PROFILE,
+  PLANNER_DEFINITION,
+  REVIEWER_DEFINITION,
+  IMPLEMENTER_DEFINITION,
+} from './core/orchestration/profiles.js';
 import { SessionStore } from './core/session-store.js';
 import { logger, setLoggerSession } from './core/logger.js';
 import * as dotenv from 'dotenv';
@@ -458,9 +464,20 @@ const startChat = async (options: ChatOptions) => {
         contextManager.getWorkspaceFiles(),
       ),
       new FindReferencesTool(process.cwd()),
-      // Sprint 29 → S46: SubagentTool with profiles and session persistence
+      // Sprint 29 → S46: SubagentTool with profiles, session persistence, and orchestration
       // parentSessionId and sessionStore are set later, after SessionStore is created
-      new SubagentTool(model, { getTools: () => aiToolsRef }),
+      new SubagentTool(model, {
+        getTools: () => aiToolsRef,
+        orchestratorConfig: () => ({
+          model,
+          context: contextManager.getProjectContext(),
+          skills: contextManager.getSkills(),
+          tools: aiToolsRef,
+          llmHooks,
+          sessionStore,
+          parentSessionId: sessionId,
+        }),
+      }),
       // S48: Plan workflow tools
       new PlanEnterTool({
         profileRef,
@@ -537,6 +554,12 @@ const startChat = async (options: ChatOptions) => {
     // -------------------------------------------------------------------
     const agentRegistry = new AgentRegistry();
     agentRegistry.loadCustomProfiles(process.cwd());
+
+    // Orchestration: register reviewer profile + agent definitions
+    agentRegistry.register(REVIEWER_PROFILE);
+    agentRegistry.registerDefinition(PLANNER_DEFINITION);
+    agentRegistry.registerDefinition(REVIEWER_DEFINITION);
+    agentRegistry.registerDefinition(IMPLEMENTER_DEFINITION);
 
     // profileRef and planSessionRef declared earlier (before coreTools construction)
 

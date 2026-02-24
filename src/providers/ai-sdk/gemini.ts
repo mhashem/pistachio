@@ -37,7 +37,10 @@ export function createGeminiModel(options: GeminiModelOptions): LanguageModel {
   }) as typeof globalThis.fetch;
 
   const provider = createVertex({
-    // Project/location are embedded in the baseURL for custom endpoints.
+    // Project/location are required by the Vertex AI SDK; use 'custom' as dummy
+    // values since the real routing is handled by the baseURL/OAuth2 layer.
+    project: 'custom',
+    location: 'custom',
     baseURL: baseURL,
     fetch: authFetch,
     // Suppress google-auth-library ADC by providing a no-op authClient

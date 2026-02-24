@@ -56,8 +56,8 @@ export const CookingSpinner: React.FC<CookingSpinnerProps> = ({
   return (
     <Box flexDirection="column">
       <Text>
-        <Text color={color} bold>{theme.geometric.dotInCircle}</Text>
-        <Text>{chalk.white(' Thinking\u2026 ')}</Text>
+        <Text color={color} bold>{theme.icons.brew}</Text>
+        <Text>{chalk.white(' Cooking\u2026 ')}</Text>
         <Text dimColor>{'('}{metrics}{')'}</Text>
       </Text>
       {children}
