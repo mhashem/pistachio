@@ -430,6 +430,9 @@ const startChat = async (options: ChatOptions) => {
     // S51: LSP client ref — lazily initialized when a language server is detected
     const lspClientRef: LspClientRef = { current: null };
 
+    // Lazy ref for the root agent — populated after construction
+    const rootAgentRef: { current: AgentCoreV2 | null } = { current: null };
+
     const coreTools: Tool[] = [
       new ReadFileTool(),
       new ReadFileWindowTool(),
@@ -478,6 +481,11 @@ const startChat = async (options: ChatOptions) => {
           sessionStore,
           parentSessionId: sessionId,
         }),
+        onOrchestratorEvent: (event) => {
+          if (rootAgentRef.current?.onPipelineEvent) {
+            rootAgentRef.current.onPipelineEvent(event);
+          }
+        },
       }),
       // S48: Plan workflow tools
       new PlanEnterTool({
@@ -642,6 +650,7 @@ const startChat = async (options: ChatOptions) => {
         sessionId,
       },
     );
+    rootAgentRef.current = agent;
 
     // -------------------------------------------------------------------
     // Session continue — restore last session if -c flag used
@@ -765,7 +774,11 @@ const startChat = async (options: ChatOptions) => {
     }
 
     // Close MCP server processes and SQLite on exit
+    let cleanedUp = false;
     const cleanup = () => {
+      if (cleanedUp) return;
+      cleanedUp = true;
+
       for (const client of mcpClients) {
         client.close();
       }
@@ -820,7 +833,7 @@ const startChat = async (options: ChatOptions) => {
 program.name('pistachio').description('AI Code Agent CLI').version(VERSION);
 
 program
-  .command('chat')
+  .command('chat', { isDefault: true })
   .description('Start an interactive chat session')
   .option('--provider <provider>', 'LLM provider (gemini, openai, mock)')
   .option('-p, --print <prompt>', 'Run a single prompt non-interactively (headless mode)')

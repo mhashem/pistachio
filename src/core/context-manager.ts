@@ -44,7 +44,9 @@ export class ContextManager {
     this.workspaceFiles = files;
 
     // Generate Repo Map
-    this.projectContext.repoMap = await this.indexer.index(workspaceRoot, files);
+    const rawRepoMap = await this.indexer.index(workspaceRoot, files);
+    this.projectContext.repoMap =
+      rawRepoMap.length > 20000 ? rawRepoMap.slice(0, 20000) + '\n... (truncated)' : rawRepoMap;
 
     // Inject git context (non-fatal — gracefully absent for non-git workspaces)
     this.projectContext.gitContext = await this.loadGitContext(workspaceRoot);
@@ -111,7 +113,8 @@ export class ContextManager {
     };
 
     const tree = await buildTree(dir);
-    return { tree, files: allFiles };
+    const cappedTree = tree.length > 10000 ? tree.slice(0, 10000) + '\n... (truncated)' : tree;
+    return { tree: cappedTree, files: allFiles };
   }
 
   private async loadGitContext(workspaceRoot: string): Promise<string | undefined> {

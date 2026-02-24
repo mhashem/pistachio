@@ -11,7 +11,7 @@ import { session } from './session.js';
 import type { AgentProfile } from './agent-profiles.js';
 import { SessionStore } from './session-store.js';
 
-const MAX_TOKENS = 100_000;
+const MAX_TOKENS = 1_000_000;
 /** Warn the user when token usage passes this fraction. */
 export const COMPACTION_WARN_PCT = 0.7;
 /** Auto-compact before a turn when token usage passes this fraction. */
@@ -59,6 +59,8 @@ export class AgentCoreV2 {
   public onMaxStepsReached?: () => void;
   /** Fires after stream completes with final token counts. */
   public onTokens?: (inputTokens: number, outputTokens: number) => void;
+  /** Fires for orchestration/pipeline events (S46+). */
+  public onPipelineEvent?: (event: import('./orchestration/types.js').PipelineEvent) => void;
   private messages: ModelMessage[] = [];
   private systemPrompt: string;
   private tokenManager: TokenManager = new TokenManager();

@@ -88,7 +88,7 @@ function triageBlock(state: SharedState): string {
 
 function reflectionBlock(
   state: SharedState,
-  role: 'planner' | 'reviewer' | 'implementer',
+  role: 'planner' | 'reviewer' | 'implementer' | 'verifier',
   iteration: number,
 ): string {
   if (iteration <= 1) return '';
@@ -248,5 +248,5 @@ ${state.implementationSummary ?? 'No implementation summary available.'}
 - Execute the command using your tools. If tests do not exist for the change, you CAN write a temporary test script.
 - Output a clear summary of the verification results, including the exact command run and whether it passed or failed.
 
-Respond with your verification summary.${reflectionBlock(state, 'verifier' as any, iteration)}`;
+Respond with your verification summary.${reflectionBlock(state, 'verifier', iteration)}`;
 }

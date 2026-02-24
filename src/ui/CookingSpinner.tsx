@@ -8,6 +8,8 @@ interface CookingSpinnerProps {
   thinkingDurationMs?: number;
   inputTokens?: number;
   outputTokens?: number;
+  pipelineStage?: string | null;
+  activeAgent?: string | null;
   children?: React.ReactNode;
 }
 
@@ -24,6 +26,8 @@ export const CookingSpinner: React.FC<CookingSpinnerProps> = ({
   thinkingDurationMs,
   inputTokens,
   outputTokens,
+  pipelineStage,
+  activeAgent,
   children,
 }) => {
   const [colorIdx, setColorIdx] = useState(0);
@@ -54,12 +58,20 @@ export const CookingSpinner: React.FC<CookingSpinnerProps> = ({
   const metrics = parts.join(' · ');
 
   return (
-    <Box flexDirection="column">
+    <Box flexDirection="column" marginY={1}>
       <Text>
         <Text color={color} bold>{theme.icons.brew}</Text>
         <Text>{chalk.white(' Cooking\u2026 ')}</Text>
         <Text dimColor>{'('}{metrics}{')'}</Text>
       </Text>
+      {(pipelineStage || activeAgent) && (
+        <Box marginLeft={2} marginTop={0}>
+          <Text dimColor>
+            {activeAgent && <Text color="cyan">{`[${activeAgent.toUpperCase()}] `}</Text>}
+            {pipelineStage && <Text italic>{pipelineStage}</Text>}
+          </Text>
+        </Box>
+      )}
       {children}
     </Box>
   );

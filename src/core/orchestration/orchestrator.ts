@@ -246,13 +246,13 @@ async function runVerifier(
 
     try {
       const response = await agent.chat(prompt);
-      state.reasoningTraces.get('verifier' as any)?.push(response);
+      state.reasoningTraces.get('verifier')?.push(response);
       emit(onEvent, 'agent-complete', { agentRole: 'verifier', iteration });
       return response;
     } catch (error: unknown) {
       const msg = error instanceof Error ? error.message : String(error);
       logger.error(`Verifier iteration ${iteration} error: ${msg}`);
-      addReflection(state.reflections, reflectionFromError('verifier' as any, iteration, msg));
+      addReflection(state.reflections, reflectionFromError('verifier', iteration, msg));
 
       if (iteration < maxAttempts) {
         emit(onEvent, 'agent-retry', { agentRole: 'verifier', iteration });
@@ -270,6 +270,7 @@ async function executeDirect(
   state: SharedState,
   onEvent?: PipelineEventHandler,
 ): Promise<string> {
+  emit(onEvent, 'agent-start', { agentRole: 'implementer', data: { stage: 'CODING' } });
   logger.info('[PIPELINE] ⠋ Stage: [CODING]');
   const result = await runImplementer(config, state, onEvent);
   state.implementationSummary = result;
@@ -283,6 +284,7 @@ async function executePlanImplementReview(
 ): Promise<string> {
   const maxCycles = config.maxPipelineRetries ?? 2;
 
+  emit(onEvent, 'agent-start', { agentRole: 'planner', data: { stage: 'PLANNING' } });
   logger.info('[PIPELINE] ⠋ Stage: [PLANNING]');
   // Planner
   const plan = await runPlanner(config, state, onEvent);
@@ -294,16 +296,19 @@ async function executePlanImplementReview(
   for (let cycle = 0; cycle <= maxCycles; cycle++) {
     config.signal?.throwIfAborted();
 
+    emit(onEvent, 'agent-start', { agentRole: 'implementer', data: { stage: 'CODING' } });
     logger.info('[PIPELINE] ⠋ Stage: [CODING]');
     // Implementer
     const implResult = await runImplementer(config, state, onEvent);
     state.implementationSummary = implResult;
 
+    emit(onEvent, 'agent-start', { agentRole: 'verifier', data: { stage: 'VERIFYING' } });
     logger.info('[PIPELINE] ⠋ Stage: [VERIFYING]');
     // Verifier
     const verifierResult = await runVerifier(config, state, onEvent);
     state.verificationSummary = verifierResult;
 
+    emit(onEvent, 'agent-start', { agentRole: 'reviewer', data: { stage: 'REVIEWING' } });
     logger.info('[PIPELINE] ⠋ Stage: [REVIEWING]');
     // Code review
     const codeReview = await runReviewer(config, state, 'code', onEvent);
@@ -341,6 +346,7 @@ async function executeFullPipeline(
     config.signal?.throwIfAborted();
     currentCycle++;
 
+    emit(onEvent, 'agent-start', { agentRole: 'planner', data: { stage: 'PLANNING' } });
     logger.info('[PIPELINE] ⠋ Stage: [PLANNING]');
     // ── Gate 1: Plan review ────────────────────────────────────────────────
     let planApproved = false;
@@ -353,6 +359,7 @@ async function executeFullPipeline(
       }
       state.plan = plan;
 
+      emit(onEvent, 'agent-start', { agentRole: 'reviewer', data: { stage: 'REVIEWING PLAN' } });
       logger.info('[PIPELINE] ⠋ Stage: [REVIEWING PLAN]');
       const planReview = await runReviewer(config, state, 'plan', onEvent);
       state.planReview = planReview;
@@ -374,6 +381,7 @@ async function executeFullPipeline(
       }
     }
 
+    emit(onEvent, 'agent-start', { agentRole: 'implementer', data: { stage: 'CODING' } });
     logger.info('[PIPELINE] ⠋ Stage: [CODING]');
     // ── Gate 2: Code review ────────────────────────────────────────────────
     let codeApproved = false;
@@ -385,10 +393,12 @@ async function executeFullPipeline(
       const implResult = await runImplementer(config, state, onEvent);
       state.implementationSummary = implResult;
 
+      emit(onEvent, 'agent-start', { agentRole: 'verifier', data: { stage: 'VERIFYING' } });
       logger.info('[PIPELINE] ⠋ Stage: [VERIFYING]');
       const verifierResult = await runVerifier(config, state, onEvent);
       state.verificationSummary = verifierResult;
 
+      emit(onEvent, 'agent-start', { agentRole: 'reviewer', data: { stage: 'REVIEWING' } });
       logger.info('[PIPELINE] ⠋ Stage: [REVIEWING]');
       const codeReview = await runReviewer(config, state, 'code', onEvent);
       state.codeReview = codeReview;

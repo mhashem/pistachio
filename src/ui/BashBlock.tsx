@@ -65,9 +65,17 @@ export const BashBlock: React.FC<BashBlockProps> = ({ toolStatus }) => {
 
       {/* Error message */}
       {status === 'error' && errorMessage && (
-        <TreeConnector>
-          <Text color="red">{errorMessage}</Text>
-        </TreeConnector>
+        <Box flexDirection="column">
+          {errorMessage.split('\n').map((line, i) => (
+            i === 0 ? (
+              <TreeConnector key={i}>
+                <Text color="red">{line}</Text>
+              </TreeConnector>
+            ) : (
+              <Text key={i} color="red">{`    ${line}`}</Text>
+            )
+          ))}
+        </Box>
       )}
     </ToolCallBlock>
   );

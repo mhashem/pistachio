@@ -99,6 +99,9 @@ interface AppState {
   sessionCostStr: string;
   /** Sprint 35: Plan mode — read-only exploration */
   planMode: boolean;
+  /** S46: Orchestration state tracking */
+  pipelineStage: string | null;
+  activeAgent: string | null;
   /** Token counts from last completed stream — available after stream ends. */
   lastInputTokens?: number;
   lastOutputTokens?: number;
@@ -133,7 +136,8 @@ type Action =
   | { type: 'SET_AUTO_APPROVE' }
   | { type: 'TOGGLE_PLAN_MODE' }
   | { type: 'SET_TOKENS'; inputTokens: number; outputTokens: number }
-  | { type: 'SET_READ_PROGRESS'; count: number; file: string };
+  | { type: 'SET_READ_PROGRESS'; count: number; file: string }
+  | { type: 'PIPELINE_EVENT'; event: import('../core/orchestration/types.js').PipelineEvent };
 
 function reducer(state: AppState, action: Action): AppState {
   switch (action.type) {
@@ -156,6 +160,8 @@ function reducer(state: AppState, action: Action): AppState {
         readFileCount: 0,
         currentReadFile: '',
         sessionStartMs: state.sessionStartMs || Date.now(),
+        pipelineStage: null,
+        activeAgent: null,
       };
     case 'STREAM_CHUNK':
       return { ...state, streamChunks: [...state.streamChunks, action.chunk] };
@@ -174,6 +180,8 @@ function reducer(state: AppState, action: Action): AppState {
         liveReasoning: '',
         liveReasoningExpanded: false,
         sessionCostStr: action.sessionCostStr ?? state.sessionCostStr,
+        pipelineStage: null,
+        activeAgent: null,
       };
     }
     case 'CANCEL_RUN':
@@ -185,6 +193,8 @@ function reducer(state: AppState, action: Action): AppState {
         thoughts: [],
         liveReasoning: '',
         liveReasoningExpanded: false,
+        pipelineStage: null,
+        activeAgent: null,
       };
     case 'ADD_USER_MESSAGE':
       return {
@@ -265,6 +275,23 @@ function reducer(state: AppState, action: Action): AppState {
       return { ...state, lastInputTokens: action.inputTokens, lastOutputTokens: action.outputTokens };
     case 'SET_READ_PROGRESS':
       return { ...state, readFileCount: action.count, currentReadFile: action.file };
+    case 'PIPELINE_EVENT': {
+      const { event } = action;
+      let stage = state.pipelineStage;
+      let agent = state.activeAgent;
+
+      if (event.type === 'agent-start') {
+        agent = event.agentRole ?? null;
+        if (event.data && (event.data as any).stage) {
+          stage = (event.data as any).stage;
+        }
+      } else if (event.type === 'triage-complete') {
+        stage = `Strategy: ${(event.data as any).strategy}`;
+      } else if (event.type === 'gate-pass' || event.type === 'gate-fail') {
+        stage = `${event.agentRole} ${event.type === 'gate-pass' ? 'passed' : 'failed'} ${(event.data as any).gate} gate`;
+      }
+      return { ...state, pipelineStage: stage, activeAgent: agent };
+    }
     default:
       return state;
   }
@@ -288,6 +315,8 @@ const initialState: AppState = {
   sessionStartMs: 0,
   readFileCount: 0,
   currentReadFile: '',
+  pipelineStage: null,
+  activeAgent: null,
 };
 
 // ---------------------------------------------------------------------------
@@ -489,6 +518,13 @@ export const App: React.FC<AppProps> = ({
   useEffect(() => {
     agent.onTokens = (inputTokens: number, outputTokens: number) => {
       dispatch({ type: 'SET_TOKENS', inputTokens, outputTokens });
+    };
+  }, [agent]);
+
+  // Wire onPipelineEvent — updates state with current orchestration stage/agent
+  useEffect(() => {
+    agent.onPipelineEvent = (event) => {
+      dispatch({ type: 'PIPELINE_EVENT', event });
     };
   }, [agent]);
 
@@ -1280,12 +1316,16 @@ export const App: React.FC<AppProps> = ({
           thinkingDurationMs={state.liveReasoning ? Date.now() - state.phase.startTime : undefined}
           inputTokens={state.lastInputTokens}
           outputTokens={state.lastOutputTokens}
+          pipelineStage={state.pipelineStage}
+          activeAgent={state.activeAgent}
         >
           {state.toolStatuses
             .filter((t) => t.status === 'running')
             .map((t, i) => (
               <Box key={i} marginLeft={1}>
-                <Spinner label={`${t.name}   ${chalk.dim(getArgSummary(t))}`} />
+                <Text color="cyan">{`${theme.icons.inProgress} `}</Text>
+                <Text>{t.name}</Text>
+                <Text dimColor>{`   ${getArgSummary(t)}`}</Text>
               </Box>
             ))}
           {state.readFileCount > 0 && (
