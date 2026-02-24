@@ -2,7 +2,7 @@
 
 Pistachio is an AI Code Agent CLI built with TypeScript. It is an extensible, LLM-agnostic developer assistant that understands project context, executes tools safely, and supports multiple LLM providers out of the box.
 
-**Current version:** 0.2.14
+**Current version:** 0.2.15
 
 ## Features
 
