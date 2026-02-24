@@ -81,8 +81,8 @@ describe('AI SDK - createModel factory', () => {
     expect(() => createModel({ provider: 'claude' })).toThrow('API key required');
   });
 
-  it('should throw for Gemini without API key', () => {
-    expect(() => createModel({ provider: 'gemini' })).toThrow('API key required');
+  it('should throw for Gemini without OAuth2 config', () => {
+    expect(() => createModel({ provider: 'gemini' })).toThrow('OAuth2 config required');
   });
 
   it('should create OpenAI model with API key (no network call)', () => {
@@ -99,8 +99,18 @@ describe('AI SDK - createModel factory', () => {
     expect(model).toBeDefined();
   });
 
-  it('should create Gemini model with API key (no network call)', () => {
-    const model = createModel({ provider: 'gemini', apiKey: 'test-key', model: 'gemini-1.5-pro' });
+  it('should create Gemini model with OAuth2 config (no network call)', () => {
+    const model = createModel({
+      provider: 'gemini',
+      model: 'gemini-1.5-pro',
+      geminiOptions: {
+        oauth2: {
+          tokenUrl: 'https://auth.corp.com/token',
+          clientId: 'test-id',
+          clientSecret: 'test-secret',
+        },
+      },
+    });
     expect(model).toBeDefined();
   });
 

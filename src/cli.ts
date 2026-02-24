@@ -114,7 +114,6 @@ async function readStdin(): Promise<string> {
 // ---------------------------------------------------------------------------
 
 const ENV_KEY_MAP: Record<string, string[]> = {
-  gemini: ['GEMINI_API_KEY', 'GOOGLE_GENERATIVE_AI_API_KEY', 'GOOGLE_API_KEY'],
   openai: ['OPENAI_API_KEY'],
   claude: ['ANTHROPIC_API_KEY'],
 };
@@ -172,14 +171,6 @@ const startChat = async (options: ChatOptions) => {
 
     const providerName = options.provider ?? config.get('provider');
 
-    // Resolve Gemini auth mode early — needed for API key resolution
-    const geminiAuthMode =
-      providerName === 'gemini'
-        ? ((process.env.GEMINI_AUTH_MODE ?? config.get('geminiAuthMode') ?? 'apiKey') as
-            | 'apiKey'
-            | 'bearer')
-        : undefined;
-
     // Resolve Gemini OAuth2 config (env vars → config store fallback)
     const geminiOAuth2 =
       providerName === 'gemini'
@@ -197,52 +188,41 @@ const startChat = async (options: ChatOptions) => {
           })()
         : undefined;
 
-    // Resolve Gemini full URL override
-    const geminiFullUrl =
+    // Resolve Gemini base URL
+    const geminiBaseURL =
       providerName === 'gemini'
-        ? (process.env.GEMINI_FULL_URL ?? config.get('geminiFullUrl') ?? undefined)
+        ? (process.env.GEMINI_BASE_URL ?? config.get('geminiBaseURL') ?? undefined)
         : undefined;
 
-    // Resolve API key (all providers except mock/ollama-without-key)
+    // Gemini requires OAuth2
+    if (providerName === 'gemini' && !geminiOAuth2) {
+      console.error(chalk.red(`${figures.cross} OAuth2 config required for Gemini.`));
+      console.log(
+        chalk.dim(
+          '  Set env: GEMINI_OAUTH2_TOKEN_URL, GEMINI_OAUTH2_CLIENT_ID, GEMINI_OAUTH2_CLIENT_SECRET',
+        ),
+      );
+      process.exit(1);
+    }
+
+    // Resolve API key (all providers except mock, ollama, and gemini)
     let apiKey: string | undefined;
-    if (providerName !== 'mock') {
-      // OAuth2 configured — API key is not required
-      if (providerName === 'gemini' && geminiOAuth2) {
-        // Still try to resolve an API key (backward compat), but don't require it
-        const envKeys = ENV_KEY_MAP[providerName as string] ?? [];
-        apiKey =
-          config.get('apiKey') ||
-          envKeys.reduce<string | undefined>((found, key) => found || process.env[key], undefined);
-      } else if (providerName === 'gemini' && geminiAuthMode === 'bearer') {
-        // For Gemini bearer mode, check GEMINI_BEARER_TOKEN first
-        apiKey =
-          process.env.GEMINI_BEARER_TOKEN ||
-          config.get('apiKey') ||
-          ['GEMINI_API_KEY', 'GOOGLE_GENERATIVE_AI_API_KEY', 'GOOGLE_API_KEY']
-            .reduce<string | undefined>((found, key) => found || process.env[key], undefined);
-        if (!apiKey) {
-          console.error(chalk.red(`${figures.cross} Bearer token not set for Gemini.`));
-          console.log(chalk.dim('  Set env: GEMINI_BEARER_TOKEN=<token>'));
-          console.log(chalk.dim('  Generate with: gcloud auth print-access-token'));
-          process.exit(1);
+    if (providerName !== 'mock' && providerName !== 'gemini') {
+      const envKeys = ENV_KEY_MAP[providerName as string] ?? [];
+      apiKey =
+        config.get('apiKey') ||
+        envKeys.reduce<string | undefined>((found, key) => found || process.env[key], undefined);
+      if (!apiKey && providerName !== 'ollama') {
+        console.error(chalk.red(`${figures.cross} API key not set for "${providerName}".`));
+        console.log(chalk.dim('  Run: pistachio config set apiKey <your-key>'));
+        if (envKeys.length > 0) {
+          console.log(chalk.dim(`  Or set env: ${envKeys.join(' or ')}`));
         }
-      } else {
-        const envKeys = ENV_KEY_MAP[providerName as string] ?? [];
-        apiKey =
-          config.get('apiKey') ||
-          envKeys.reduce<string | undefined>((found, key) => found || process.env[key], undefined);
-        if (!apiKey) {
-          console.error(chalk.red(`${figures.cross} API key not set for "${providerName}".`));
-          console.log(chalk.dim('  Run: pistachio config set apiKey <your-key>'));
-          if (envKeys.length > 0) {
-            console.log(chalk.dim(`  Or set env: ${envKeys.join(' or ')}`));
-          }
-          process.exit(1);
-        }
+        process.exit(1);
       }
     }
 
-    // Resolve model name (Gemini checks env override)
+    // Resolve model name
     const modelName =
       providerName === 'gemini'
         ? (process.env.GEMINI_MODEL ?? config.get('model') ?? 'gemini-2.5-flash')
@@ -253,10 +233,8 @@ const startChat = async (options: ChatOptions) => {
     const geminiOptions =
       providerName === 'gemini'
         ? {
-            baseURL: process.env.GEMINI_HOST,
-            authMode: geminiAuthMode,
-            oauth2: geminiOAuth2,
-            fullUrl: geminiFullUrl,
+            baseURL: geminiBaseURL,
+            oauth2: geminiOAuth2!, // Guaranteed by guard above
           }
         : undefined;
 
@@ -265,11 +243,7 @@ const startChat = async (options: ChatOptions) => {
       providerName === 'ollama' ? (process.env.OLLAMA_HOST ?? config.get('ollamaHost')) : undefined;
 
     if (providerName === 'gemini') {
-      const host = process.env.GEMINI_HOST;
-      const authMethod = geminiOAuth2 ? 'oauth2' : geminiAuthMode;
-      logger.debug(
-        `Gemini: model=${modelName} host=${host ?? 'default'} auth=${authMethod}${geminiFullUrl ? ` fullUrl=${geminiFullUrl}` : ''}`,
-      );
+      logger.debug(`Gemini: model=${modelName} baseURL=${geminiBaseURL ?? 'default'} auth=oauth2`);
     } else if (providerName === 'ollama') {
       logger.debug(`Ollama: model=${modelName} host=${host}`);
     }

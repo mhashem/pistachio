@@ -11,7 +11,7 @@
  */
 
 /**
- * Gemini API error structure as defined in @ai-sdk/google.
+ * Gemini API error structure as returned by Vertex AI.
  */
 export interface GeminiErrorData {
   error: {
@@ -47,7 +47,7 @@ export function parseGeminiError(error: unknown): ParsedGeminiError | null {
 
   const err = error as Record<string, unknown>;
 
-  // Case 1: Standard Gemini API error (from @ai-sdk/google SDK)
+  // Case 1: Standard Gemini API error (from @ai-sdk/google-vertex SDK)
   // The SDK wraps the response into an error with `data` or `responseBody` fields
   const data = extractErrorData(err);
   if (data) {
@@ -73,7 +73,7 @@ export function parseGeminiError(error: unknown): ParsedGeminiError | null {
     if (isHtmlError(message)) {
       return {
         message:
-          'Proxy returned an HTML error page instead of JSON. Check your GEMINI_HOST endpoint, authentication, and network configuration.',
+          'Proxy returned an HTML error page instead of JSON. Check your GEMINI_BASE_URL endpoint, OAuth2 credentials, and network configuration.',
         category: 'proxy',
         retryable: false,
       };
@@ -154,7 +154,7 @@ function classifyGeminiError(data: GeminiErrorData): ParsedGeminiError {
   // Authentication
   if (status === 'UNAUTHENTICATED' || code === 401) {
     return {
-      message: `Gemini authentication failed: ${message}. Check your API key or bearer token.`,
+      message: `Gemini authentication failed: ${message}. Check your OAuth2 credentials.`,
       code: code ?? 401,
       status,
       category: 'auth',
@@ -165,7 +165,7 @@ function classifyGeminiError(data: GeminiErrorData): ParsedGeminiError {
   // Permission denied
   if (status === 'PERMISSION_DENIED' || code === 403) {
     return {
-      message: `Gemini access denied: ${message}. Check API key permissions or bearer token scope.`,
+      message: `Gemini access denied: ${message}. Check your OAuth2 token scope.`,
       code: code ?? 403,
       status,
       category: 'auth',
@@ -219,7 +219,7 @@ function classifyGeminiError(data: GeminiErrorData): ParsedGeminiError {
 function classifyByHttpStatus(status: number, message: string): ParsedGeminiError {
   if (status === 401 || status === 403) {
     return {
-      message: `Authentication failed (HTTP ${status}). Check your API key or bearer token.`,
+      message: `Authentication failed (HTTP ${status}). Check your OAuth2 credentials.`,
       code: status,
       category: 'auth',
       retryable: false,

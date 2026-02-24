@@ -13,7 +13,7 @@ export interface ModelFactoryOptions {
   apiKey?: string;
   model?: string;
   host?: string;
-  geminiOptions?: Omit<GeminiModelOptions, 'apiKey' | 'model'>;
+  geminiOptions?: Omit<GeminiModelOptions, 'model'>;
 }
 
 /**
@@ -33,13 +33,11 @@ export function createModel(options: ModelFactoryOptions): LanguageModel {
       return createAnthropicModel(apiKey, model);
 
     case 'gemini':
-      if (!apiKey && !options.geminiOptions?.oauth2) {
-        throw new Error('API key required for Gemini (or configure OAuth2)');
+      if (!options.geminiOptions?.oauth2) {
+        throw new Error('OAuth2 config required for Gemini (set GEMINI_OAUTH2_* env vars)');
       }
       return createGeminiModel({
-        apiKey,
         model,
-        authMode: options.geminiOptions?.authMode,
         ...options.geminiOptions,
       });
 

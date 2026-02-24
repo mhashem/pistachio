@@ -25,8 +25,6 @@ interface ConfigSchema {
   >;
   /** OS-level sandboxing and destructive command detection. */
   sandbox: SandboxConfigSchema;
-  /** Gemini authentication mode: 'apiKey' (default) or 'bearer' for enterprise Apigee proxies. */
-  geminiAuthMode: 'apiKey' | 'bearer';
   /** Whether to use streaming (SSE) responses. Set to false for enterprise proxies that block streaming. */
   streaming: boolean;
   /**
@@ -56,8 +54,8 @@ interface ConfigSchema {
     clientId: string;
     clientSecret: string;
   };
-  /** Complete URL override for Gemini — bypasses SDK URL construction (e.g. Apigee proxy). */
-  geminiFullUrl?: string;
+  /** Custom base URL for the Vertex AI endpoint (e.g. enterprise proxy). */
+  geminiBaseURL?: string;
 }
 
 const schema: any = {
@@ -117,11 +115,6 @@ const schema: any = {
       destructivePatterns: { type: 'array', default: [], items: { type: 'string' } },
     },
   },
-  geminiAuthMode: {
-    type: 'string',
-    enum: ['apiKey', 'bearer'],
-    default: 'apiKey',
-  },
   streaming: {
     type: 'boolean',
     default: false,
@@ -158,7 +151,7 @@ const schema: any = {
       clientSecret: { type: 'string' },
     },
   },
-  geminiFullUrl: {
+  geminiBaseURL: {
     type: 'string',
   },
 };
