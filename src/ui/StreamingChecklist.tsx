@@ -35,7 +35,7 @@ export const StreamingChecklist: React.FC<StreamingChecklistProps> = ({ items })
   };
 
   return (
-    <Box flexDirection="column" marginLeft={2}>
+    <Box flexDirection="column" marginLeft={1}>
       {items.map((item, i) => {
         const prefix = i === 0 ? theme.icons.treeConnector + ' ' : '  ';
         const icon = statusIcon(item.status);

@@ -33,11 +33,11 @@ export const ToolCallBlock: React.FC<ToolCallBlockProps> = ({
     {/* Header: ● tool_name(arg) */}
     <Box>
       <StatusDot variant={variant} />
-      <Text bold>{`  ${toolName}`}</Text>
+      <Text bold>{` ${toolName}`}</Text>
       {args && <Text dimColor>{`(${args})`}</Text>}
     </Box>
 
     {/* Body: rendered by specialized blocks */}
-    {children && <Box flexDirection="column" marginLeft={4}>{children}</Box>}
+    {children && <Box flexDirection="column" marginLeft={3}>{children}</Box>}
   </Box>
 );

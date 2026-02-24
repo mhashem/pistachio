@@ -16,6 +16,39 @@ export const theme = {
     timerLabel: 'gray' as const, // "Brewed for" text
     // dimColor is a JSX prop, not a color string
   },
+  // ─── Geometric Shapes ───────────────────────────────────────
+  geometric: {
+    blackDiamond: '◆', // U+25C6
+    whiteDiamond: '◇', // U+25C7
+    blackCircle: '●', // U+25CF
+    whiteCircle: '○', // U+25CB
+    blackSquare: '■', // U+25A0
+    whiteSquare: '□', // U+25A1
+    blackSmallSquare: '▪', // U+25AA
+    whiteSmallSquare: '▫', // U+25AB
+    blackTriangleUp: '▲', // U+25B2
+    whiteTriangleUp: '△', // U+25B3
+    blackTriangleDown: '▼', // U+25BC
+    whiteTriangleDown: '▽', // U+25BD
+    blackTriangleRight: '▶', // U+25B6
+    whiteTriangleRight: '▷', // U+25B7
+    blackTriangleLeft: '◀', // U+25C0
+    whiteTriangleLeft: '◁', // U+25C1
+    blackStar: '★', // U+2605
+    whiteStar: '☆', // U+2606
+    lozenge: '◊', // U+25CA
+    bullseye: '◎', // U+25CE
+    dotInCircle: '◉', // U+25C9
+    circleDot: '⊙', // U+2299
+    circleRing: '⊚', // U+229A
+    fisheye: '◉', // U+25C9
+    inverseBullet: '◘', // U+25D8
+    inverseCircle: '◙', // U+25D9
+    halfCircleLeft: '◐', // U+25D0
+    halfCircleRight: '◑', // U+25D1
+    halfCircleTop: '◓', // U+25D3
+    halfCircleBottom: '◒', // U+25D2
+  },
   icons: {
     agent: '◆', // agent response prefix
     user: '❯', // user prompt
@@ -37,4 +70,5 @@ export const theme = {
     arrowDown: '↓', // output tokens
   },
   spinnerCycle: ['red', 'green', 'yellow', 'magenta'] as const,
+  spinnerCycle2: ['red', 'darkred'] as const,
 } as const;

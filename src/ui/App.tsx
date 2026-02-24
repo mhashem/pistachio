@@ -1284,7 +1284,7 @@ export const App: React.FC<AppProps> = ({
           {state.toolStatuses
             .filter((t) => t.status === 'running')
             .map((t, i) => (
-              <Box key={i} marginLeft={2}>
+              <Box key={i} marginLeft={1}>
                 <Spinner label={`${t.name}   ${chalk.dim(getArgSummary(t))}`} />
               </Box>
             ))}

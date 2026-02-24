@@ -1,5 +1,6 @@
 import React from 'react';
 import { Box, Text } from 'ink';
+import { theme } from './theme.js';
 
 interface StatusBarProps {
   modelName: string;
@@ -48,11 +49,11 @@ export const StatusBar: React.FC<StatusBarProps> = ({
 
   return (
     <Box marginTop={1}>
-      {autoApprove && <Text color="green" bold>{'►► accept edits on  '}</Text>}
+      {autoApprove && <Text color="green" bold>{theme.geometric.blackTriangleRight + ' accept edits on  '}</Text>}
       {planMode && planPhase && planPhaseName ? (
-        <Text color="yellow" bold>{` [PLAN: Phase ${planPhase}/5 — ${planPhaseName}] `}</Text>
+        <Text color="yellow" bold>{`${theme.geometric.dotInCircle} [PLAN: Phase ${planPhase}/5 — ${planPhaseName}] `}</Text>
       ) : planMode ? (
-        <Text color="yellow" bold>{' [PLAN] '}</Text>
+        <Text color="yellow" bold>{`${theme.geometric.dotInCircle} [PLAN] `}</Text>
       ) : null}
       <Text dimColor>{`  ${modelName}  ·  ${providerName}  ·  `}</Text>
       <Text color={ctxColor} dimColor={!ctxColor}>{`${pct}% ctx`}</Text>

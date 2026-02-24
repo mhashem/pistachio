@@ -15,7 +15,7 @@ export const FileReadProgress: React.FC<FileReadProgressProps> = ({ fileCount, c
   const label = fileCount === 1 ? '1 file' : `${fileCount} files`;
 
   return (
-    <Box flexDirection="column" marginLeft={2}>
+    <Box flexDirection="column" marginLeft={1}>
       <Text>
         <Text color={theme.colors.success}>{theme.icons.dot}</Text>
         <Text>{` Reading ${label}\u2026`}</Text>

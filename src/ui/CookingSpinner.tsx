@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { Box, Text } from 'ink';
 import { theme } from './theme.js';
+import chalk from 'chalk';
 
 interface CookingSpinnerProps {
   elapsedMs: number;
@@ -29,12 +30,12 @@ export const CookingSpinner: React.FC<CookingSpinnerProps> = ({
 
   useEffect(() => {
     const id = setInterval(() => {
-      setColorIdx((prev) => (prev + 1) % theme.spinnerCycle.length);
+      setColorIdx((prev) => (prev + 1) % theme.spinnerCycle2.length);
     }, 500);
     return () => clearInterval(id);
   }, []);
 
-  const color = theme.spinnerCycle[colorIdx];
+  const color = theme.spinnerCycle2[colorIdx];
   const totalSec = Math.round(elapsedMs / 1000);
 
   // Build metrics fragments
@@ -55,8 +56,8 @@ export const CookingSpinner: React.FC<CookingSpinnerProps> = ({
   return (
     <Box flexDirection="column">
       <Text>
-        <Text color={color} bold>{theme.icons.brew}</Text>
-        <Text color={color}>{' Cooking\u2026 '}</Text>
+        <Text color={color} bold>{theme.geometric.dotInCircle}</Text>
+        <Text>{chalk.white(' Thinking\u2026 ')}</Text>
         <Text dimColor>{'('}{metrics}{')'}</Text>
       </Text>
       {children}
