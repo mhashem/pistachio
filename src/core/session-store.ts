@@ -238,6 +238,7 @@ export class SessionStore {
   }
 
   updateStatus(id: string, status: SessionRecord['status']): void {
+    if (!this.db.open) return;
     this.stmts.updateSessionStatus.run(status, id);
   }
 

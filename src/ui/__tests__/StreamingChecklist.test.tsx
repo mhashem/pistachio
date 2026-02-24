@@ -24,7 +24,7 @@ describe('StreamingChecklist', () => {
       <StreamingChecklist items={[{ text: 'Pending task', status: 'pending' }]} />,
     );
     const frame = lastFrame() ?? '';
-    expect(frame).toContain('□');
+    expect(frame).toContain('⠏');
   });
 
   it('renders done icon for done status', () => {
@@ -50,7 +50,6 @@ describe('StreamingChecklist', () => {
     expect(frame).toContain('Second');
     expect(frame).toContain('Third');
     expect(frame).toContain('✓');
-    expect(frame).toContain('■');
-    expect(frame).toContain('□');
+    expect(frame).toContain('⠏');
   });
 });

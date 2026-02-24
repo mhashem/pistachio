@@ -41,6 +41,8 @@ export interface SubagentToolOptions {
   sessionStore?: SessionStore;
   /** Optional orchestrator config factory — enables multi-agent pipeline delegation. */
   orchestratorConfig?: () => OrchestratorConfig | undefined;
+  /** Callback for orchestration events (bubbled to UI). */
+  onOrchestratorEvent?: (event: import('../core/orchestration/types.js').PipelineEvent) => void;
 }
 
 export class SubagentTool implements Tool {
@@ -84,6 +86,10 @@ export class SubagentTool implements Tool {
   public sessionStore?: SessionStore;
   /** Optional orchestrator config factory. */
   private orchestratorConfig?: () => OrchestratorConfig | undefined;
+  /** Callback for orchestration events. */
+  private onOrchestratorEvent?: (
+    event: import('../core/orchestration/types.js').PipelineEvent,
+  ) => void;
 
   constructor(model: LanguageModel, options: SubagentToolOptions) {
     this.model = model;
@@ -91,6 +97,7 @@ export class SubagentTool implements Tool {
     this.parentSessionId = options.parentSessionId;
     this.sessionStore = options.sessionStore;
     this.orchestratorConfig = options.orchestratorConfig;
+    this.onOrchestratorEvent = options.onOrchestratorEvent;
   }
 
   async execute({
@@ -108,7 +115,11 @@ export class SubagentTool implements Tool {
       if (orchConfig) {
         try {
           const { orchestrate } = await import('../core/orchestration/orchestrator.js');
-          const { result } = await orchestrate(prompt, orchConfig);
+          const { result } = await orchestrate(prompt, orchConfig, (event) => {
+            if (this.onOrchestratorEvent) {
+              this.onOrchestratorEvent(event);
+            }
+          });
           return result;
         } catch (error: unknown) {
           const errorMsg = error instanceof Error ? error.message : String(error);

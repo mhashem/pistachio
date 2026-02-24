@@ -2,6 +2,7 @@ import React from 'react';
 import { Box, Text } from 'ink';
 import { VERSION } from './helpers.js';
 import { theme } from './theme.js';
+import chalk from 'chalk';
 
 interface BannerProps {
   providerName: string;
@@ -9,27 +10,49 @@ interface BannerProps {
 }
 
 /**
- * Compact single-line branded header.
- * Replaces the old 8-line figlet/gradient ASCII art banner.
- * Shows brand + version on the left, provider + workspace on the right.
+ * High-impact ASCII banner inspired by Gemini CLI.
  */
 export const Banner: React.FC<BannerProps> = ({ providerName, envVarCount }) => {
   const cwd = process.cwd();
   const home = process.env.HOME ?? '';
   const displayCwd = cwd.startsWith(home) ? cwd.replace(home, '~') : cwd;
-  const cols = process.stdout.columns || 80;
 
-  const envSuffix = envVarCount > 0 ? `  ·  .env ${envVarCount}v` : '';
-  const rightLabel = `${providerName}  ·  ${displayCwd}${envSuffix}`;
+  const envSuffix = envVarCount > 0 ? ` ${theme.icons.bullet} .env (${envVarCount}v)` : '';
+  const contextLine = `${providerName} ${theme.icons.bullet} ${displayCwd}${envSuffix}`;
+
+  // Slant font ASCII art for "PISTACHIO"
+  const asciiArt = [
+    '    ____  _     __             __    _     ',
+    '   / __ \\(_)___/ /_____ ______/ /_  (_)___ ',
+    '  / /_/ / / ___/ __/ __ `/ ___/ __ \\/ / __ \\',
+    ' / ____/ (__  ) /_/ /_/ / /__/ / / / / /_/ /',
+    '/_/   /_/____/\\__/\\__,_/\\___/_/ /_/_/\\____/ ',
+  ];
 
   return (
-    <Box flexDirection="column">
-      <Box justifyContent="space-between">
-        <Text bold color={theme.colors.brand}>{`  ${theme.icons.brand} pistachio  v${VERSION}`}</Text>
-        <Text dimColor>{`${rightLabel}  `}</Text>
+    <Box flexDirection="column" marginTop={1} marginBottom={1}>
+      <Box flexDirection="column">
+        {asciiArt.map((line, i) => (
+          <Text key={i} color={theme.colors.brand} bold>
+            {line}
+          </Text>
+        ))}
       </Box>
-      <Text dimColor>{'  ' + '─'.repeat(Math.max(cols - 4, 20))}</Text>
-      <Text>{''}</Text>
+      
+      <Box marginTop={1}>
+        <Text color="cyan" bold>{`  ${theme.icons.brand}  `}</Text>
+        <Text italic>
+          Hello! I'm your <Text color={theme.colors.brand} bold>Pistachio</Text> agent, ready to build and explore.
+        </Text>
+      </Box>
+
+      <Box marginTop={0} marginLeft={5}>
+        <Text dimColor>{`v${VERSION} ${theme.icons.bullet} ${contextLine}`}</Text>
+      </Box>
+      
+      <Box marginTop={1} marginLeft={2}>
+        <Text dimColor>{'─'.repeat(Math.max((process.stdout.columns || 80) - 4, 40))}</Text>
+      </Box>
     </Box>
   );
 };

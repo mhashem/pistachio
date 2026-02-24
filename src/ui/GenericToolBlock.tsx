@@ -24,7 +24,7 @@ interface GenericToolBlockProps {
  *       ... +N lines
  */
 export const GenericToolBlock: React.FC<GenericToolBlockProps> = ({ toolStatus }) => {
-  const { name, status, output, errorMessage } = toolStatus;
+  const { name, status, output, errorMessage, args } = toolStatus;
   const argSummary = getArgSummary(toolStatus);
 
   const variant: StatusDotVariant =
@@ -33,9 +33,19 @@ export const GenericToolBlock: React.FC<GenericToolBlockProps> = ({ toolStatus }
   // For diff_files, show inline diff viewer
   const showDiff = !!(output && isDiffOutput(output));
 
-  const outputLines = output && !showDiff
-    ? output.split('\n').filter((l) => l.trim() !== '')
-    : [];
+  let outputLines: string[] = [];
+  if (output && !showDiff) {
+    if (name === 'web_search' || name === 'web_fetch') {
+      // For web tools, show a concise summary if it succeeded
+      if (status === 'success') {
+        const firstLine = output.split('\n')[0];
+        outputLines = [firstLine.slice(0, 100) + (firstLine.length > 100 ? '...' : '')];
+      }
+    } else {
+      outputLines = output.split('\n').filter((l) => l.trim() !== '');
+    }
+  }
+
   const truncated = outputLines.length > MAX_OUTPUT_LINES;
   const visibleLines = outputLines.slice(0, MAX_OUTPUT_LINES);
 
@@ -50,7 +60,7 @@ export const GenericToolBlock: React.FC<GenericToolBlockProps> = ({ toolStatus }
           {visibleLines.map((line, i) => (
             i === 0 ? (
               <TreeConnector key={i}>
-                <Text>{line}</Text>
+                <Text dimColor={status === 'success'}>{line}</Text>
               </TreeConnector>
             ) : (
               <Text key={i}>{`    ${line}`}</Text>
@@ -62,11 +72,24 @@ export const GenericToolBlock: React.FC<GenericToolBlockProps> = ({ toolStatus }
         </Box>
       )}
 
-      {/* Error message */}
+      {/* Error message with tree connector */}
       {status === 'error' && errorMessage && (
-        <TreeConnector>
-          <Text color="red">{errorMessage}</Text>
-        </TreeConnector>
+        <Box flexDirection="column">
+          {errorMessage.split('\n').map((line, i) => (
+            i === 0 ? (
+              <TreeConnector key={i}>
+                <Text color="red">{line}</Text>
+              </TreeConnector>
+            ) : (
+              <Text key={i} color="red">{`    ${line}`}</Text>
+            )
+          ))}
+        </Box>
+      )}
+
+      {/* Show more details for web fetch if available in args */}
+      {name === 'web_fetch' && args?.url && status === 'success' && (
+        <Text dimColor>{`    URL: ${args.url}`}</Text>
       )}
     </ToolCallBlock>
   );

@@ -48,17 +48,19 @@ export const StatusBar: React.FC<StatusBarProps> = ({
                           'ctrl+c quit  ·  /help commands';
 
   return (
-    <Box marginTop={1}>
-      {autoApprove && <Text color="green" bold>{theme.geometric.blackTriangleRight + ' accept edits on  '}</Text>}
-      {planMode && planPhase && planPhaseName ? (
-        <Text color="yellow" bold>{`${theme.geometric.dotInCircle} [PLAN: Phase ${planPhase}/5 — ${planPhaseName}] `}</Text>
-      ) : planMode ? (
-        <Text color="yellow" bold>{`${theme.geometric.dotInCircle} [PLAN] `}</Text>
-      ) : null}
-      <Text dimColor>{`  ${modelName}  ·  ${providerName}  ·  `}</Text>
-      <Text color={ctxColor} dimColor={!ctxColor}>{`${pct}% ctx`}</Text>
-      {sessionCost && <Text dimColor>{`  ·  ${sessionCost}`}</Text>}
-      <Text dimColor>{`  ·  ${hints}`}</Text>
+    <Box marginTop={1} paddingX={1}>
+      <Box flexGrow={1}>
+        {autoApprove && <Text color="green" bold>{theme.geometric.blackTriangleRight + ' accept edits on  '}</Text>}
+        {planMode && planPhase && planPhaseName ? (
+          <Text color="yellow" bold>{`${theme.geometric.dotInCircle} [PLAN: Phase ${planPhase}/5 — ${planPhaseName}] `}</Text>
+        ) : planMode ? (
+          <Text color="yellow" bold>{`${theme.geometric.dotInCircle} [PLAN] `}</Text>
+        ) : null}
+        <Text dimColor>{`  ${modelName}  ${theme.icons.bullet}  ${providerName}  ${theme.icons.bullet}  `}</Text>
+        <Text color={ctxColor} dimColor={!ctxColor}>{`${pct}% ctx`}</Text>
+        {sessionCost && <Text dimColor>{`  ${theme.icons.bullet}  ${sessionCost}`}</Text>}
+        <Text dimColor>{`  ${theme.icons.bullet}  ${hints}`}</Text>
+      </Box>
     </Box>
   );
 };

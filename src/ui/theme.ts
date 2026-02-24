@@ -50,21 +50,21 @@ export const theme = {
     halfCircleBottom: '◒', // U+25D2
   },
   icons: {
-    agent: '◆', // agent response prefix
+    agent: '✦', // agent response prefix
     user: '❯', // user prompt
     success: '✔', // tool done
     error: '✘', // tool error / error display
-    thinking: '◆', // thought block
+    thinking: '✦', // thought block
     clock: '◷', // timing
     bullet: '·', // inline separators
     brand: '✦', // branding (header)
     dot: '●', // status dot on tool blocks and agent messages
     treeConnector: '└', // tree-indented output connector
     open: '○', // open/pending status
-    inProgress: '■', // in-progress status
+    inProgress: '⠏', // in-progress status (braille)
     selector: '›', // list selector
     brew: '*', // spinner/timer prefix asterisk
-    pending: '□', // U+25A1 hollow square — unchecked task
+    pending: '⠏', // pending tool
     done: '✓', // checked task
     arrowUp: '↑', // input tokens
     arrowDown: '↓', // output tokens
