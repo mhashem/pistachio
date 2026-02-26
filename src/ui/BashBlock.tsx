@@ -85,9 +85,10 @@ export const BashBlock: React.FC<BashBlockProps> = ({ toolStatus }) => {
             }
 
             return i === 0 ? (
-              <TreeConnector key={i}>
+              <Box key={i}>
+                <Text color="gray">{theme.geometric.treeCorner} </Text>
                 <Text>{line}</Text>
-              </TreeConnector>
+              </Box>
             ) : (
               <Text key={i} dimColor={false}>
                 {`    ${line}`}

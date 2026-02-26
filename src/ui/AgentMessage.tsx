@@ -1,13 +1,11 @@
 /**
  * @component AgentMessage
  * @part Messaging System
- * @description Renders a narrative message from the agent with a cyan "pistachio" prefix.
- * Used for general responses, summaries, and conversational output.
+ * @description Renders a narrative or intent message from the agent.
+ * Uses the high-density "⏺" icon for action summaries and conversational output.
  *
  * @example
- * ✦ pistachio
- *
- * I've finished the refactoring. All tests are passing.
+ * ⏺ Let me start by exploring the codebase...
  */
 import React from 'react';
 import { Box, Text } from 'ink';
@@ -22,17 +20,15 @@ interface AgentMessageProps {
 }
 
 /**
- * Agent message wrapper: StatusDot + label + content.
- * Replaces inline assistant rendering in App.tsx.
+ * Agent message wrapper: Intent icon + label + content.
  */
 export const AgentMessage: React.FC<AgentMessageProps> = ({
   children,
   variant = 'info',
-  label = 'pistachio',
+  label = '',
 }) => (
   <Box flexDirection="column" marginTop={1}>
-    <Text>{chalk.cyan(`${theme.icons.agent} ${label}`)}</Text>
-    <Text>{''}</Text>
-    {children}
+    <Text>{chalk.white(`${theme.icons.intent} `)}<Text>{label || children}</Text></Text>
+    {label && <Box marginTop={1}>{children}</Box>}
   </Box>
 );

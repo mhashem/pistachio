@@ -12,7 +12,7 @@ import { Box, Static, Text, useApp, useInput } from 'ink';
 import { Spinner } from '@inkjs/ui';
 import { Banner } from './Banner.js';
 import { theme } from './theme.js';
-import { ConcurrentTaskGrid } from './ConcurrentTaskGrid.js';
+import { HierarchicalTaskGrid } from './HierarchicalTaskGrid.js';
 import { StatusBar } from './StatusBar.js';
 import { getArgSummary, getToolCategory } from './toolHelpers.js';
 import { BashBlock } from './BashBlock.js';
@@ -22,7 +22,7 @@ import { GenericToolBlock } from './GenericToolBlock.js';
 import { AgentMessage } from './AgentMessage.js';
 import { SessionTimer } from './SessionTimer.js';
 import { UserInputBadge } from './UserInputBadge.js';
-import { ThinkingSpinner } from './ThinkingSpinner.js';
+import { ProgressStatus } from './ProgressStatus.js';
 import { StreamingChecklist } from './StreamingChecklist.js';
 import { FileReadProgress } from './FileReadProgress.js';
 import { parseTasks } from './toolHelpers.js';
@@ -1377,7 +1377,7 @@ export const App: React.FC<AppProps> = ({
       {/* Live area: task tracker, spinner, streaming response, input */}
       {/* Task tracker — toggled by ctrl+t */}
       {state.phase.type === 'running' && state.showTaskTracker && (
-        <ConcurrentTaskGrid
+        <HierarchicalTaskGrid
           stepResults={agent.getSharedState().stepResults}
           totalSteps={agent.getSharedState().plan?.steps.length || 0}
         />
@@ -1408,7 +1408,7 @@ export const App: React.FC<AppProps> = ({
       )}
 
       {state.phase.type === 'running' && state.streamChunks.length === 0 && (
-        <ThinkingSpinner
+        <ProgressStatus
           elapsedMs={Date.now() - state.phase.startTime}
           sessionElapsedMs={state.sessionStartMs ? Date.now() - state.sessionStartMs : 0}
           thinkingDurationMs={state.liveReasoning ? Date.now() - state.phase.startTime : undefined}
@@ -1422,9 +1422,9 @@ export const App: React.FC<AppProps> = ({
             .filter((t) => t.status === 'running')
             .map((t, i) => (
               <Box key={i} marginLeft={1}>
-                <Text color="cyan">{`${theme.icons.inProgress} `}</Text>
+                <Text color="gray">{theme.icons.treeCorner} </Text>
                 <Text>{t.name}</Text>
-                <Text dimColor>{`   ${getArgSummary(t)}`}</Text>
+                <Text dimColor color="gray">{`   ${getArgSummary(t)}`}</Text>
               </Box>
             ))}
           {state.readFileCount > 0 && (
@@ -1434,7 +1434,7 @@ export const App: React.FC<AppProps> = ({
             />
           )}
           <StreamingChecklist items={parseTasks(state.streamChunks)} />
-        </ThinkingSpinner>
+        </ProgressStatus>
       )}
 
       {state.phase.type === 'running' && state.streamChunks.length > 0 && (

@@ -7,7 +7,7 @@
 import React from 'react';
 import { Box, Text } from 'ink';
 import type { StatusDotVariant } from './StatusDot.js';
-import { StatusDot } from './StatusDot.js';
+import { theme } from './theme.js';
 
 // ---------------------------------------------------------------------------
 // Generic tool block wrapper — composable by specialized blocks
@@ -37,12 +37,12 @@ export const ToolCallBlock: React.FC<ToolCallBlockProps> = ({
   durationMs,
   children,
 }) => (
-  <Box flexDirection="column">
-    {/* Header: ● tool_name(arg) (time) */}
+  <Box flexDirection="column" marginTop={1}>
+    {/* Header: ⏺ tool_name(arg) (time) */}
     <Box>
-      <StatusDot variant={variant} />
-      <Text bold>{` ${toolName}`}</Text>
-      {args && <Text dimColor>{`(${args})`}</Text>}
+      <Text color="white" bold>{theme.icons.intent} </Text>
+      <Text bold>{`${toolName}`}</Text>
+      {args && <Text dimColor color="gray">{`(${args})`}</Text>}
       {durationMs !== undefined && (
         <Text dimColor color="gray">{` (${(durationMs / 1000).toFixed(1)}s)`}</Text>
       )}

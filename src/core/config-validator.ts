@@ -216,4 +216,3 @@ export function validateConfig(): ConfigIssue[] {
 
   return issues;
 }
-

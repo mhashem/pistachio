@@ -16,16 +16,32 @@ export const theme = {
   geometric: {
     blackTriangleRight: '▶', // U+25B6
     dotInCircle: '◉', // U+25C9
+    largeCircle: '⏺', // U+23FA
+    flower1: '✽', // U+273D
+    flower2: '✻', // U+273B
+    flower3: '✶', // U+2736
+    treeBranch: '├─',
+    treeCorner: '⎿',
+    squareFull: '◼',
+    squareEmpty: '◻',
   },
   icons: {
+    intent: '⏺', // agent intent/narrative
+    thinking: '✻', // thinking state
+    analyzing: '✽', // analyzing state
+    wandering: '✶', // wandering/transition state
     agent: '✦', // agent response prefix
     success: '✔', // tool done
     error: '✘', // tool error / error display
-    thinking: '✦', // thought block
     bullet: '·', // inline separators
     brand: '✦', // branding (header)
     dot: '●', // status dot on tool blocks and agent messages
     treeConnector: '└', // tree-indented output connector
+    treeBranch: '├─',
+    treeCorner: '⎿',
+    taskDone: '✔',
+    taskDoing: '◼',
+    taskPending: '◻',
     inProgress: '⠏', // in-progress status (braille)
     selector: '›', // list selector
     brew: '*', // spinner/timer prefix asterisk
