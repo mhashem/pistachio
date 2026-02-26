@@ -1,3 +1,9 @@
+/**
+ * @component UpdateBlock
+ * @part Tool Execution
+ * @description A specialized UI block for rendering `write_file` or `edit_file` results.
+ * Leverages the DiffViewer to highlight exact line additions and removals.
+ */
 import React from 'react';
 import { Text } from 'ink';
 import { ToolCallBlock } from './ToolCallBlock.js';
@@ -19,7 +25,7 @@ interface UpdateBlockProps {
  *     │ diff viewer (when output is unified diff)
  */
 export const UpdateBlock: React.FC<UpdateBlockProps> = ({ toolStatus }) => {
-  const { name, status, output, errorMessage, addedLines, removedLines } = toolStatus;
+  const { name, status, output, errorMessage, addedLines, removedLines, durationMs } = toolStatus;
   const filePath = getArgSummary(toolStatus);
 
   const variant: StatusDotVariant =
@@ -43,7 +49,7 @@ export const UpdateBlock: React.FC<UpdateBlockProps> = ({ toolStatus }) => {
   const showDiff = !!(output && isDiffOutput(output));
 
   return (
-    <ToolCallBlock toolName={label} args={filePath} variant={variant}>
+    <ToolCallBlock toolName={label} args={filePath} variant={variant} durationMs={durationMs}>
       {/* Summary line */}
       {hasDiffSummary && (
         <TreeConnector>

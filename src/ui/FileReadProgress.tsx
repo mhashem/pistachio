@@ -1,3 +1,8 @@
+/**
+ * @component FileReadProgress
+ * @part Feedback & Status
+ * @description A minimal progress indicator used when the agent is indexing or reading multiple files.
+ */
 import React from 'react';
 import { Box, Text } from 'ink';
 import { theme } from './theme.js';

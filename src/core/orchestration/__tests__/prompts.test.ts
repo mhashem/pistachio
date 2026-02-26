@@ -30,12 +30,13 @@ function makeState(overrides?: Partial<SharedState>): SharedState {
 }
 
 describe('buildPlannerPrompt', () => {
-  it('includes ReAct preamble', () => {
+  it('includes Reasoning Protocol', () => {
     const prompt = buildPlannerPrompt(makeState(), 1);
-    expect(prompt).toContain('Reasoning Protocol (ReAct)');
+    expect(prompt).toContain('## Reasoning Protocol');
     expect(prompt).toContain('Thought');
     expect(prompt).toContain('Action');
     expect(prompt).toContain('Observation');
+    expect(prompt).toContain('Summary');
   });
 
   it('includes user task', () => {
@@ -95,7 +96,7 @@ describe('buildPlanReviewPrompt', () => {
     });
 
     const prompt = buildPlanReviewPrompt(state);
-    expect(prompt).toContain('Expert Reviewer (Plan Review)');
+    expect(prompt).toContain('Senior Design Reviewer');
     expect(prompt).toContain('Add JWT auth');
     expect(prompt).toContain('Install JWT lib');
     expect(prompt).toContain('JSON');
@@ -109,7 +110,7 @@ describe('buildCodeReviewPrompt', () => {
     });
 
     const prompt = buildCodeReviewPrompt(state);
-    expect(prompt).toContain('Expert Reviewer (Code Review)');
+    expect(prompt).toContain('Senior Code Reviewer');
     expect(prompt).toContain('Added JWT validation middleware');
   });
 });
@@ -136,7 +137,7 @@ describe('buildImplementerPrompt', () => {
     });
 
     const prompt = buildImplementerPrompt(state, state.plan!.steps[0], 1);
-    expect(prompt).toContain('Implementer Agent');
+    expect(prompt).toContain('Software Engineer');
     expect(prompt).toContain('Add auth');
     expect(prompt).toContain('Create middleware');
   });

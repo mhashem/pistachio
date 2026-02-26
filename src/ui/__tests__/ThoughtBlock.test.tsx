@@ -10,7 +10,7 @@ describe('ThoughtBlock', () => {
         <ThoughtBlock text="I need to read the auth module first." isExpanded={false} />,
       );
       const frame = lastFrame() ?? '';
-      expect(frame).toContain('thinking');
+      expect(frame).toContain('✦');
       expect(frame).toContain('I need to read the auth module first.');
     });
 
@@ -47,7 +47,7 @@ describe('ThoughtBlock', () => {
       const { lastFrame } = render(
         <ThoughtBlock text="thinking..." isExpanded={false} isLive={false} />,
       );
-      expect(lastFrame()).toContain('[T]');
+      expect(lastFrame()).toContain('[T to expand thoughts]');
     });
 
     it('omits [T] toggle hint when live', () => {
@@ -86,7 +86,7 @@ describe('ThoughtBlock', () => {
       const { lastFrame } = render(
         <ThoughtBlock text="reasoning" isExpanded={true} isLive={false} />,
       );
-      expect(lastFrame()).toContain('T to collapse');
+      expect(lastFrame()).toContain('press [T] to collapse');
     });
 
     it('shows streaming cursor ▌ in expanded live mode', () => {

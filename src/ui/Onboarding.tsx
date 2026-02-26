@@ -1,3 +1,8 @@
+/**
+ * @component Onboarding
+ * @part Branding & Onboarding
+ * @description A guided first-run experience that helps users configure their preferred AI provider and API keys.
+ */
 import React, { useState } from 'react';
 import { Box, Text, useInput } from 'ink';
 import chalk from 'chalk';

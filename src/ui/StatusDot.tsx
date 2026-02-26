@@ -1,3 +1,9 @@
+/**
+ * @component StatusDot
+ * @part UI Primitives
+ * @description A minimal colored dot used to indicate the status of a tool call or agent message.
+ * Colors: Green (Success), Red (Error), Yellow (Running/Warning), Blue (Info).
+ */
 import React from 'react';
 import { Text } from 'ink';
 import { theme } from './theme.js';

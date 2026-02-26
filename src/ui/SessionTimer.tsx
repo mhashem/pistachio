@@ -1,3 +1,9 @@
+/**
+ * @component SessionTimer
+ * @part Feedback & Status
+ * @description A compact indicator showing the total execution time and API cost for a completed turn.
+ * Typically rendered at the bottom of a message thread.
+ */
 import React from 'react';
 import { Text } from 'ink';
 import { theme } from './theme.js';

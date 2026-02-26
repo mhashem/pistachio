@@ -1,4 +1,4 @@
-import { createOllama } from 'ollama-ai-provider';
+import { createOllama } from 'ollama-ai-provider-v2';
 import type { LanguageModel } from 'ai';
 
 /**
@@ -7,7 +7,7 @@ import type { LanguageModel } from 'ai';
  */
 export function createOllamaModel(model: string = 'llama3.2', baseURL?: string): LanguageModel {
   const ollama = createOllama({
-    baseURL: baseURL || 'http://localhost:11434/api',
+    baseURL: baseURL || 'http://localhost:11434',
   });
 
   return ollama(model) as any;

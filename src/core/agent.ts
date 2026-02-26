@@ -4,7 +4,7 @@ import { ProjectContext, Skill } from '../types/agent.js';
 import { PromptBuilder } from './prompt-builder.js';
 import { logger } from './logger.js';
 import { TokenManager } from './token-manager.js';
-import { LLMStream } from './llm-stream.js';
+import { LLMStream, type StepLimitSummary } from './llm-stream.js';
 import { Message } from '../types/provider.js';
 import type { LLMHooks } from '../hooks/llm-hooks.js';
 import { session } from './session.js';
@@ -54,19 +54,21 @@ export class AgentCoreV2 {
   public onReasoning?: (chunk: string) => void;
   /**
    * Fires when the agent exhausts its maxSteps budget without reaching a final answer.
-   * Use this to show a warning in the UI ("Agent hit the step limit — it may be looping").
+   * Receives a deterministic summary of all tool calls made during the turn.
    */
-  public onMaxStepsReached?: () => void;
+  public onMaxStepsReached?: (summary: StepLimitSummary) => void;
   /** Fires after stream completes with final token counts. */
   public onTokens?: (inputTokens: number, outputTokens: number) => void;
   /** Fires for orchestration/pipeline events (S46+). */
   public onPipelineEvent?: (event: import('./orchestration/types.js').PipelineEvent) => void;
+  private sharedState: import('./orchestration/types.js').SharedState;
   private messages: ModelMessage[] = [];
   private systemPrompt: string;
   private tokenManager: TokenManager = new TokenManager();
   private maxSteps: number;
   private llmHooks?: LLMHooks;
   private turnCount = 0;
+  private lastTurnInterrupted = false;
   /** The active agent profile. Exposed for UI display. */
   public readonly profile?: AgentProfile;
   /** S45: SQLite session store for persistence. */
@@ -84,6 +86,20 @@ export class AgentCoreV2 {
     this.profile = options.profile;
     this.sessionStore = options.sessionStore;
     this.sessionId = options.sessionId;
+    this.sharedState = {
+      triageResult: {
+        complexity: 'moderate',
+        obvious: false,
+        risk: 'medium',
+        rationale: 'Initial state',
+        strategy: 'full-pipeline',
+      },
+      stepResults: new Map(),
+      reflections: { entries: [], maxEntries: 10 },
+      reasoningTraces: new Map(),
+      userTask: '',
+    };
+
     // Profile maxSteps < explicit option < default
     this.maxSteps = options.maxSteps ?? options.profile?.maxSteps ?? DEFAULT_MAX_STEPS;
     this.llmHooks = options.llmHooks;
@@ -92,6 +108,26 @@ export class AgentCoreV2 {
     logger.info(
       `AgentCoreV2 initialized — profile: ${options.profile?.name ?? 'default'}, maxSteps: ${this.maxSteps}, sessionId: ${this.sessionId ?? 'none'}, systemPromptLen: ${this.systemPrompt.length} chars`,
     );
+
+    // Sprint 54: Wire pipeline events to state
+    this.onPipelineEvent = (event) => {
+      if (event.type === 'state-update' && event.data) {
+        this.sharedState = event.data as import('./orchestration/types.js').SharedState;
+      }
+    };
+  }
+
+  public getSharedState(): import('./orchestration/types.js').SharedState {
+    return this.sharedState;
+  }
+
+  public wasLastTurnInterrupted(): boolean {
+    return this.lastTurnInterrupted;
+  }
+
+  /** INTERNAL: used by SubagentTool to update root agent state */
+  public updateSharedState(state: import('./orchestration/types.js').SharedState) {
+    this.sharedState = state;
   }
 
   async chat(userInput: string): Promise<string> {
@@ -129,10 +165,13 @@ export class AgentCoreV2 {
       tools: this.tools,
       maxSteps: this.maxSteps,
       turn,
+      agentRole: this.profile?.name,
       onReasoning: this.onReasoning,
       onMaxStepsReached: this.onMaxStepsReached,
       hooks: this.llmHooks,
     });
+
+    this.lastTurnInterrupted = result.interrupted;
 
     // Persist all response messages (assistant + tool results from all steps)
     this.messages.push(...result.responseMessages);
@@ -186,7 +225,12 @@ export class AgentCoreV2 {
     // onComplete fires synchronously after the stream ends — captures response messages
     // without requiring a complex return type on the async generator.
     let streamMeta:
-      | { responseMessages: ModelMessage[]; finishReason: string; stepCount: number }
+      | {
+          responseMessages: ModelMessage[];
+          finishReason: string;
+          stepCount: number;
+          interrupted: boolean;
+        }
       | undefined;
 
     let fullContent = '';
@@ -197,6 +241,7 @@ export class AgentCoreV2 {
       tools: this.tools,
       maxSteps: this.maxSteps,
       turn,
+      agentRole: this.profile?.name,
       onReasoning: this.onReasoning,
       onMaxStepsReached: this.onMaxStepsReached,
       onComplete: (meta) => {
@@ -217,6 +262,7 @@ export class AgentCoreV2 {
 
       // S45: Persist response messages to SQLite
       this.persistResponseMessages(streamMeta.responseMessages);
+      this.lastTurnInterrupted = streamMeta.interrupted;
     }
 
     const tokensAfter = this.getTokenUsagePct();
@@ -252,6 +298,7 @@ export class AgentCoreV2 {
       schemaDescription: options.schemaDescription,
       abortSignal: options.abortSignal,
       turn,
+      agentRole: this.profile?.name,
       hooks: this.llmHooks,
     });
 

@@ -1,6 +1,13 @@
+/**
+ * @component StatusBar
+ * @part Root Layout
+ * @description A persistent, sticky bar rendered above the input prompt.
+ * Provides real-time stats on model usage, context window capacity, and cumulative session cost.
+ */
 import React from 'react';
 import { Box, Text } from 'ink';
 import { theme } from './theme.js';
+import { useTerminalSize } from './hooks/useTerminalSize.js';
 
 interface StatusBarProps {
   modelName: string;
@@ -36,6 +43,10 @@ export const StatusBar: React.FC<StatusBarProps> = ({
   planPhaseName,
   autoApprove,
 }) => {
+  const { columns } = useTerminalSize();
+  const isNarrow = columns < 80;
+  const isVeryNarrow = columns < 50;
+
   const pct = Math.round(usagePct * 100);
   const ctxColor =
     usagePct >= 0.9 ? ('red' as const) :
@@ -43,23 +54,37 @@ export const StatusBar: React.FC<StatusBarProps> = ({
     undefined;
 
   const hints =
-    phase === 'running' ? 'esc to interrupt  ·  T thinking  ·  ctrl+t tasks' :
-    phase === 'hitl'    ? '↑↓ navigate  ·  1/2/3 select  ·  Esc cancel' :
-                          'ctrl+c quit  ·  /help commands';
+    phase === 'running' ? 'esc interrupt · T thinking · P pause · S skip' :
+    phase === 'hitl'    ? '↑↓ navigate · 1/2/3 select · Esc cancel' :
+                          'ctrl+c quit · /help commands';
 
   return (
-    <Box marginTop={1} paddingX={1}>
-      <Box flexGrow={1}>
-        {autoApprove && <Text color="green" bold>{theme.geometric.blackTriangleRight + ' accept edits on  '}</Text>}
-        {planMode && planPhase && planPhaseName ? (
-          <Text color="yellow" bold>{`${theme.geometric.dotInCircle} [PLAN: Phase ${planPhase}/5 — ${planPhaseName}] `}</Text>
-        ) : planMode ? (
-          <Text color="yellow" bold>{`${theme.geometric.dotInCircle} [PLAN] `}</Text>
-        ) : null}
-        <Text dimColor>{`  ${modelName}  ${theme.icons.bullet}  ${providerName}  ${theme.icons.bullet}  `}</Text>
-        <Text color={ctxColor} dimColor={!ctxColor}>{`${pct}% ctx`}</Text>
-        {sessionCost && <Text dimColor>{`  ${theme.icons.bullet}  ${sessionCost}`}</Text>}
-        <Text dimColor>{`  ${theme.icons.bullet}  ${hints}`}</Text>
+    <Box
+      marginTop={1}
+      paddingX={1}
+      borderStyle="single"
+      borderColor="gray"
+      flexDirection="row"
+      justifyContent="space-between"
+    >
+      <Box gap={1}>
+        {autoApprove && <Text color="green" bold>{theme.geometric.blackTriangleRight + (isVeryNarrow ? '' : ' ACCEPTING')}</Text>}
+        {planMode ? (
+          <Text color="yellow" bold>{`${theme.geometric.dotInCircle} ${isVeryNarrow ? 'P' : 'PLAN'}${planPhase ? ` ${planPhase}` : ''}`}</Text>
+        ) : (
+          <Text color={theme.colors.brand} bold>{isVeryNarrow ? '✦' : '✦ PISTACHIO'}</Text>
+        )}
+        {!isVeryNarrow && (
+          <Text dimColor color="gray">{`${modelName} (${providerName})`}</Text>
+        )}
+      </Box>
+
+      <Box gap={2}>
+        <Box gap={0.5}>
+          <Text color={ctxColor} dimColor={!ctxColor}>{`${pct}% ctx`}</Text>
+          {sessionCost && !isVeryNarrow && <Text color="green">{sessionCost}</Text>}
+        </Box>
+        {!isNarrow && <Text dimColor color="gray">{hints}</Text>}
       </Box>
     </Box>
   );

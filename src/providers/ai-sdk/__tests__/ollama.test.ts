@@ -1,9 +1,9 @@
 import { describe, expect, it, vi } from 'vitest';
 import { createOllamaModel } from '../ollama.js';
-import { createOllama } from 'ollama-ai-provider';
+import { createOllama } from 'ollama-ai-provider-v2';
 
 // Mock ollama-ai-provider
-vi.mock('ollama-ai-provider', () => ({
+vi.mock('ollama-ai-provider-v2', () => ({
   createOllama: vi.fn().mockReturnValue(vi.fn().mockReturnValue({ modelId: 'mock-ollama-model' })),
 }));
 
@@ -12,7 +12,7 @@ describe('Ollama Provider', () => {
     const model = createOllamaModel() as any;
     expect(model.modelId).toBe('mock-ollama-model');
     expect(createOllama).toHaveBeenCalledWith({
-      baseURL: 'http://localhost:11434/api',
+      baseURL: 'http://localhost:11434',
     });
   });
 

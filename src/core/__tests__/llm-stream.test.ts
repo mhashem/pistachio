@@ -156,7 +156,7 @@ describe('LLMStream.generate', () => {
     expect(onReasoning).not.toHaveBeenCalled();
   });
 
-  it('fires onMaxStepsReached when finishReason is "length"', async () => {
+  it('fires onMaxStepsReached with StepLimitSummary when finishReason is "length"', async () => {
     const model = new MockLanguageModelV3({
       doGenerate: async () =>
         ({
@@ -169,7 +169,15 @@ describe('LLMStream.generate', () => {
 
     const onMaxStepsReached = vi.fn();
     await LLMStream.generate({ ...baseInput, model, onMaxStepsReached });
-    expect(onMaxStepsReached).toHaveBeenCalled();
+    expect(onMaxStepsReached).toHaveBeenCalledOnce();
+
+    const summary = onMaxStepsReached.mock.calls[0][0];
+    expect(summary).toHaveProperty('stepCount');
+    expect(summary).toHaveProperty('maxSteps', baseInput.maxSteps);
+    expect(summary).toHaveProperty('loopDetected', false);
+    expect(summary).toHaveProperty('finishReason', 'length');
+    expect(summary).toHaveProperty('stepLog');
+    expect(Array.isArray(summary.stepLog)).toBe(true);
   });
 
   it('loopDetected is false on normal completion', async () => {
@@ -226,7 +234,7 @@ describe('LLMStream.stream', () => {
     expect(capturedMeta).toHaveProperty('stepCount');
   });
 
-  it('fires onMaxStepsReached when finishReason is "length"', async () => {
+  it('fires onMaxStepsReached with StepLimitSummary when finishReason is "length"', async () => {
     const model = new MockLanguageModelV3({
       doStream: async () =>
         ({
@@ -250,7 +258,15 @@ describe('LLMStream.stream', () => {
     for await (const chunk of LLMStream.stream({ ...baseInput, model, onMaxStepsReached })) {
       void chunk;
     }
-    expect(onMaxStepsReached).toHaveBeenCalled();
+    expect(onMaxStepsReached).toHaveBeenCalledOnce();
+
+    const summary = onMaxStepsReached.mock.calls[0][0];
+    expect(summary).toHaveProperty('stepCount');
+    expect(summary).toHaveProperty('maxSteps', baseInput.maxSteps);
+    expect(summary).toHaveProperty('loopDetected', false);
+    expect(summary).toHaveProperty('finishReason', 'length');
+    expect(summary).toHaveProperty('stepLog');
+    expect(Array.isArray(summary.stepLog)).toBe(true);
   });
 
   it('parallel init resolves providerId and modelId without error', async () => {

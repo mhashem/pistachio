@@ -1,3 +1,9 @@
+/**
+ * @component DiffViewer
+ * @part Code Review & Editing
+ * @description A visualizer for pending or completed file modifications.
+ * Parses standard diff formats and applies color coding (red for removals, green for additions).
+ */
 import React from 'react';
 import { Box, Text } from 'ink';
 import chalk from 'chalk';

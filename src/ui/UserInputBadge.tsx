@@ -1,3 +1,9 @@
+/**
+ * @component UserInputBadge
+ * @part Messaging System
+ * @description A prominent visual label used to distinguish user prompts in the conversation history.
+ * Renders as an inverse-highlighted pill with a distinct prefix.
+ */
 import React from 'react';
 import { Box, Text } from 'ink';
 

@@ -162,7 +162,7 @@ describe('withRetry', () => {
   it('retries on 429 and succeeds on second attempt', async () => {
     const fn = vi.fn().mockRejectedValueOnce({ status: 429 }).mockResolvedValueOnce('success');
 
-    const promise = withRetry(fn, 3);
+    const promise = withRetry(fn, undefined, 3);
     // Advance past first retry delay (1000ms * 2^0 = 1000ms)
     await vi.advanceTimersByTimeAsync(1100);
     const result = await promise;
@@ -178,7 +178,7 @@ describe('withRetry', () => {
       .mockRejectedValueOnce({ status: 503 })
       .mockResolvedValueOnce('third time');
 
-    const promise = withRetry(fn, 3);
+    const promise = withRetry(fn, undefined, 3);
     await vi.advanceTimersByTimeAsync(1100); // retry 1 delay
     await vi.advanceTimersByTimeAsync(2100); // retry 2 delay (2000ms)
     const result = await promise;
@@ -192,7 +192,7 @@ describe('withRetry', () => {
     const fn = vi.fn().mockRejectedValue(err);
 
     // Attach rejection handler BEFORE advancing timers to prevent unhandled rejection.
-    const p = withRetry(fn, 3);
+    const p = withRetry(fn, undefined, 3);
     const assertion = expect(p).rejects.toEqual(err);
     // Advance through all delays: 1000 + 2000 + (no 4th attempt)
     await vi.advanceTimersByTimeAsync(10_000);
@@ -205,7 +205,7 @@ describe('withRetry', () => {
     const err = { status: 400 };
     const fn = vi.fn().mockRejectedValue(err);
 
-    await expect(withRetry(fn, 3)).rejects.toEqual(err);
+    await expect(withRetry(fn, undefined, 3)).rejects.toEqual(err);
     expect(fn).toHaveBeenCalledTimes(1);
   });
 
@@ -213,7 +213,7 @@ describe('withRetry', () => {
     const err = { status: 401 };
     const fn = vi.fn().mockRejectedValue(err);
 
-    await expect(withRetry(fn, 3)).rejects.toEqual(err);
+    await expect(withRetry(fn, undefined, 3)).rejects.toEqual(err);
     expect(fn).toHaveBeenCalledTimes(1);
   });
 });

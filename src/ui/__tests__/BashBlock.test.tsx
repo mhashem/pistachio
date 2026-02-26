@@ -20,7 +20,7 @@ describe('BashBlock', () => {
     expect(frame).toContain('hello');
   });
 
-  it('truncates output beyond 8 lines', () => {
+  it('truncates long output using head/tail strategy', () => {
     const lines = Array.from({ length: 15 }, (_, i) => `line ${i + 1}`).join('\n');
     const entry: ToolStatusEntry = {
       name: 'run_shell_command',
@@ -32,8 +32,8 @@ describe('BashBlock', () => {
     const { lastFrame } = render(<BashBlock toolStatus={entry} />);
     const frame = lastFrame() ?? '';
     expect(frame).toContain('line 1');
-    expect(frame).toContain('+7 lines');
-    expect(frame).not.toContain('line 15');
+    expect(frame).toContain('7 lines omitted');
+    expect(frame).toContain('line 15'); // Now visible in tail
   });
 
   it('shows TEST badge for test commands', () => {

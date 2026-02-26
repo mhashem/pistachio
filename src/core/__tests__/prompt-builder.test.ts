@@ -44,9 +44,9 @@ describe('PromptBuilder', () => {
       expect(prompt).toContain('State your plan');
     });
 
-    it('enforces narration before each tool call', () => {
+    it('enforces narration and summary for each step', () => {
       const prompt = builder.buildSystemPrompt(emptyContext, noSkills);
-      expect(prompt).toContain('ONE sentence explaining what you will do');
+      expect(prompt).toContain('ONE-SENTENCE update');
     });
   });
 

@@ -1,3 +1,9 @@
+/**
+ * @component StreamingChecklist
+ * @part Feedback & Status
+ * @description A dynamic list of tasks or steps that updates live as the agent processes a multi-step plan.
+ * Used to visualize the agent's progress through its internal checklist.
+ */
 import React from 'react';
 import { Box, Text } from 'ink';
 import { theme } from './theme.js';

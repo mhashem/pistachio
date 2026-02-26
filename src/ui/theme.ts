@@ -12,9 +12,21 @@ export const theme = {
     border: 'gray' as const, // input box border
     info: 'blue' as const, // informational status
     diffBorder: 'green' as const, // diff viewer border
-    dotAgent: 'blue' as const, // blue dot for agent narrative messages
+    dotAgent: 'orange' as const, // orange dot for agent narrative messages
     timerLabel: 'gray' as const, // "Brewed for" text
-    // dimColor is a JSX prop, not a color string
+    // Agent Roles (Sprint 54)
+    planner: 'blue' as const,
+    implementer: 'magenta' as const,
+    verifier: 'yellow' as const,
+    reviewer: 'cyan' as const,
+    dim: 'gray' as const,
+  },
+  // ─── Borders & Dividers ─────────────────────────────────────
+  borders: {
+    round: 'round' as const,
+    single: 'single' as const,
+    double: 'double' as const,
+    classic: 'classic' as const,
   },
   // ─── Geometric Shapes ───────────────────────────────────────
   geometric: {

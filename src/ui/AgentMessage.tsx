@@ -1,3 +1,14 @@
+/**
+ * @component AgentMessage
+ * @part Messaging System
+ * @description Renders a narrative message from the agent with a cyan "pistachio" prefix.
+ * Used for general responses, summaries, and conversational output.
+ *
+ * @example
+ * ✦ pistachio
+ *
+ * I've finished the refactoring. All tests are passing.
+ */
 import React from 'react';
 import { Box, Text } from 'ink';
 import { StatusDot, type StatusDotVariant } from './StatusDot.js';

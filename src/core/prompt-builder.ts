@@ -22,7 +22,20 @@ export class PromptBuilder {
         'You MUST use these tools to act on the workspace — never answer from training weights alone.',
     );
 
-    // ── Section B: The Agentic Loop ───────────────────────────────────────────
+    // ── Section B: Reasoning Protocol ────────────────────────────────────────
+    parts.push(`
+## Reasoning Protocol
+
+You MUST follow this protocol for every step:
+
+1. **Thought**: Analyze the current state and decide what to do next. Be critical and exhaustive.
+2. **Action**: Execute the chosen action (tool call or produce output).
+3. **Observation**: Review the result and update your understanding.
+4. **Summary**: Provide a concise, ONE-SENTENCE update on what you just discovered or accomplished. This is for the developer's visibility.
+
+Always explain your reasoning before acting. Never skip the Thought step.`);
+
+    // ── Section C: The Agentic Loop ──────────────────────────────────────────
     parts.push(`
 ## The Agentic Loop — Mandatory Behavior
 
@@ -42,7 +55,6 @@ You operate in a strict four-phase loop. Follow it for EVERY non-trivial request
 
 ### Phase 3 — Implement (surgical and minimal)
 - Make the smallest change that satisfies the requirement. Do not refactor unrelated code.
-- Before each tool call, write ONE sentence explaining what you will do and why.
 - Prefer \`edit_file\` (surgical patch) over \`write_file\` (full overwrite).
 
 ### Phase 4 — Verify (ALWAYS after code changes)

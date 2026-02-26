@@ -1,3 +1,9 @@
+/**
+ * @component HitlConfirm
+ * @part Human-in-the-Loop (HITL)
+ * @description A critical safety gate that requires user approval before the agent executes high-risk tools.
+ * Includes diff previews for file edits and interactive "Yes/No/All" selection.
+ */
 import React from 'react';
 import { Box, Text, useInput } from 'ink';
 import { theme } from './theme.js';

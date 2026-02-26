@@ -1,3 +1,9 @@
+/**
+ * @component CollapsibleRegion
+ * @part UI Primitives
+ * @description A layout helper used to hide excessive output lines behind a summary indicator.
+ * Essential for maintaining terminal readability during large file reads or long command outputs.
+ */
 import React from 'react';
 import { Text } from 'ink';
 

@@ -35,6 +35,24 @@ import { formatGeminiError, parseGeminiError } from '../providers/ai-sdk/index.j
 
 // ── Types ─────────────────────────────────────────────────────────────────────
 
+/** A single tool call record in the step log. */
+export interface StepLogEntry {
+  step: number;
+  tool: string;
+  argsSummary: string;
+  resultSummary: string;
+  error?: boolean;
+}
+
+/** Deterministic summary passed to onMaxStepsReached when the agent is stopped. */
+export interface StepLimitSummary {
+  stepCount: number;
+  maxSteps: number;
+  loopDetected: boolean;
+  finishReason: string;
+  stepLog: StepLogEntry[];
+}
+
 /** Base inputs shared by both generate and stream calls. */
 interface CallInput {
   model: LanguageModel;
@@ -44,6 +62,8 @@ interface CallInput {
   maxSteps?: number;
   /** Turn number, used only for structured log messages. */
   turn: number;
+  /** Role of the agent making the call (e.g. 'planner', 'implementer'). */
+  agentRole?: string;
   /**
    * Fires with reasoning/thinking chunks on models that support extended thinking.
    * For generate() it fires once with the full reasoning text;
@@ -51,7 +71,7 @@ interface CallInput {
    */
   onReasoning?: (chunk: string) => void;
   /** Fires when the agent exhausts maxSteps or a call-signature loop is detected. */
-  onMaxStepsReached?: () => void;
+  onMaxStepsReached?: (summary: StepLimitSummary) => void;
   /**
    * Optional LLM-level hook chain (Sprint 23).
    * Runs system/params/headers transforms before each LLM call.
@@ -65,6 +85,8 @@ export interface StreamMeta {
   finishReason: string;
   /** True when the exact same set of tool calls was seen twice in a single turn. */
   loopDetected: boolean;
+  /** True if the turn stopped due to step limit, token length, or loop. */
+  interrupted: boolean;
   stepCount: number;
   /** Token counts — available after stream/generate completes. */
   inputTokens?: number;
@@ -111,10 +133,12 @@ const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
  * Checks Gemini-specific error structure first, then falls back to generic HTTP status codes.
  * Exported for unit testing.
  */
-export function isRetryable(error: any): boolean {
-  // Check Gemini-specific error classification first
-  const geminiError = parseGeminiError(error);
-  if (geminiError) return geminiError.retryable;
+export function isRetryable(error: any, providerId?: string): boolean {
+  // Check Gemini-specific error classification first if we know it is gemini
+  if (providerId === 'gemini') {
+    const geminiError = parseGeminiError(error);
+    if (geminiError) return geminiError.retryable;
+  }
 
   // Generic fallback
   const retryableStatus = [429, 500, 502, 503, 529];
@@ -126,23 +150,31 @@ export function isRetryable(error: any): boolean {
  * Non-retryable errors are rethrown immediately.
  * Exported for unit testing.
  */
-export async function withRetry<T>(fn: () => Promise<T>, maxRetries = 3): Promise<T> {
+export async function withRetry<T>(
+  fn: () => Promise<T>,
+  providerId?: string,
+  maxRetries = 3,
+): Promise<T> {
   let lastError: any;
   for (let attempt = 0; attempt < maxRetries; attempt++) {
     try {
       return await fn();
     } catch (error: any) {
-      if (!isRetryable(error)) {
+      if (!isRetryable(error, providerId)) {
         // Log Gemini-specific error details for non-retryable errors
-        const geminiErr = parseGeminiError(error);
-        if (geminiErr) {
-          logger.error(`Gemini error (${geminiErr.category}): ${geminiErr.message}`);
+        if (providerId === 'gemini') {
+          const geminiErr = parseGeminiError(error);
+          if (geminiErr) {
+            logger.error(`Gemini error (${geminiErr.category}): ${geminiErr.message}`);
+          }
         }
         throw error;
       }
       lastError = error;
       const delay = Math.min(1000 * 2 ** attempt, 10_000);
-      const detail = formatGeminiError(error) || (error?.status ?? error?.code);
+      const detail =
+        (providerId === 'gemini' ? formatGeminiError(error) : undefined) ||
+        (error?.status ?? error?.code);
       logger.warn(
         `LLM call failed (attempt ${attempt + 1}/${maxRetries}), retrying in ${delay}ms — ${detail}`,
       );
@@ -251,6 +283,7 @@ function buildRequestBodyLog(params: {
   tools: ToolSet;
   maxSteps: number;
   turn: number;
+  agentRole?: string;
   llmOptions: Record<string, any>;
   providerOptions?: any;
 }) {
@@ -284,6 +317,7 @@ function buildRequestBodyLog(params: {
     provider: params.providerId,
     model: params.modelId,
     turn: params.turn,
+    agentRole: params.agentRole,
     maxSteps: params.maxSteps,
     system: truncateStr(params.system, 500),
     messages: truncatedMessages,
@@ -331,17 +365,22 @@ async function resolveCallContext(
  *   3. If inputs match but outputs differ → progress, not a loop
  *   4. Non-tool steps (text-only) reset the consecutive counter
  */
-function makeStepHandler(turn: number) {
+function makeStepHandler(turn: number, agentRole?: string) {
   let lastInputSig = '';
   let lastOutputSig = '';
   let consecutiveCount = 0;
   let loopDetected = false;
   let stepCount = 0;
+  const stepLog: StepLogEntry[] = [];
+
+  const rolePrefix = agentRole ? `[${agentRole.toUpperCase()}] ` : '';
 
   function onStepFinish({ toolCalls, toolResults }: { toolCalls?: any[]; toolResults?: any[] }) {
     stepCount++;
     if (!toolCalls || toolCalls.length === 0) {
-      logger.debug(`[Turn ${turn} / Step ${stepCount}] No tool calls — generating final response`);
+      logger.debug(
+        `${rolePrefix}[Turn ${turn} / Step ${stepCount}] No tool calls — generating final response`,
+      );
       lastInputSig = '';
       lastOutputSig = '';
       consecutiveCount = 0;
@@ -354,7 +393,32 @@ function makeStepHandler(turn: number) {
         return `${tc.toolName}(${JSON.stringify(args).slice(0, 120)})`;
       })
       .join(', ');
-    logger.info(`[Turn ${turn} / Step ${stepCount}] Tool calls: ${callSummary}`);
+    logger.info(`${rolePrefix}[Turn ${turn} / Step ${stepCount}] Tool calls: ${callSummary}`);
+
+    // Record each tool call in the step log
+    for (let i = 0; i < toolCalls.length; i++) {
+      const tc = toolCalls[i];
+      const args = tc.input ?? tc.args ?? {};
+      const argsSummary = JSON.stringify(args).slice(0, 120);
+
+      let resultSummary = '';
+      let isError = false;
+      if (toolResults && toolResults[i]) {
+        const tr = toolResults[i];
+        const raw = tr.result ?? tr.output ?? '';
+        const str = typeof raw === 'string' ? raw : JSON.stringify(raw);
+        resultSummary = str.slice(0, 200);
+        isError = tr.isError === true || /error|failed|not found/i.test(str.slice(0, 300));
+      }
+
+      stepLog.push({
+        step: stepCount,
+        tool: tc.toolName,
+        argsSummary,
+        resultSummary,
+        ...(isError && { error: true }),
+      });
+    }
 
     // Build input signature (tool names + arguments)
     const inputSig = JSON.stringify(toolCalls.map((tc: any) => [tc.toolName, tc.input ?? tc.args]));
@@ -402,6 +466,7 @@ function makeStepHandler(turn: number) {
     onStepFinish,
     getLoopDetected: () => loopDetected,
     getStepCount: () => stepCount,
+    getStepLog: () => stepLog,
   };
 }
 
@@ -489,28 +554,31 @@ export const LLMStream = {
       tools: {},
       maxSteps: 0,
       turn: input.turn,
+      agentRole: input.agentRole,
       llmOptions,
       providerOptions,
     });
     logger.info(`[Turn ${input.turn}] LLM API request: ${JSON.stringify(requestBodyLog, null, 2)}`);
 
-    const result = await withRetry(() =>
-      generateObject({
-        model: model as any,
-        system,
-        messages: input.messages,
-        schema: jsonSchema(input.schema as any),
-        schemaName: input.schemaName,
-        schemaDescription: input.schemaDescription,
-        ...(input.abortSignal && { abortSignal: input.abortSignal }),
-        ...(llmOptions.temperature !== undefined && { temperature: llmOptions.temperature }),
-        ...(llmOptions.topP !== undefined && { topP: llmOptions.topP }),
-        ...(llmOptions.topK !== undefined && { topK: llmOptions.topK }),
-        ...(llmOptions.maxOutputTokens !== undefined && {
-          maxOutputTokens: llmOptions.maxOutputTokens,
+    const result = await withRetry(
+      () =>
+        generateObject({
+          model: model as any,
+          system,
+          messages: input.messages,
+          schema: jsonSchema(input.schema as any),
+          schemaName: input.schemaName,
+          schemaDescription: input.schemaDescription,
+          ...(input.abortSignal && { abortSignal: input.abortSignal }),
+          ...(llmOptions.temperature !== undefined && { temperature: llmOptions.temperature }),
+          ...(llmOptions.topP !== undefined && { topP: llmOptions.topP }),
+          ...(llmOptions.topK !== undefined && { topK: llmOptions.topK }),
+          ...(llmOptions.maxOutputTokens !== undefined && {
+            maxOutputTokens: llmOptions.maxOutputTokens,
+          }),
+          ...(providerOptions && { providerOptions }),
         }),
-        ...(providerOptions && { providerOptions }),
-      }),
+      providerId,
     );
 
     const usage = result.usage;
@@ -570,30 +638,36 @@ export const LLMStream = {
       tools: resolvedTools,
       maxSteps,
       turn: input.turn,
+      agentRole: input.agentRole,
       llmOptions,
       providerOptions,
     });
     logger.info(`[Turn ${input.turn}] LLM API request: ${JSON.stringify(requestBodyLog, null, 2)}`);
 
-    const { onStepFinish, getLoopDetected, getStepCount } = makeStepHandler(input.turn);
+    const { onStepFinish, getLoopDetected, getStepCount, getStepLog } = makeStepHandler(
+      input.turn,
+      input.agentRole,
+    );
 
-    const result = await withRetry(() =>
-      generateText({
-        model: model as any,
-        system,
-        messages: input.messages,
-        tools: resolvedTools,
-        stopWhen: stepCountIs(maxSteps),
-        onStepFinish,
-        experimental_repairToolCall: makeRepairFn(resolvedTools) as any,
-        ...(llmOptions.temperature !== undefined && { temperature: llmOptions.temperature }),
-        ...(llmOptions.topP !== undefined && { topP: llmOptions.topP }),
-        ...(llmOptions.topK !== undefined && { topK: llmOptions.topK }),
-        ...(llmOptions.maxOutputTokens !== undefined && {
-          maxOutputTokens: llmOptions.maxOutputTokens,
+    const result = await withRetry(
+      () =>
+        generateText({
+          model: model as any,
+          system,
+          messages: input.messages,
+          tools: resolvedTools,
+          stopWhen: stepCountIs(maxSteps),
+          onStepFinish,
+          experimental_repairToolCall: makeRepairFn(resolvedTools) as any,
+          ...(llmOptions.temperature !== undefined && { temperature: llmOptions.temperature }),
+          ...(llmOptions.topP !== undefined && { topP: llmOptions.topP }),
+          ...(llmOptions.topK !== undefined && { topK: llmOptions.topK }),
+          ...(llmOptions.maxOutputTokens !== undefined && {
+            maxOutputTokens: llmOptions.maxOutputTokens,
+          }),
+          ...(providerOptions && { providerOptions }),
         }),
-        ...(providerOptions && { providerOptions }),
-      }),
+      providerId,
     );
 
     const loopDetected = getLoopDetected();
@@ -630,18 +704,22 @@ export const LLMStream = {
 
     // Detect when the agent was stopped mid-progress:
     // - finishReason 'length' = token limit hit
-    // - finishReason 'tool-calls' at maxSteps = model wanted more steps but was capped
+    // - stepCount >= maxSteps = model wanted more steps but was capped (finishReason might be 'tool-calls' or 'stop')
     // - loopDetected = 3+ consecutive identical tool calls
     const stoppedMidProgress =
-      result.finishReason === 'length' ||
-      (result.finishReason === 'tool-calls' && stepCount >= maxSteps) ||
-      loopDetected;
+      result.finishReason === 'length' || stepCount >= maxSteps || loopDetected;
 
     if (stoppedMidProgress) {
       logger.warn(
         `[Turn ${input.turn}] Max steps reached — finishReason: ${result.finishReason}, steps: ${stepCount}/${maxSteps}, loopDetected: ${loopDetected}`,
       );
-      input.onMaxStepsReached?.();
+      input.onMaxStepsReached?.({
+        stepCount,
+        maxSteps,
+        loopDetected,
+        finishReason: result.finishReason,
+        stepLog: getStepLog(),
+      });
     }
 
     return {
@@ -649,6 +727,7 @@ export const LLMStream = {
       finishReason: result.finishReason,
       responseMessages: result.response.messages,
       loopDetected,
+      interrupted: stoppedMidProgress,
       stepCount,
     };
   },
@@ -700,12 +779,16 @@ export const LLMStream = {
       tools: resolvedTools,
       maxSteps,
       turn: input.turn,
+      agentRole: input.agentRole,
       llmOptions,
       providerOptions,
     });
     logger.info(`[Turn ${input.turn}] LLM API request: ${JSON.stringify(requestBodyLog, null, 2)}`);
 
-    const { onStepFinish, getLoopDetected, getStepCount } = makeStepHandler(input.turn);
+    const { onStepFinish, getLoopDetected, getStepCount, getStepLog } = makeStepHandler(
+      input.turn,
+      input.agentRole,
+    );
 
     const result = streamText({
       model: model as any,
@@ -756,22 +839,26 @@ export const LLMStream = {
       `[Turn ${input.turn}] LLMStream.stream done — finishReason: ${finishReason}, steps: ${stepCount}, tokens: ${streamUsage?.inputTokens ?? 0}in/${streamUsage?.outputTokens ?? 0}out`,
     );
 
-    const stoppedMidProgress =
-      finishReason === 'length' ||
-      (finishReason === 'tool-calls' && stepCount >= maxSteps) ||
-      loopDetected;
+    const stoppedMidProgress = finishReason === 'length' || stepCount >= maxSteps || loopDetected;
 
     if (stoppedMidProgress) {
       logger.warn(
         `[Turn ${input.turn}] Max steps reached — finishReason: ${finishReason}, steps: ${stepCount}/${maxSteps}, loopDetected: ${loopDetected}`,
       );
-      input.onMaxStepsReached?.();
+      input.onMaxStepsReached?.({
+        stepCount,
+        maxSteps,
+        loopDetected,
+        finishReason,
+        stepLog: getStepLog(),
+      });
     }
 
     const meta: StreamMeta = {
       responseMessages: response.messages,
       finishReason,
       loopDetected,
+      interrupted: stoppedMidProgress,
       stepCount,
       inputTokens: streamUsage?.inputTokens,
       outputTokens: streamUsage?.outputTokens,
