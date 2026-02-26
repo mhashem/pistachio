@@ -75,38 +75,6 @@ describe('ConfigPipeline.resolve', () => {
   });
 });
 
-// ── ConfigPipeline.getVariant ──────────────────────────────────────────────────
-
-describe('ConfigPipeline.getVariant', () => {
-  it('returns precise preset with temperature=0.1 and topP=0.9', () => {
-    expect(ConfigPipeline.getVariant('precise')).toEqual({
-      temperature: 0.1,
-      topP: 0.9,
-    });
-  });
-
-  it('returns balanced preset with temperature=0.7', () => {
-    expect(ConfigPipeline.getVariant('balanced')).toEqual({
-      temperature: 0.7,
-    });
-  });
-
-  it('returns creative preset with temperature=1.2 and topP=0.95', () => {
-    expect(ConfigPipeline.getVariant('creative')).toEqual({
-      temperature: 1.2,
-      topP: 0.95,
-    });
-  });
-
-  it('returns empty object for unknown variant name', () => {
-    expect(ConfigPipeline.getVariant('nonexistent')).toEqual({});
-  });
-
-  it('returns empty object for empty string', () => {
-    expect(ConfigPipeline.getVariant('')).toEqual({});
-  });
-});
-
 // ── ConfigPipeline.getModelOverrides ──────────────────────────────────────────
 
 describe('ConfigPipeline.getModelOverrides', () => {

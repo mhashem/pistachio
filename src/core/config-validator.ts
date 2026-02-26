@@ -7,7 +7,7 @@
 import { config } from './config.js';
 import { logger } from './logger.js';
 
-export interface ConfigIssue {
+interface ConfigIssue {
   key: string;
   level: 'error' | 'warning';
   message: string;
@@ -217,21 +217,3 @@ export function validateConfig(): ConfigIssue[] {
   return issues;
 }
 
-/**
- * Run validation and log any issues.
- * Returns true if there are no errors (warnings are OK).
- */
-export function validateAndLog(): boolean {
-  const issues = validateConfig();
-
-  for (const issue of issues) {
-    if (issue.level === 'error') {
-      logger.error(`Config error [${issue.key}]: ${issue.message}`);
-    } else {
-      logger.warn(`Config warning [${issue.key}]: ${issue.message}`);
-    }
-  }
-
-  const errors = issues.filter((i) => i.level === 'error');
-  return errors.length === 0;
-}

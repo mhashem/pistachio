@@ -43,7 +43,7 @@ export const getArgSummary = (ts: ToolStatusEntry): string => {
 // Tool classification
 // ---------------------------------------------------------------------------
 
-export type ToolCategory = 'bash' | 'edit' | 'read' | 'search' | 'generic';
+type ToolCategory = 'bash' | 'edit' | 'read' | 'search' | 'generic';
 
 /** Classifies a tool name into a display category for specialized blocks. */
 export const getToolCategory = (name: string): ToolCategory => {
@@ -83,22 +83,11 @@ export const isTestCommand = (cmd: string): boolean => {
   );
 };
 
-/** Counts added/removed lines in unified diff output. */
-export const parseDiffSummary = (output: string): { added: number; removed: number } => {
-  let added = 0;
-  let removed = 0;
-  for (const line of output.split('\n')) {
-    if (line.startsWith('+') && !line.startsWith('+++')) added++;
-    else if (line.startsWith('-') && !line.startsWith('---')) removed++;
-  }
-  return { added, removed };
-};
-
 // ---------------------------------------------------------------------------
 // StreamingChecklist task parsing
 // ---------------------------------------------------------------------------
 
-export interface ParsedTask {
+interface ParsedTask {
   text: string;
   status: 'pending' | 'in_progress' | 'done';
 }
@@ -135,42 +124,4 @@ export const parseTasks = (chunks: string[]): ParsedTask[] => {
   }
 
   return tasks;
-};
-
-/** Verb-phrase label for a tool — used in spinner text and task tracker. */
-export const getToolLabel = (ts: ToolStatusEntry): string => {
-  const { name, args } = ts;
-  if (!args) return name;
-  switch (name) {
-    case 'read_file':
-      return `Reading ${args.path}`;
-    case 'write_file':
-      return `Writing ${args.path}`;
-    case 'patch_file':
-      return `Patching ${args.path}`;
-    case 'edit_file':
-      return `Editing ${args.path}`;
-    case 'list_directory':
-      return `Listing ${args.path || '.'}`;
-    case 'run_shell_command':
-      return `Running: ${args.command}`;
-    case 'web_fetch':
-      return `Fetching ${args.url}`;
-    case 'search_files':
-      return `Searching for "${args.pattern}"`;
-    case 'find_files':
-      return `Finding "${args.pattern}"`;
-    case 'get_file_info':
-      return `Info: ${args.path}`;
-    case 'create_directory':
-      return `Creating ${args.path}`;
-    case 'move_file':
-      return `Moving ${args.source}`;
-    case 'delete_file':
-      return `Deleting ${args.path}`;
-    case 'diff_files':
-      return `Diffing ${args.path_a}`;
-    default:
-      return name;
-  }
 };

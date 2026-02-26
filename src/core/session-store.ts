@@ -22,7 +22,7 @@ import { logger } from './logger.js';
 // Types
 // ---------------------------------------------------------------------------
 
-export interface SessionRecord {
+interface SessionRecord {
   id: string;
   title: string;
   agent_name: string;
@@ -33,7 +33,7 @@ export interface SessionRecord {
   message_count: number;
 }
 
-export interface MessageRecord {
+interface MessageRecord {
   id: number;
   session_id: string;
   role: string;

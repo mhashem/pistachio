@@ -89,17 +89,6 @@ export function isToolAllowed(profile: AgentProfile, toolName: string): boolean 
   return profile.defaultToolAccess === 'allow';
 }
 
-/**
- * Filters a tool list based on the agent profile's rules.
- * Returns only the tools the agent is allowed to use.
- */
-export function filterToolsForProfile<T extends { name: string }>(
-  profile: AgentProfile,
-  tools: T[],
-): T[] {
-  return tools.filter((t) => isToolAllowed(profile, t.name));
-}
-
 // ---------------------------------------------------------------------------
 // Built-in Agent Profiles
 // ---------------------------------------------------------------------------

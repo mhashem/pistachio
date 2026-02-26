@@ -23,7 +23,7 @@ import type { LLMOptions } from '../providers/transform.js';
 // Re-export for downstream consumers
 export type { LLMOptions };
 
-export interface ConfigLayers {
+interface ConfigLayers {
   /** Provider defaults from ProviderTransform.options(). */
   base?: LLMOptions;
   /** Per-model overrides loaded from the config store. */
@@ -78,19 +78,6 @@ export class ConfigPipeline {
     } catch {
       return {};
     }
-  }
-
-  /**
-   * Return the LLMOptions for a named variant preset.
-   * Returns `{}` for unknown variant names — no error thrown.
-   *
-   * Built-in variants:
-   *   precise  → temperature=0.1, topP=0.9    (deterministic outputs)
-   *   balanced → temperature=0.7              (general purpose)
-   *   creative → temperature=1.2, topP=0.95   (exploratory / brainstorming)
-   */
-  static getVariant(variantName: string): LLMOptions {
-    return BUILT_IN_VARIANTS[variantName] ?? {};
   }
 
   /**

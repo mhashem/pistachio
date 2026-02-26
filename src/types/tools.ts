@@ -7,15 +7,3 @@ export interface Tool {
 
   execute(args: any): Promise<any>;
 }
-
-export interface FileSystemTools {
-  read_file(path: string): Promise<string>;
-
-  write_file(path: string, content: string): Promise<void>;
-
-  list_directory(path: string): Promise<string[]>;
-}
-
-export interface ShellTools {
-  run_command(command: string): Promise<{ stdout: string; stderr: string; exitCode: number }>;
-}
