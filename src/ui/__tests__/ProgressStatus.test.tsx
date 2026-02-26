@@ -2,29 +2,27 @@ import React from 'react';
 import { render } from 'ink-testing-library';
 import { Box, Text } from 'ink';
 import { describe, expect, it } from 'vitest';
-import { ThinkingSpinner } from '../ThinkingSpinner.js';
+import { ProgressStatus } from '../ProgressStatus.js';
 
-describe('ThinkingSpinner', () => {
-  it('renders Thinking label with elapsed time', () => {
-    const { lastFrame } = render(<ThinkingSpinner elapsedMs={31000} />);
+describe('ProgressStatus', () => {
+  it('renders status label with elapsed time', () => {
+    const { lastFrame } = render(<ProgressStatus elapsedMs={31000} pipelineStage="Analyzing" />);
     const frame = lastFrame() ?? '';
-    expect(frame).toContain('Thinking');
+    expect(frame).toContain('Analyzing');
     expect(frame).toContain('31s');
   });
 
   it('shows token metrics when provided', () => {
     const { lastFrame } = render(
-      <ThinkingSpinner elapsedMs={5000} inputTokens={831} outputTokens={200} />,
+      <ProgressStatus elapsedMs={5000} outputTokens={2000} />,
     );
     const frame = lastFrame() ?? '';
-    expect(frame).toContain('831');
-    expect(frame).toContain('200');
-    expect(frame).toContain('tokens');
+    expect(frame).toContain('2.0k tokens');
   });
 
   it('shows thinking duration when provided', () => {
     const { lastFrame } = render(
-      <ThinkingSpinner elapsedMs={10000} thinkingDurationMs={3000} />,
+      <ProgressStatus elapsedMs={10000} thinkingDurationMs={3000} />,
     );
     const frame = lastFrame() ?? '';
     expect(frame).toContain('thought for 3s');
@@ -32,17 +30,19 @@ describe('ThinkingSpinner', () => {
 
   it('renders children as nested content', () => {
     const { lastFrame } = render(
-      <ThinkingSpinner elapsedMs={1000}>
+      <ProgressStatus elapsedMs={1000}>
         <Text>child content</Text>
-      </ThinkingSpinner>,
+      </ProgressStatus>,
     );
     const frame = lastFrame() ?? '';
     expect(frame).toContain('child content');
   });
 
-  it('renders the asterisk brew icon', () => {
-    const { lastFrame } = render(<ThinkingSpinner elapsedMs={0} />);
+  it('shows rationale when provided', () => {
+    const { lastFrame } = render(
+      <ProgressStatus elapsedMs={1000} rationale="I need to check imports" />,
+    );
     const frame = lastFrame() ?? '';
-    expect(frame).toContain('*');
+    expect(frame).toContain('why: I need to check imports');
   });
 });

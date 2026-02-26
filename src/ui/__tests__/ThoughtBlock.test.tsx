@@ -10,7 +10,7 @@ describe('ThoughtBlock', () => {
         <ThoughtBlock text="I need to read the auth module first." isExpanded={false} />,
       );
       const frame = lastFrame() ?? '';
-      expect(frame).toContain('✦');
+      expect(frame).toContain('✻');
       expect(frame).toContain('I need to read the auth module first.');
     });
 

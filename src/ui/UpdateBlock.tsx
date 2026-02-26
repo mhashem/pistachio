@@ -5,13 +5,14 @@
  * Leverages the DiffViewer to highlight exact line additions and removals.
  */
 import React from 'react';
-import { Text } from 'ink';
+import { Box, Text } from 'ink';
 import { ToolCallBlock } from './ToolCallBlock.js';
 import { TreeConnector } from './TreeConnector.js';
 import { DiffViewer, isDiffOutput } from './DiffViewer.js';
 import { getArgSummary } from './toolHelpers.js';
 import type { ToolStatusEntry } from './helpers.js';
 import type { StatusDotVariant } from './StatusDot.js';
+import { theme } from './theme.js';
 
 interface UpdateBlockProps {
   toolStatus: ToolStatusEntry;
@@ -20,12 +21,13 @@ interface UpdateBlockProps {
 /**
  * Specialized block for `edit_file`, `write_file`, `delete_file`, `move_file`:
  *
- *   ● Update(filepath)
- *     └ Added N lines, removed N lines
- *     │ diff viewer (when output is unified diff)
+ *   ⏺ Write(filepath)
+ *     ⎿  Wrote N lines to filepath
+ *        1  package main
+ *        2  ...
  */
 export const UpdateBlock: React.FC<UpdateBlockProps> = ({ toolStatus }) => {
-  const { name, status, output, errorMessage, addedLines, removedLines, durationMs } = toolStatus;
+  const { name, status, output, errorMessage, addedLines, removedLines, durationMs, args } = toolStatus;
   const filePath = getArgSummary(toolStatus);
 
   const variant: StatusDotVariant =
@@ -43,18 +45,46 @@ export const UpdateBlock: React.FC<UpdateBlockProps> = ({ toolStatus }) => {
   const summaryParts: string[] = [];
   if (addedLines && addedLines > 0) summaryParts.push(`Added ${addedLines} lines`);
   if (removedLines && removedLines > 0) summaryParts.push(`removed ${removedLines} lines`);
-  const summaryText = summaryParts.join(', ');
+  
+  let summaryText = summaryParts.join(', ');
+  if (name === 'write_file' && status === 'success' && args?.content) {
+    const lines = args.content.split('\n').length;
+    summaryText = `Wrote ${lines} lines to ${filePath}`;
+  }
 
   // Show inline diff if output is unified diff
   const showDiff = !!(output && isDiffOutput(output));
 
+  // For write_file success, show first few lines with line numbers
+  const showPreview = name === 'write_file' && status === 'success' && args?.content;
+  const previewLines = showPreview ? args.content.split('\n').slice(0, 5) : [];
+  const totalLines = showPreview ? args.content.split('\n').length : 0;
+
   return (
     <ToolCallBlock toolName={label} args={filePath} variant={variant} durationMs={durationMs}>
       {/* Summary line */}
-      {hasDiffSummary && (
-        <TreeConnector>
-          <Text dimColor>{summaryText}</Text>
-        </TreeConnector>
+      {(summaryText || hasDiffSummary) && (
+        <Box>
+          <Text color="gray">{theme.geometric.treeCorner} </Text>
+          <Text dimColor color="gray">{summaryText}</Text>
+        </Box>
+      )}
+
+      {/* Inline file preview for Write */}
+      {showPreview && (
+        <Box flexDirection="column" marginLeft={3} marginTop={0}>
+          {previewLines.map((line: string, i: number) => (
+            <Box key={i}>
+              <Text dimColor color="gray">{String(i + 1).padStart(8, ' ')} </Text>
+              <Text color="white">{line}</Text>
+            </Box>
+          ))}
+          {totalLines > 5 && (
+            <Box marginLeft={9}>
+              <Text dimColor color="gray">… +{totalLines - 5} lines (ctrl+o to expand)</Text>
+            </Box>
+          )}
+        </Box>
       )}
 
       {/* Inline diff viewer */}
@@ -62,9 +92,10 @@ export const UpdateBlock: React.FC<UpdateBlockProps> = ({ toolStatus }) => {
 
       {/* Error message */}
       {status === 'error' && errorMessage && (
-        <TreeConnector>
+        <Box>
+          <Text color="gray">{theme.geometric.treeCorner} </Text>
           <Text color="red">{errorMessage}</Text>
-        </TreeConnector>
+        </Box>
       )}
     </ToolCallBlock>
   );
