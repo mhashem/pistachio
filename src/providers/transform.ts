@@ -44,33 +44,6 @@ export const ProviderTransform = {
   },
 
   /**
-   * Max output tokens by provider and model.
-   * Used for context window planning and token budget allocation.
-   */
-  maxOutputTokens(providerId: ProviderId, modelId: string): number {
-    if (providerId === 'anthropic') return 8192;
-    if (
-      providerId === 'gemini' &&
-      (modelId.includes('2.0') || modelId.includes('2.5') || modelId.includes('3'))
-    )
-      return 8192;
-    return 4096;
-  },
-
-  /**
-   * Returns the Gemini model generation (1.5, 2.0, 2.5, 3.x) from a model ID.
-   * Returns 0 if the model ID is not a known Gemini model.
-   */
-  geminiGeneration(modelId: string): number {
-    if (modelId.includes('3.1')) return 3.1;
-    if (modelId.includes('3')) return 3;
-    if (modelId.includes('2.5')) return 2.5;
-    if (modelId.includes('2.0')) return 2;
-    if (modelId.includes('1.5')) return 1.5;
-    return 0;
-  },
-
-  /**
    * Return a provider-specific AI SDK `LanguageModelMiddleware`, or null if the
    * provider doesn't need one.
    *

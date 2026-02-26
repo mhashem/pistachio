@@ -6,7 +6,6 @@ import {
   GENERAL_PROFILE,
   BUILT_IN_PROFILES,
   isToolAllowed,
-  filterToolsForProfile,
   type AgentProfile,
 } from '../agent-profiles.js';
 
@@ -171,57 +170,3 @@ describe('isToolAllowed', () => {
   });
 });
 
-describe('filterToolsForProfile', () => {
-  const tools = [
-    { name: 'read_file' },
-    { name: 'write_file' },
-    { name: 'run_shell_command' },
-    { name: 'search_files' },
-    { name: 'task_agent' },
-  ];
-
-  it('build profile should keep all tools', () => {
-    const filtered = filterToolsForProfile(BUILD_PROFILE, tools);
-    expect(filtered).toHaveLength(5);
-  });
-
-  it('explore profile should only keep read/search tools', () => {
-    const filtered = filterToolsForProfile(EXPLORE_PROFILE, tools);
-    const names = filtered.map((t) => t.name);
-    expect(names).toContain('read_file');
-    expect(names).toContain('search_files');
-    expect(names).not.toContain('write_file');
-    expect(names).not.toContain('run_shell_command');
-    expect(names).not.toContain('task_agent');
-  });
-
-  it('general profile should keep all except task_agent', () => {
-    const filtered = filterToolsForProfile(GENERAL_PROFILE, tools);
-    const names = filtered.map((t) => t.name);
-    expect(names).toContain('read_file');
-    expect(names).toContain('write_file');
-    expect(names).toContain('run_shell_command');
-    expect(names).not.toContain('task_agent');
-  });
-
-  it('plan profile should keep read + tracking tools', () => {
-    const allTools = [
-      { name: 'read_file' },
-      { name: 'write_file' },
-      { name: 'search_files' },
-      { name: 'todo_write' },
-      { name: 'memory_write' },
-      { name: 'edit_file' },
-      { name: 'task_agent' },
-    ];
-    const filtered = filterToolsForProfile(PLAN_PROFILE, allTools);
-    const names = filtered.map((t) => t.name);
-    expect(names).toContain('read_file');
-    expect(names).toContain('search_files');
-    expect(names).toContain('todo_write');
-    expect(names).toContain('memory_write');
-    expect(names).toContain('task_agent');
-    expect(names).toContain('write_file'); // S48: plan profile allows write_file for plan files
-    expect(names).not.toContain('edit_file');
-  });
-});

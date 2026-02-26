@@ -149,12 +149,6 @@ export const formatErrorMessage = (error: unknown): string => {
 };
 
 // ---------------------------------------------------------------------------
-// Markdown rendering
-// ---------------------------------------------------------------------------
-
-export { marked } from 'marked';
-
-// ---------------------------------------------------------------------------
 // History types (shared between components)
 // ---------------------------------------------------------------------------
 
@@ -173,7 +167,6 @@ export interface ToolStatusEntry {
   command?: string; // shell command (convenience field for run_shell_command)
   addedLines?: number; // for edit/write tools
   removedLines?: number; // for edit tools
-  interrupted?: boolean; // user-interrupted tool
   durationMs?: number; // turn duration for this specific tool call
 }
 

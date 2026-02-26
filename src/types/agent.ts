@@ -19,10 +19,3 @@ export interface Skill {
   instructions: string;
   examples?: string[];
 }
-
-export interface AgentConfig {
-  provider: string;
-  model: string;
-  apiKey?: string;
-  workspaceRoot: string;
-}

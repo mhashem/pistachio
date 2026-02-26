@@ -408,7 +408,6 @@ interface StaticItem {
   text?: string;
 }
 
-// getArgSummary and getToolLabel are imported from ./toolHelpers.js
 
 /** Routes a completed tool status entry to its specialized block component. */
 const renderToolBlock = (entry: ToolStatusEntry, key: string): React.ReactElement => {

@@ -6,7 +6,7 @@ import { createGeminiModel } from './gemini.js';
 import { createMockModel } from './mock.js';
 import { createOllamaModel } from './ollama.js';
 
-export type ProviderName = 'openai' | 'claude' | 'gemini' | 'mock' | 'ollama';
+type ProviderName = 'openai' | 'claude' | 'gemini' | 'mock' | 'ollama';
 
 export interface ModelFactoryOptions {
   provider: ProviderName;

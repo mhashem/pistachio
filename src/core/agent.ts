@@ -125,11 +125,6 @@ export class AgentCoreV2 {
     return this.lastTurnInterrupted;
   }
 
-  /** INTERNAL: used by SubagentTool to update root agent state */
-  public updateSharedState(state: import('./orchestration/types.js').SharedState) {
-    this.sharedState = state;
-  }
-
   async chat(userInput: string): Promise<string> {
     this.turnCount++;
     const turn = this.turnCount;

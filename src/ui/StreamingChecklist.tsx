@@ -18,7 +18,7 @@ interface StreamingChecklistProps {
 }
 
 /**
- * Renders an incremental task checklist that streams in under the CookingSpinner.
+ * Renders an incremental task checklist that streams in under the agent spinner.
  * Uses tree connector on first item and aligned indentation for subsequent items.
  */
 export const StreamingChecklist: React.FC<StreamingChecklistProps> = ({ items }) => {

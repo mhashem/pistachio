@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { getToolCategory, isTestCommand, parseDiffSummary } from '../toolHelpers.js';
+import { getToolCategory, isTestCommand } from '../toolHelpers.js';
 
 describe('getToolCategory', () => {
   it('classifies run_shell_command as bash', () => {
@@ -54,29 +54,5 @@ describe('isTestCommand', () => {
 
   it('detects cargo test', () => {
     expect(isTestCommand('cargo test')).toBe(true);
-  });
-});
-
-describe('parseDiffSummary', () => {
-  it('counts added and removed lines', () => {
-    const diff = [
-      '--- a/file.ts',
-      '+++ b/file.ts',
-      '@@ -1,3 +1,4 @@',
-      ' context',
-      '-old line',
-      '+new line',
-      '+extra line',
-    ].join('\n');
-
-    const result = parseDiffSummary(diff);
-    expect(result.added).toBe(2);
-    expect(result.removed).toBe(1);
-  });
-
-  it('returns zeros for no diff content', () => {
-    const result = parseDiffSummary('just some text');
-    expect(result.added).toBe(0);
-    expect(result.removed).toBe(0);
   });
 });

@@ -25,34 +25,6 @@ describe('ProviderTransform.options', () => {
   });
 });
 
-// ── ProviderTransform.maxOutputTokens ─────────────────────────────────────────
-
-describe('ProviderTransform.maxOutputTokens', () => {
-  it('returns 8192 for anthropic models', () => {
-    expect(ProviderTransform.maxOutputTokens('anthropic', 'claude-sonnet-4-6')).toBe(8192);
-  });
-
-  it('returns 8192 for gemini 2.0 models', () => {
-    expect(ProviderTransform.maxOutputTokens('gemini', 'gemini-2.0-flash')).toBe(8192);
-  });
-
-  it('returns 8192 for gemini 2.5 models', () => {
-    expect(ProviderTransform.maxOutputTokens('gemini', 'gemini-2.5-pro')).toBe(8192);
-  });
-
-  it('returns 4096 for older gemini models', () => {
-    expect(ProviderTransform.maxOutputTokens('gemini', 'gemini-1.5-pro')).toBe(4096);
-  });
-
-  it('returns 4096 for openai', () => {
-    expect(ProviderTransform.maxOutputTokens('openai', 'gpt-4o')).toBe(4096);
-  });
-
-  it('returns 4096 for ollama', () => {
-    expect(ProviderTransform.maxOutputTokens('ollama', 'llama3.2')).toBe(4096);
-  });
-});
-
 // ── ProviderTransform.createMiddleware ────────────────────────────────────────
 
 describe('ProviderTransform.createMiddleware', () => {
