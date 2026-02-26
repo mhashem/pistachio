@@ -37,7 +37,8 @@ Respond with a JSON object inside a \`\`\`json code fence:
       "order": 1,
       "description": "What to do",
       "files": ["file1.ts", "file2.ts"],
-      "outcome": "Expected result"
+      "outcome": "Expected result",
+      "dependencies": [] 
     }
   ],
   "newFiles": ["new-file.ts"],
@@ -45,7 +46,13 @@ Respond with a JSON object inside a \`\`\`json code fence:
   "acceptanceCriteria": ["Criterion 1", "Criterion 2"],
   "signatures": ["function name or API changed"]
 }
-\`\`\``;
+\`\`\`
+
+Rules for "dependencies":
+- List the "order" numbers of steps that MUST be completed before this step can start.
+- If a step is independent, leave "dependencies" as an empty array [].
+- Steps that modify the same file should have a dependency link to prevent conflicts.
+- Independent steps will be executed in parallel to save time.`;
 
 const REVIEW_OUTPUT_SCHEMA = `
 Respond with a JSON object inside a \`\`\`json code fence:
@@ -106,11 +113,27 @@ function planBlock(state: SharedState): string {
 **Summary**: ${state.plan.summary}
 
 **Steps**:
-${state.plan.steps.map((s) => `${s.order}. ${s.description} → ${s.outcome} (files: ${s.files.join(', ')})`).join('\n')}
+${state.plan.steps.map((s) => `${s.order}. ${s.description} → ${s.outcome} (files: ${s.files.join(', ')}, deps: [${s.dependencies.join(', ')}])`).join('\n')}
 
 **New files**: ${state.plan.newFiles.join(', ') || 'none'}
 **Modified files**: ${state.plan.modifiedFiles.join(', ') || 'none'}
 **Acceptance criteria**: ${state.plan.acceptanceCriteria.join('; ')}`;
+}
+
+function stepResultsBlock(state: SharedState): string {
+  if (state.stepResults.size === 0) return '';
+  const lines: string[] = [];
+
+  // Sort by order for display
+  const sorted = Array.from(state.stepResults.values()).sort((a, b) => a.step.order - b.step.order);
+
+  for (const r of sorted) {
+    const status = r.success ? '✅' : r.status === 'failed' ? '❌' : '⏳';
+    lines.push(
+      `${status} Step ${r.step.order}: ${r.step.description}\n   Summary: ${r.implementationSummary.slice(0, 200)}…`,
+    );
+  }
+  return `## Progress So Far\n\n${lines.join('\n\n')}`;
 }
 
 // ── Public API ───────────────────────────────────────────────────────────────
@@ -121,11 +144,17 @@ export function buildPlannerPrompt(state: SharedState, iteration: number): strin
 ## Role: Planner Agent
 
 You are a **Pistachio Planner** — an expert software architect. Your job is to:
-1. Analyze the user's task and the codebase context
-2. Generate a "Symbol Map" using your LSP tools (\`get_symbol_definition\`, \`find_references\`) to understand cross-file dependencies and how changes might impact other parts of the system.
-3. Create a detailed, actionable implementation plan
-4. Identify all files that need to be created or modified
-5. Define clear acceptance criteria
+1. Analyze the user's task and the codebase context.
+2. Generate a "Symbol Map" using your LSP tools to understand cross-file dependencies.
+3. Create a detailed, actionable implementation plan.
+4. **Dependency Mapping**: Identify which steps are independent and which must wait for others. Map these via the "dependencies" field.
+5. Identify all files that need to be created or modified.
+6. Define clear acceptance criteria.
+
+**Strategy for Parallelism**:
+- Look for independent modules or features that can be worked on simultaneously.
+- If two steps touch different files and don't share logic, they are likely independent.
+- If two steps touch the same file, the second MUST depend on the first.
 
 Use your available tools to explore the codebase and map out dependencies before creating the plan.
 
@@ -193,17 +222,21 @@ ${state.implementationSummary ?? 'No implementation summary available.'}
 ${REVIEW_OUTPUT_SCHEMA}`;
 }
 
-export function buildImplementerPrompt(state: SharedState, iteration: number): string {
+export function buildImplementerPrompt(
+  state: SharedState,
+  step: import('./types.js').PlanStep,
+  iteration: number,
+): string {
   return `${REACT_PREAMBLE}
 
 ## Role: Implementer Agent
 
 You are a **Pistachio Implementer** — a skilled software engineer. Your job is to:
-1. Follow the implementation plan precisely
-2. Write clean, tested code that meets all acceptance criteria
-3. Run tests to verify your changes work correctly
+1. Focus EXCLUSIVELY on executing the current step defined below.
+2. Write clean, tested code that meets the step's specific outcome.
+3. Consider the overall plan and progress so far to ensure consistency.
 
-Use your available tools to read files, write code, run tests, and verify your changes.
+Use your available tools to read files, write code, and verify your specific changes.
 
 ${triageBlock(state)}
 
@@ -213,21 +246,34 @@ ${state.userTask}
 
 ${planBlock(state)}
 
+${stepResultsBlock(state)}
+
+## CURRENT STEP TO IMPLEMENT
+
+**Step ${step.order}**: ${step.description}
+**Target Files**: ${step.files.join(', ')}
+**Expected Outcome**: ${step.outcome}
+
 ## Instructions
 
-- Implement each step from the plan in order
-- After implementation, run relevant tests to verify
-- Report a summary of all changes made
+- ONLY implement the changes required for this specific step.
+- Do NOT skip ahead to future steps.
+- Report a clear summary of what was implemented for this step.
 
-Respond with a clear summary of what was implemented and the results of any tests run.${reflectionBlock(state, 'implementer', iteration)}`;
+Respond with a clear summary of your implementation for this step.${reflectionBlock(state, 'implementer', iteration)}`;
 }
 
-export function buildVerifierPrompt(state: SharedState, iteration: number): string {
+export function buildVerifierPrompt(
+  state: SharedState,
+  step: import('./types.js').PlanStep,
+  implementationSummary: string,
+  iteration: number,
+): string {
   return `${REACT_PREAMBLE}
 
 ## Role: Verifier Agent
 
-You are a **Pistachio Verifier**. Your job is to verify the recent implementation by running relevant tests, builds, or scripts.
+You are a **Pistachio Verifier**. Your job is to verify that the recent implementation of the current step is correct.
 You MUST NOT edit existing application source code. You MUST run shell commands to prove the code works.
 
 ${triageBlock(state)}
@@ -238,15 +284,32 @@ ${state.userTask}
 
 ${planBlock(state)}
 
-## Implementation Summary
+${stepResultsBlock(state)}
 
-${state.implementationSummary ?? 'No implementation summary available.'}
+## CURRENT STEP BEING VERIFIED
+
+**Step ${step.order}**: ${step.description}
+**Target Files**: ${step.files.join(', ')}
+**Expected Outcome**: ${step.outcome}
+
+## Implementation Summary for this step
+
+${implementationSummary}
 
 ## Instructions
 
-- Identify the best command to verify the changes (e.g., \`npm test\`, \`tsc\`, \`npm run build\`, or run a specific test file).
-- Execute the command using your tools. If tests do not exist for the change, you CAN write a temporary test script.
-- Output a clear summary of the verification results, including the exact command run and whether it passed or failed.
+- Identify the best command to verify the changes for THIS step (e.g., \`npm test\`, \`tsc\`, \`npm run build\`).
+- Execute the command using your tools.
+- After running verification, output a JSON verdict inside a \`\`\`json code fence:
 
-Respond with your verification summary.${reflectionBlock(state, 'verifier', iteration)}`;
+\`\`\`json
+{
+  "passed": true,
+  "command": "npm test",
+  "output": "All 42 tests passed",
+  "summary": "One-line verdict"
+}
+\`\`\`
+
+Set "passed" to false if the command fails or produces errors.${reflectionBlock(state, 'verifier', iteration)}`;
 }

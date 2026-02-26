@@ -17,6 +17,9 @@ export type {
   StructuredPlan,
   ReviewIssue,
   ReviewVerdict,
+  VerifierVerdict,
+  StepStatus,
+  StepExecutionResult,
   SharedState,
   AgentDefinition,
   OrchestratorConfig,
@@ -44,18 +47,24 @@ export {
   buildPlanReviewPrompt,
   buildCodeReviewPrompt,
   buildImplementerPrompt,
+  buildVerifierPrompt,
 } from './prompts.js';
 
 // Profiles
 export {
   REVIEWER_PROFILE,
+  VERIFIER_PROFILE,
   PLANNER_DEFINITION,
   REVIEWER_DEFINITION,
   IMPLEMENTER_DEFINITION,
+  VERIFIER_DEFINITION,
 } from './profiles.js';
 
 // Agent Factory
 export { filterToolSet, createPipelineAgent } from './agent-factory.js';
 
 // Orchestrator
-export { orchestrate, extractJson, type OrchestrateResult } from './orchestrator.js';
+export { orchestrate, type OrchestrateResult } from './orchestrator.js';
+
+// Scheduler
+export { PipelineScheduler, type SchedulerResult } from './scheduler.js';

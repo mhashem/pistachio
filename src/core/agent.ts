@@ -231,6 +231,33 @@ export class AgentCoreV2 {
     }
   }
 
+  /**
+   * Structured LLM call via LLMStream.generateObject.
+   * Does NOT persist messages to history (stateless role-based calls).
+   */
+  async generateObject<T>(
+    userInput: string,
+    schema: Record<string, unknown>,
+    options: { schemaName?: string; schemaDescription?: string; abortSignal?: AbortSignal } = {},
+  ): Promise<T> {
+    const turn = ++this.turnCount;
+    const pruned = this.pruneForAISDK();
+
+    const result = await LLMStream.generateObject<T>({
+      model: this.model,
+      system: this.systemPrompt,
+      messages: [...pruned, { role: 'user', content: userInput }],
+      schema,
+      schemaName: options.schemaName,
+      schemaDescription: options.schemaDescription,
+      abortSignal: options.abortSignal,
+      turn,
+      hooks: this.llmHooks,
+    });
+
+    return result.object;
+  }
+
   getMessages(): Message[] {
     return this.coreToLegacyMessages(this.messages);
   }

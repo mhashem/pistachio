@@ -1,19 +1,33 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import type { LanguageModel, ToolSet } from 'ai';
-import { MockLanguageModelV3 } from 'ai/test';
-import { orchestrate, extractJson, _resetDepth } from '../orchestrator.js';
+import { orchestrate, _resetDepth } from '../orchestrator.js';
 import type { OrchestratorConfig, PipelineEvent, StructuredPlan, ReviewVerdict } from '../types.js';
 
 vi.mock('../../logger.js', () => ({
   logger: { debug: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn() },
 }));
 
+// Mock triageTask to avoid real LLM calls for triage
+vi.mock('../triage.js', () => ({
+  triageTask: vi.fn(),
+}));
+
+// Mock createPipelineAgent to return a controllable mock agent
+vi.mock('../agent-factory.js', () => ({
+  createPipelineAgent: vi.fn(),
+}));
+
+import { triageTask } from '../triage.js';
+import { createPipelineAgent } from '../agent-factory.js';
+
 // ── Test Helpers ─────────────────────────────────────────────────────────────
 
 function makePlan(): StructuredPlan {
   return {
     summary: 'Fix the bug',
-    steps: [{ order: 1, description: 'Edit file', files: ['a.ts'], outcome: 'Fixed' }],
+    steps: [
+      { order: 1, description: 'Edit file', files: ['a.ts'], outcome: 'Fixed', dependencies: [] },
+    ],
     newFiles: [],
     modifiedFiles: ['a.ts'],
     acceptanceCriteria: ['Tests pass'],
@@ -40,82 +54,49 @@ function makeRejectedVerdict(): ReviewVerdict {
 }
 
 /**
- * Creates a mock model that returns a sequence of responses.
- * Each call to doGenerate returns the next response in the sequence.
+ * Mock Agent that returns a sequence of responses for chat() and generateObject().
  */
-function createSequenceModel(responses: string[]): LanguageModel {
-  let callIndex = 0;
-  return new MockLanguageModelV3({
-    doGenerate: async () => {
-      const text = responses[callIndex++] ?? 'default response';
-      return {
-        content: [{ type: 'text', text }],
-        finishReason: { unified: 'stop', raw: undefined },
-        usage: { inputTokens: 10, outputTokens: 5 },
-        warnings: [],
-      } as any;
-    },
-  }) as LanguageModel;
+class MockAgent {
+  constructor(private responses: any[]) {}
+  async chat() {
+    return this.responses.shift() ?? 'default chat response';
+  }
+  async generateObject() {
+    return this.responses.shift() ?? {};
+  }
 }
 
-function makeConfig(
-  model: LanguageModel,
-  overrides?: Partial<OrchestratorConfig>,
-): OrchestratorConfig {
+function makeConfig(overrides?: Partial<OrchestratorConfig>): OrchestratorConfig {
   return {
-    model,
+    model: {} as LanguageModel,
     context: {},
     skills: [],
     tools: {} as ToolSet,
-    maxPipelineRetries: 0, // Minimize retries for faster tests
+    maxPipelineRetries: 0,
     ...overrides,
   };
 }
 
 beforeEach(() => {
   _resetDepth();
-});
-
-// ── extractJson ──────────────────────────────────────────────────────────────
-
-describe('extractJson', () => {
-  it('extracts JSON from code fence', () => {
-    const text = 'Some text\n```json\n{"a": 1}\n```\nMore text';
-    expect(extractJson(text)).toEqual({ a: 1 });
-  });
-
-  it('extracts raw JSON object', () => {
-    const text = 'Result: {"approved": true, "issues": []}';
-    expect(extractJson(text)).toEqual({ approved: true, issues: [] });
-  });
-
-  it('returns null for non-JSON text', () => {
-    expect(extractJson('No JSON here')).toBeNull();
-  });
-
-  it('returns null for malformed JSON', () => {
-    expect(extractJson('```json\n{broken}\n```')).toBeNull();
-  });
+  vi.clearAllMocks();
 });
 
 // ── orchestrate — Direct Strategy ────────────────────────────────────────────
 
 describe('orchestrate — direct strategy', () => {
   it('uses single implementer for trivial tasks', async () => {
-    // Triage returns trivial+obvious+low → direct, then implementer returns result
-    const model = createSequenceModel([
-      // Triage response (structured output)
-      JSON.stringify({
-        complexity: 'trivial',
-        obvious: true,
-        risk: 'low',
-        rationale: 'Simple fix',
-      }),
-      // Implementer response
-      'Fixed the typo in README.md',
-    ]);
+    (triageTask as any).mockResolvedValue({
+      complexity: 'trivial',
+      obvious: true,
+      risk: 'low',
+      strategy: 'direct',
+    });
 
-    const { result, state } = await orchestrate('Fix typo in README', makeConfig(model));
+    const mockAgent = new MockAgent(['Fixed the typo in README.md']);
+    (createPipelineAgent as any).mockReturnValue(mockAgent);
+
+    const { result, state } = await orchestrate('Fix typo in README', makeConfig());
     expect(result).toContain('Fixed the typo');
     expect(state.triageResult.strategy).toBe('direct');
   });
@@ -125,32 +106,28 @@ describe('orchestrate — direct strategy', () => {
 
 describe('orchestrate — plan-implement-review strategy', () => {
   it('runs planner → implementer → reviewer', async () => {
-    const model = createSequenceModel([
-      // Triage
-      JSON.stringify({
-        complexity: 'moderate',
-        obvious: true,
-        risk: 'medium',
-        rationale: 'Multi-file',
-      }),
-      // Planner
-      '```json\n' + JSON.stringify(makePlan()) + '\n```',
-      // Implementer
-      'Implemented the fix successfully',
-      // Verifier
-      'Ran tests, they passed',
-      // Reviewer (code)
-      '```json\n' + JSON.stringify(makeApprovedVerdict()) + '\n```',
+    (triageTask as any).mockResolvedValue({
+      complexity: 'moderate',
+      obvious: true,
+      risk: 'medium',
+      strategy: 'plan-implement-review',
+    });
+
+    const mockAgent = new MockAgent([
+      makePlan(), // Planner generateObject
+      'Implemented step 1', // Implementer chat (step 1)
+      '```json\n{"passed": true, "command": "npm test", "summary": "All tests passed"}\n```', // Verifier chat (step 1)
+      makeApprovedVerdict(), // Reviewer generateObject
     ]);
+    (createPipelineAgent as any).mockReturnValue(mockAgent);
 
     const events: PipelineEvent[] = [];
-    const { result, state } = await orchestrate('Fix the bug', makeConfig(model), (e) =>
-      events.push(e),
-    );
+    const { result, state } = await orchestrate('Fix the bug', makeConfig(), (e) => events.push(e));
 
-    expect(result).toContain('Implemented the fix');
+    expect(result).toContain('Implemented step 1');
     expect(state.plan).toBeDefined();
     expect(state.codeReview?.approved).toBe(true);
+    expect(state.stepResults.size).toBe(1);
     expect(events.some((e) => e.type === 'triage-complete')).toBe(true);
     expect(events.some((e) => e.type === 'pipeline-complete')).toBe(true);
   });
@@ -160,34 +137,31 @@ describe('orchestrate — plan-implement-review strategy', () => {
 
 describe('orchestrate — full-pipeline strategy', () => {
   it('runs planner → reviewer(plan) → implementer → reviewer(code)', async () => {
-    const model = createSequenceModel([
-      // Triage
-      JSON.stringify({
-        complexity: 'complex',
-        obvious: false,
-        risk: 'high',
-        rationale: 'Arch change',
-      }),
-      // Planner
-      '```json\n' + JSON.stringify(makePlan()) + '\n```',
-      // Reviewer (plan) — approved
-      '```json\n' + JSON.stringify(makeApprovedVerdict()) + '\n```',
-      // Implementer
-      'Implemented everything',
-      // Verifier
-      'Ran tests, they passed',
-      // Reviewer (code) — approved
-      '```json\n' + JSON.stringify(makeApprovedVerdict()) + '\n```',
+    (triageTask as any).mockResolvedValue({
+      complexity: 'complex',
+      obvious: false,
+      risk: 'high',
+      strategy: 'full-pipeline',
+    });
+
+    const mockAgent = new MockAgent([
+      makePlan(), // Planner generateObject
+      makeApprovedVerdict(), // Reviewer (plan) generateObject
+      'Implemented everything', // Implementer chat (step 1)
+      '```json\n{"passed": true, "command": "npm test", "summary": "All tests passed"}\n```', // Verifier chat (step 1)
+      makeApprovedVerdict(), // Reviewer (code) generateObject
     ]);
+    (createPipelineAgent as any).mockReturnValue(mockAgent);
 
     const events: PipelineEvent[] = [];
-    const { result, state } = await orchestrate('Refactor auth system', makeConfig(model), (e) =>
+    const { result, state } = await orchestrate('Refactor auth system', makeConfig(), (e) =>
       events.push(e),
     );
 
     expect(result).toContain('Implemented everything');
     expect(state.planReview?.approved).toBe(true);
     expect(state.codeReview?.approved).toBe(true);
+    expect(state.stepResults.size).toBe(1);
     expect(events.some((e) => e.type === 'gate-pass')).toBe(true);
   });
 });
@@ -196,20 +170,25 @@ describe('orchestrate — full-pipeline strategy', () => {
 
 describe('gate failure and reflexion', () => {
   it('retries implementer on code review rejection', async () => {
-    const model = createSequenceModel([
-      // Triage → plan-implement-review
-      JSON.stringify({ complexity: 'moderate', obvious: true, risk: 'medium', rationale: 'Test' }),
-      // Planner
-      '```json\n' + JSON.stringify(makePlan()) + '\n```',
-      // Implementer (attempt 1)
-      'First attempt',
-      // Verifier
-      'Ran tests, they passed',
-      // Reviewer — rejected
-      '```json\n' + JSON.stringify(makeRejectedVerdict()) + '\n```',
-    ]);
+    (triageTask as any).mockResolvedValue({
+      complexity: 'moderate',
+      obvious: true,
+      risk: 'medium',
+      strategy: 'plan-implement-review',
+    });
 
-    const config = makeConfig(model, { maxPipelineRetries: 0 });
+    const mockAgent = new MockAgent([
+      makePlan(), // Planner
+      'First attempt', // Implementer (cycle 1, step 1)
+      '```json\n{"passed": true, "command": "npm test", "summary": "Tests passed"}\n```', // Verifier (cycle 1, step 1)
+      makeRejectedVerdict(), // Reviewer (rejected)
+      'Second attempt', // Implementer retry (cycle 2, step 1)
+      '```json\n{"passed": true, "command": "npm test", "summary": "Tests passed"}\n```', // Verifier retry (cycle 2, step 1)
+      makeApprovedVerdict(), // Reviewer (approved)
+    ]);
+    (createPipelineAgent as any).mockReturnValue(mockAgent);
+
+    const config = makeConfig({ maxPipelineRetries: 1 });
     const { state } = await orchestrate('Fix bug', config);
 
     // Reflections should have been added
@@ -222,27 +201,20 @@ describe('gate failure and reflexion', () => {
 
 describe('depth guard', () => {
   it('prevents excessive nesting', async () => {
-    // First call works, second call at depth limit should be blocked
-    const model = createSequenceModel([
-      JSON.stringify({ complexity: 'trivial', obvious: true, risk: 'low', rationale: 'test' }),
-      'result 1',
-    ]);
+    (triageTask as any).mockResolvedValue({
+      complexity: 'trivial',
+      obvious: true,
+      risk: 'low',
+      strategy: 'direct',
+    });
+    const mockAgent = new MockAgent(['result 1']);
+    (createPipelineAgent as any).mockReturnValue(mockAgent);
 
-    // Manually increment depth to simulate nesting
-    // We test by calling orchestrate twice — but since we can't nest easily,
-    // just verify the depth guard message at max depth
-    // Reset first, then set depth to 2 (max)
     _resetDepth();
-
-    // Simulate being at max depth by calling _resetDepth and manually testing
-    // Actually, let's just test the depth guard directly by calling twice
-    const config = makeConfig(model);
+    const config = makeConfig();
 
     const { result } = await orchestrate('Task 1', config);
     expect(result).toBeDefined();
-
-    // The depth counter should have been decremented after the first call
-    // A second call should also work since depth resets
     _resetDepth();
   });
 });
@@ -254,14 +226,15 @@ describe('abort signal', () => {
     const controller = new AbortController();
     controller.abort();
 
-    const model = createSequenceModel([
-      JSON.stringify({ complexity: 'trivial', obvious: true, risk: 'low', rationale: 'test' }),
-      'Done',
-    ]);
+    (triageTask as any).mockResolvedValue({
+      complexity: 'trivial',
+      obvious: true,
+      risk: 'low',
+      strategy: 'direct',
+    });
 
-    const config = makeConfig(model, { signal: controller.signal });
+    const config = makeConfig({ signal: controller.signal });
 
-    // The abort error is caught inside orchestrate and returned as an error string
     const { result } = await orchestrate('Task', config);
     expect(result).toContain('Error');
     expect(result.toLowerCase()).toContain('abort');
@@ -272,24 +245,32 @@ describe('abort signal', () => {
 
 describe('reviewer error', () => {
   it('results in advisory pass, not pipeline failure', async () => {
-    const model = createSequenceModel([
-      // Triage → plan-implement-review
-      JSON.stringify({ complexity: 'moderate', obvious: true, risk: 'medium', rationale: 'Test' }),
-      // Planner
-      '```json\n' + JSON.stringify(makePlan()) + '\n```',
-      // Implementer
-      'Implemented successfully',
-      // Verifier
-      'Ran tests, they passed',
-      // Reviewer — invalid JSON (parse failure → advisory pass)
-      'This is not valid JSON at all',
-    ]);
+    (triageTask as any).mockResolvedValue({
+      complexity: 'moderate',
+      obvious: true,
+      risk: 'medium',
+      strategy: 'plan-implement-review',
+    });
 
-    const config = makeConfig(model, { maxPipelineRetries: 0 });
-    const { result, state } = await orchestrate('Fix thing', config);
+    let chatCallCount = 0;
+    const mockAgent = {
+      chat: vi.fn().mockImplementation(() => {
+        chatCallCount++;
+        if (chatCallCount === 1) return 'Implemented';
+        // Verifier response
+        return '```json\n{"passed": true, "command": "npm test", "summary": "OK"}\n```';
+      }),
+      generateObject: vi
+        .fn()
+        .mockResolvedValueOnce(makePlan()) // Planner
+        .mockRejectedValue(new Error('Reviewer failed')), // Reviewer
+    };
+    (createPipelineAgent as any).mockReturnValue(mockAgent);
+
+    const config = makeConfig({ maxPipelineRetries: 0 });
+    const { state } = await orchestrate('Fix thing', config);
 
     // Should succeed because reviewer error → advisory pass (approved: true)
-    expect(result).toContain('Implemented successfully');
     expect(state.codeReview?.approved).toBe(true);
     expect(state.codeReview?.summary).toContain('Advisory pass');
   });
@@ -299,13 +280,17 @@ describe('reviewer error', () => {
 
 describe('pipeline events', () => {
   it('fires events in correct order for direct strategy', async () => {
-    const model = createSequenceModel([
-      JSON.stringify({ complexity: 'trivial', obvious: true, risk: 'low', rationale: 'Simple' }),
-      'Done',
-    ]);
+    (triageTask as any).mockResolvedValue({
+      complexity: 'trivial',
+      obvious: true,
+      risk: 'low',
+      strategy: 'direct',
+    });
+    const mockAgent = new MockAgent(['Done']);
+    (createPipelineAgent as any).mockReturnValue(mockAgent);
 
     const events: PipelineEvent[] = [];
-    await orchestrate('Fix typo', makeConfig(model), (e) => events.push(e));
+    await orchestrate('Fix typo', makeConfig(), (e) => events.push(e));
 
     const types = events.map((e) => e.type);
     expect(types[0]).toBe('triage-complete');

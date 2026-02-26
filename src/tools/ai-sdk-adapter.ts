@@ -9,6 +9,7 @@ import {
   formatDestructiveWarning,
 } from '../sandbox/destructive-patterns.js';
 import { type AgentProfile, isToolAllowed } from '../core/agent-profiles.js';
+import { applyEdits } from '../core/file-utils.js';
 import * as fs from 'fs/promises';
 
 /**
@@ -96,12 +97,8 @@ export function adaptTool(
         try {
           if (t.name === 'edit_file' && args.path && args.edits) {
             const existing = await fs.readFile(args.path, 'utf-8');
-            let modified = existing;
-            for (const edit of args.edits) {
-              if (modified.includes(edit.old_string)) {
-                modified = modified.replace(edit.old_string, edit.new_string);
-              }
-            }
+            const modified = applyEdits(existing, args.edits, args.path);
+
             if (modified !== existing) {
               const { createPatch } = await import('diff');
               diffPreview = createPatch(args.path, existing, modified, 'before', 'after', {

@@ -13,6 +13,7 @@ Pistachio is an AI Code Agent CLI built with TypeScript. It is an extensible, LL
 - **Headless mode** — pipe prompts in or use `--print` for CI/scripting
 - **Server mode** — REST + SSE API (`pistachio serve`)
 - **Enterprise-ready** — Bearer token auth, custom proxy endpoints, blocking (non-streaming) mode, TLS certificate support
+- **Multi-agent orchestration** — hybrid Reflexion + ReAct pipeline with complexity triage, plan/review gates, and self-improving retries
 - **Extensible** — hooks system, MCP tool servers, custom slash commands, agent profiles
 
 ## Quick Start
@@ -347,6 +348,7 @@ Pistachio provides 30+ tools the agent can use during a session:
 src/
 ├── cli.ts              # Entry point and command definitions
 ├── core/               # Agent engine, config, sessions, context
+│   └── orchestration/  # Multi-agent pipeline (triage, reflexion, orchestrator)
 ├── providers/ai-sdk/   # LLM provider adapters (Gemini, OpenAI, etc.)
 ├── tools/              # Built-in tool implementations
 ├── ui/                 # Ink/React terminal UI components
@@ -369,6 +371,88 @@ Place a `.agent/` folder in your project root to enrich the agent's knowledge:
 - `hooks.json` — project-level lifecycle hooks
 
 Global hooks: `~/.config/pistachio/hooks.json`
+
+## Multi-Agent Orchestration
+
+Pistachio includes a multi-agent pipeline system that coordinates specialized agents to handle complex tasks. It combines two patterns:
+
+- **ReAct** (Reasoning + Acting) — every agent follows an enforced Thought → Action → Observation protocol, explaining its reasoning before each tool call.
+- **Reflexion** — when a gate rejects an agent's output, a reflection is extracted (failures, reviewer feedback, lessons learned) and injected into the retry prompt, enabling self-improvement within a single pipeline run.
+
+### Agent Roles
+
+The pipeline uses four specialized agent roles, each with profile-enforced tool access:
+
+| Role | Purpose | Tool Access |
+|------|---------|-------------|
+| **Planner** | Analyzes the task, maps cross-file dependencies via LSP tools, produces a structured implementation plan | Read-only + LSP (`get_symbol_definition`, `find_references`) |
+| **Reviewer** | Gates plan quality (Gate 1) and code quality (Gate 2), outputs a structured verdict with blocker/warning issues | Read-only + `run_shell_command` (tests/lint) |
+| **Implementer** | Executes the approved plan — writes code, runs tests, reports changes | Full read/write/execute |
+| **Verifier** | Runs builds and tests to prove the implementation works without editing source code | Read-only + `write_file` (temp test scripts) + shell |
+
+### Complexity Triage
+
+Before running the pipeline, a lightweight LLM call classifies the task by complexity, risk, and obviousness, then selects an execution strategy:
+
+| Complexity | Obvious | Risk | Strategy |
+|---|---|---|---|
+| trivial | yes | low | `direct` |
+| trivial | yes | medium/high | `plan-implement-review` |
+| trivial | no | any | `plan-implement-review` |
+| moderate | yes | any | `plan-implement-review` |
+| moderate | no | any | `full-pipeline` |
+| complex | any | any | `full-pipeline` |
+
+### Execution Strategies
+
+**Direct** — trivial, obvious, low-risk tasks:
+
+```
+Implementer → done
+```
+
+**Plan-Implement-Review** — moderate tasks or trivial but risky:
+
+```
+Planner → Implementer → Verifier → Reviewer (code)
+  └─ rejected? → Reflexion → Implementer retry → Verifier → Reviewer
+```
+
+**Full Pipeline** — complex or non-obvious tasks:
+
+```
+Planner → Reviewer (plan, Gate 1)
+  ├─ rejected? → Reflexion → Planner retry → Reviewer (Gate 1)
+  └─ approved → Implementer → Verifier → Reviewer (code, Gate 2)
+      ├─ rejected? → Reflexion → Implementer retry → Verifier → Reviewer (Gate 2)
+      ├─ requiresReplan? → back to Planner (outer loop)
+      └─ approved → done
+```
+
+### Safety Bounds
+
+- Planner retries: max 2
+- Implementer retries: max 2
+- Pipeline outer cycles: max 2
+- Orchestration depth: max 2 (prevents recursive pipelines)
+- `AbortSignal` propagation through all stages
+- Reviewer errors result in advisory pass (pipeline not blocked by reviewer bugs)
+
+### Architecture
+
+The orchestration system lives in `src/core/orchestration/` with these modules:
+
+| File | Purpose |
+|------|---------|
+| `types.ts` | All type definitions (`TriageResult`, `SharedState`, `ReviewVerdict`, `PipelineEvent`, etc.) |
+| `triage.ts` | Lightweight `generateText()` + structured output for task classification |
+| `reflexion.ts` | Bounded reflection memory with FIFO eviction and role-scoped filtering |
+| `prompts.ts` | ReAct-enhanced persona prompts for each agent role |
+| `profiles.ts` | `REVIEWER_PROFILE`, `VERIFIER_PROFILE`, and `AgentDefinition` constants |
+| `agent-factory.ts` | Creates configured `AgentCoreV2` instances per pipeline role with profile-filtered tools |
+| `orchestrator.ts` | Pipeline state machine — triage, strategy selection, stage runners, gate logic |
+
+The pipeline is triggered through the existing `task_agent` tool via an optional `orchestratorConfig` on `SubagentTool`. It uses dynamic `import()` to avoid circular dependencies.
 
 ## Extensibility
 

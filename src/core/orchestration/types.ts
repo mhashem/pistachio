@@ -50,6 +50,8 @@ export interface PlanStep {
   description: string;
   files: string[];
   outcome: string;
+  /** Orders of steps that MUST be completed before this one starts. */
+  dependencies: number[];
 }
 
 export interface StructuredPlan {
@@ -76,12 +78,35 @@ export interface ReviewVerdict {
   summary: string;
 }
 
+export interface VerifierVerdict {
+  passed: boolean;
+  command: string;
+  output?: string;
+  summary: string;
+}
+
+// ── Step Execution ──────────────────────────────────────────────────────────
+
+export type StepStatus = 'pending' | 'running' | 'completed' | 'failed' | 'skipped';
+
+export interface StepExecutionResult {
+  step: PlanStep;
+  status: StepStatus;
+  implementationSummary: string;
+  verificationSummary: string;
+  timestamp: number;
+  success: boolean;
+  error?: string;
+}
+
 // ── Shared Pipeline State ─────────────────────────────────────────────────────
 
 export interface SharedState {
   triageResult: TriageResult;
   plan?: StructuredPlan;
   planReview?: ReviewVerdict;
+  /** Map of step order -> result */
+  stepResults: Map<number, StepExecutionResult>;
   implementationSummary?: string;
   verificationSummary?: string;
   codeReview?: ReviewVerdict;

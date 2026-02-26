@@ -18,6 +18,8 @@ interface ConfigSchema {
   proxy?: string;
   ollamaHost: string;
   maxSteps: number;
+  /** Maximum allowed cost (USD) for the current session. 0 means no limit. */
+  maxSessionCost: number;
   /** Per-model LLM option overrides keyed by sanitized model ID (dashes → underscores). */
   modelOverrides: Record<
     string,
@@ -93,6 +95,10 @@ const schema: any = {
   maxSteps: {
     type: 'number',
     default: 25,
+  },
+  maxSessionCost: {
+    type: 'number',
+    default: 0,
   },
   modelOverrides: {
     type: 'object',

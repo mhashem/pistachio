@@ -33,19 +33,46 @@ export async function loadMcpConfig(cwd: string): Promise<McpConfig | null> {
 }
 
 /**
+ * Converts a glob-like pattern (e.g. "read_*") to a RegExp.
+ */
+function globToRegex(pattern: string): RegExp {
+  const escaped = pattern.replace(/[.+^${}()|[\]\\]/g, '\\$&');
+  const regex = escaped.replace(/\*/g, '.*').replace(/\?/g, '.');
+  return new RegExp(`^${regex}$`);
+}
+
+/**
  * Converts a single MCP tool definition to a Pistachio Tool.
  *
- * - `isSafe = true` (MCP tools are read-only by default from our perspective;
- *   the MCP server itself enforces its own safety model).
+ * - `isSafe = false` by default (safety must be explicitly opted-in via .mcp.json).
  * - Name is namespaced: `mcp__{serverName}__{toolName}`.
  * - execute() calls `client.callTool()`.
  */
-export function mcpToolToTool(serverName: string, client: McpClient, def: McpToolDefinition): Tool {
+export function mcpToolToTool(
+  serverName: string,
+  client: McpClient,
+  def: McpToolDefinition,
+  toolSafetyConfig?: Array<{ pattern: string; isSafe: boolean }>,
+): Tool {
+  // Default to false for security. Users must opt-in via .mcp.json
+  let isSafe = false;
+
+  // Apply safety overrides from config
+  if (toolSafetyConfig) {
+    for (const rule of toolSafetyConfig) {
+      if (globToRegex(rule.pattern).test(def.name)) {
+        isSafe = rule.isSafe;
+      }
+    }
+  }
+
   return {
     name: `mcp__${serverName}__${def.name}`,
     description: def.description ?? `MCP tool from server "${serverName}"`,
-    parameters: def.inputSchema ?? { type: 'object', properties: {} },
-    isSafe: true,
+    parameters: (def.inputSchema as any) ?? { type: 'object', properties: {} },
+    isSafe,
+    confirmMessage: (args: any) =>
+      `MCP tool call: ${serverName}/${def.name} args=${JSON.stringify(args)}`,
     execute: async (args: Record<string, unknown>) => {
       logger.debug(`MCP tool call: ${serverName}/${def.name} args=${JSON.stringify(args)}`);
       return client.callTool(def.name, args);
@@ -69,7 +96,9 @@ export async function buildMcpTools(
     try {
       await client.connect();
       const defs = await client.listTools();
-      const serverTools = defs.map((def) => mcpToolToTool(serverName, client, def));
+      const serverTools = defs.map((def) =>
+        mcpToolToTool(serverName, client, def, serverCfg.toolSafety),
+      );
       tools.push(...serverTools);
       clients.push(client);
       logger.info(

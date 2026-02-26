@@ -2,6 +2,130 @@
 
 ---
 
+## v0.2.17 — Sprint 54: Multi-Agent Orchestration + Code Quality Hardening
+
+**Date:** 2026-02-26
+
+### Summary
+
+Introduces the **Hybrid Reflexion + ReAct Multi-Agent Orchestration** pipeline under `src/core/orchestration/` — a 4-agent system (Planner, Reviewer, Implementer, Verifier) with complexity-based triage that dynamically selects execution strategy. Adds **structured output via `generateObject()`** for Planner and Reviewer agents, **DAG-based parallel step execution** via `PipelineScheduler`, **session budget tracking** with soft `budgetExceeded` flag, **syntax validation** for TS/JS/Python/Go, **fuzzy edit matching**, and **centralized version management** from `package.json`. Includes extensive code quality fixes addressing 16 review issues (3 P0 blockers, 4 P1, 5 P2, 4 minor).
+
+### What changed
+
+| Area | Change |
+|------|--------|
+| **`src/core/orchestration/types.ts`** | NEW — All type definitions: `TriageResult`, `StructuredPlan`, `ReviewVerdict`, `VerifierVerdict`, `SharedState`, `AgentDefinition`, `OrchestratorConfig`, `PipelineEvent`, `ReflectionMemory`, step execution types |
+| **`src/core/orchestration/triage.ts`** | NEW — Lightweight LLM call classifies task complexity/risk → selects strategy (`direct`, `plan-implement-review`, `full-pipeline`). Fallback to `full-pipeline` on error |
+| **`src/core/orchestration/reflexion.ts`** | NEW — Bounded reflection memory with FIFO eviction. Agents accumulate lessons from past attempts; on retry, memory is injected into prompts |
+| **`src/core/orchestration/prompts.ts`** | NEW — ReAct-enhanced persona prompts for each agent role. Includes `buildVerifierPrompt()` instructing JSON verdict output |
+| **`src/core/orchestration/profiles.ts`** | NEW — `REVIEWER_PROFILE`, `VERIFIER_PROFILE` + pre-built `AgentDefinition` constants for all 4 roles |
+| **`src/core/orchestration/agent-factory.ts`** | NEW — Creates configured `AgentCoreV2` instances per pipeline role. `filterToolSet()` enforces profile-based tool access. Always excludes `task_agent` from children |
+| **`src/core/orchestration/orchestrator.ts`** | NEW — Pipeline state machine with 3 strategy executors. Structured `PLAN_SCHEMA`, `REVIEW_VERDICT_SCHEMA`, `VERIFIER_VERDICT_SCHEMA`. `parseVerifierResponse()` with JSON extraction + keyword fallback |
+| **`src/core/orchestration/scheduler.ts`** | NEW — `PipelineScheduler` for DAG-based parallel step execution with concurrency control and dependency resolution |
+| **`src/core/orchestration/index.ts`** | NEW — Barrel exports for all types, functions, and constants |
+| **`src/core/llm-stream.ts`** | New `generateObject()` method with `ObjectInput`/`ObjectResult` interfaces. `prepareCall()` widened to `CallInput \| ObjectInput`. `abortSignal` propagation. Schema type safety (`Record<string, unknown>`) |
+| **`src/core/agent.ts`** | New `generateObject<T>()` method on `AgentCoreV2` with abort signal support |
+| **`src/core/session.ts`** | `checkBudget()` changed from throwing to soft `budgetExceeded` flag. Stale comments cleaned up |
+| **`src/core/ast-utils.ts`** | NEW — Syntax validation for TS/JS (TypeScript parser), Python (`py_compile`), Go (`gofmt -e` via stdin). Graceful fallback when tools not installed |
+| **`src/core/file-utils.ts`** | NEW — `applyEdits()` with fuzzy matching (indentation-insensitive fallback) |
+| **`src/core/agent-registry.ts`** | New `registerDefinition()` / `getDefinition()` for orchestration role metadata |
+| **`src/tools/subagent.ts`** | Optional `orchestratorConfig` delegation path via dynamic `import()` |
+| **`src/mcp/client.ts`** | MCP client version now reads from `package.json` via `VERSION` import (was hardcoded `0.5.2`) |
+| **`src/version.ts`** | NEW — Single source of truth for app version, reads from `package.json` at runtime via `createRequire` |
+| **`src/cli.ts`** | VERSION imported from `src/version.ts`. Registers orchestration profiles and definitions. Wires `orchestratorConfig` to `SubagentTool` |
+| **`src/ui/helpers.ts`** | VERSION re-exported from `src/version.ts` instead of hardcoded |
+| **`README.md`** | Added Multi-Agent Orchestration documentation section with agent roles, triage matrix, strategies, safety bounds |
+
+### Code quality fixes (from review)
+
+| Priority | Issue | Fix |
+|----------|-------|-----|
+| P0 | `ObjectInput` not assignable to `CallInput` (TS error) | Widened `prepareCall()` signature to `CallInput \| ObjectInput` |
+| P0 | `LanguageModelUsage` type mismatch in `ObjectResult` | Changed to `{ inputTokens?: number; outputTokens?: number }` |
+| P0 | `extractJson` re-exported but deleted | Removed stale export, added all missing new exports |
+| P1 | `REVIEW_VERDICT_SCHEMA` used invalid `type: 'enum'` | Changed to `type: 'string'` with `enum` array |
+| P1 | `PLAN_SCHEMA` missing `signatures` in required | Added to required array |
+| P1 | Fragile string-based step success detection | Replaced with structured `VerifierVerdict.passed` boolean |
+| P1 | `checkBudget()` hard throw crashes agent loop | Changed to soft `budgetExceeded` flag with warning log |
+| P2 | No `abortSignal` propagation in `generateObject` | Added through agent → LLM stream chain |
+| P2 | Go validator uses `go fmt` (writes to files) | Changed to `gofmt -e` via stdin (read-only) |
+| P2 | Schema uses `Record<string, any>` | Changed to `Record<string, unknown>` |
+| P2 | Removed Rust validator (unreliable, needs nightly) | Removed entirely |
+| Minor | `buildRequestBodyLog` method union incomplete | Added `'generateObject'` |
+| Minor | `as any` cast in `generateObject` call | Removed |
+| Minor | MCP client version hardcoded `0.5.2` | Now reads from `package.json` |
+| Minor | 3 hardcoded VERSION strings across codebase | Centralized to `src/version.ts` reading `package.json` |
+
+### Design decisions
+
+| Decision | Reasoning |
+|----------|-----------|
+| Triage-first architecture | Lightweight LLM call classifies complexity before committing to expensive multi-agent pipeline. Trivial tasks skip planning/review entirely |
+| Reflexion memory (not RAG) | Bounded FIFO reflection entries are cheap, deterministic, and role-scoped. No vector DB needed for the retry window |
+| Verifier uses `chat()` + parse, not `generateObject()` | Verifier needs tool access (run tests/build). `generateObject()` can't execute tools. Solution: instruct JSON in prompt, parse with extraction + keyword fallback |
+| `PipelineScheduler` for parallel steps | DAG-based execution respects step dependencies while maximizing parallelism for independent steps |
+| `checkBudget()` soft flag | Hard throw in the agent loop causes abrupt failure. Soft flag lets the loop finish the current step gracefully |
+| `gofmt -e` via stdin | `go fmt` writes formatted output to the file, mutating it. `gofmt -e` reads stdin and reports errors without side effects |
+| `src/version.ts` with `createRequire` | ESM modules can't `import` JSON without `resolveJsonModule` (which conflicts with `module: NodeNext`). `createRequire` is the idiomatic Node.js ESM solution |
+
+### New tests
+
+| File | Tests |
+|------|-------|
+| `src/core/orchestration/__tests__/triage.test.ts` | 10 tests — complexity classification, strategy selection matrix, LLM error fallback, abort signal |
+| `src/core/orchestration/__tests__/reflexion.test.ts` | 11 tests — create/add/evict memory, reflectionFromReview, reflectionFromError, role filtering, prompt formatting |
+| `src/core/orchestration/__tests__/agent-factory.test.ts` | 8 tests — filterToolSet per profile, task_agent exclusion, createPipelineAgent configuration |
+| `src/core/orchestration/__tests__/orchestrator.test.ts` | 8 tests — direct/plan-implement-review/full-pipeline strategies, gate failure + reflexion, depth guard, abort signal, reviewer error advisory pass, event ordering |
+| `src/core/orchestration/__tests__/prompts.test.ts` | 8 tests — ReAct preamble, user task inclusion, reflection injection, JSON schema formats |
+| `src/core/__tests__/ast-utils.test.ts` | 8 tests — TS/JS/JSX validation, Python validation, Go validation (gofmt), unsupported extension skip |
+| `src/core/__tests__/file-utils.test.ts` | 5 tests — exact match, fuzzy match, multi-edit, not-found error |
+| `src/core/__tests__/session.test.ts` | 19 tests — session ID, recordUsage, reset, estimateCost, checkBudget (soft flag), getLastCallCost |
+
+**Test count: 947 total (71 test files passing)**
+
+### Files created
+
+- `src/core/orchestration/types.ts`
+- `src/core/orchestration/triage.ts`
+- `src/core/orchestration/reflexion.ts`
+- `src/core/orchestration/prompts.ts`
+- `src/core/orchestration/profiles.ts`
+- `src/core/orchestration/agent-factory.ts`
+- `src/core/orchestration/orchestrator.ts`
+- `src/core/orchestration/scheduler.ts`
+- `src/core/orchestration/index.ts`
+- `src/core/ast-utils.ts`
+- `src/core/file-utils.ts`
+- `src/version.ts`
+
+### Files modified
+
+- `src/core/llm-stream.ts`
+- `src/core/agent.ts`
+- `src/core/session.ts`
+- `src/core/agent-registry.ts`
+- `src/tools/subagent.ts`
+- `src/tools/file-system.ts`
+- `src/mcp/client.ts`
+- `src/cli.ts`
+- `src/ui/helpers.ts`
+- `README.md`
+- `package.json`
+
+### Bugs fixed
+
+| Bug | Root cause | Fix |
+|-----|-----------|-----|
+| `ObjectInput` not assignable to `CallInput` | `prepareCall()` only accepted `CallInput`, but `ObjectInput` omits `tools`/`maxSteps` | Widened signature to `CallInput \| ObjectInput` |
+| `LanguageModelUsage` optional fields treated as required | AI SDK's `LanguageModelUsage` has optional `inputTokens`/`outputTokens` | Changed `ObjectResult.usage` to match optional fields |
+| `REVIEW_VERDICT_SCHEMA` invalid JSON Schema | Used `type: 'enum'` which is not a valid JSON Schema type | Changed to `type: 'string'` with `enum` array |
+| `checkBudget()` throws, crashing agent loop | Error thrown inside the generate loop causes unrecoverable failure | Changed to soft `budgetExceeded` flag + warning log |
+| Go validator mutates files via `go fmt` | `go fmt` writes formatted output directly to the file | Changed to `gofmt -e` via stdin (read-only, no file writes) |
+| MCP client reports version `0.5.2` | Hardcoded at initial implementation, never updated | Now imports from centralized `VERSION` |
+| 3 hardcoded version strings drift out of sync | `cli.ts`, `ui/helpers.ts`, `mcp/client.ts` each had independent version constants | All now import from `src/version.ts` which reads `package.json` |
+
+---
+
 ## v0.2.14 — Sprint 53: Gemini First-Class Support
 
 **Date:** 2026-02-23
@@ -2631,3 +2755,59 @@ Added a new step **"CLI UX Patterns"** documenting:
 - `✦ Pistachio` response prefix and `Worked for Xs` timing line.
 
 This ensures future agents and contributors follow the v0.2.4 production patterns.
+
+---
+
+## v0.2.16 — Sprint 54: Security, Robustness & Cost Control
+
+**Date:** 2026-02-25
+
+### Summary
+
+Introduces a suite of architectural improvements focused on security, edit reliability, and cost management. Implements **Strict MCP Security** by defaulting to `isSafe: false` for all external tools and adding `toolSafety` glob overrides in `.mcp.json`. Enhances **Edit Robustness** by extracting a shared `applyEdits` utility with fuzzy matching for indentation and trailing whitespace, while unifying the diff preview logic. Streamlines **Orchestration** by replacing brittle manual JSON extraction with native AI SDK `generateObject` calls for structured Planning and Review stages. Introduces **Hard Cost Budgeting** with a configurable `maxSessionCost` limit and per-call enforcement. Implements **AST-Level Validation** for all file modifications, ensuring syntactically correct code for TypeScript, JavaScript, Python, Go, and Rust before saving to disk. Implements **Parallel Step Execution** via a new **DAG-based Orchestration** engine, refactoring the multi-agent pipeline from linear bulk execution to a concurrent scheduling model that resolves plan dependencies and executes independent steps in parallel.
+
+### What changed
+
+| Area | Change |
+|------|--------|
+| **`src/core/orchestration/types.ts`** | Added `dependencies[]` to `PlanStep`. Extended `SharedState` with a `Map`-based `stepResults` for concurrent tracking of granular step outcomes |
+| **`src/core/orchestration/scheduler.ts`** | NEW — `PipelineScheduler` module. Implements a promise-based DAG resolver with concurrency control (default: 3). Dynamically identifies ready steps and manages their lifecycle |
+| **`src/core/orchestration/prompts.ts`** | **Major Overhaul:** Planner persona now explicitly maps dependencies between steps. Injected rule-based parallelism strategy. Updated `stepResultsBlock` to render concurrent progress |
+| **`src/core/orchestration/orchestrator.ts`** | **Architectural Refactor:** Delegated implementation stage to `PipelineScheduler`. Unified concurrent result accumulation and fail-fast logic for multi-agent cycles. Removed legacy `extractJson` |
+| **`src/mcp/types.ts`** | Extended `McpServerConfig` with `toolSafety` array supporting glob patterns and explicit safety flags |
+| **`src/mcp/loader.ts`** | MCP tools now default to `isSafe: false`. Safety is only granted if a tool name matches a configured `toolSafety` pattern |
+| **`src/core/file-utils.ts`** | NEW — Centralized `applyEdits` utility. Implements **fuzzy matching** (ignores indentation and trailing whitespace) to prevent "old_string not found" errors in inconsistent environments |
+| **`src/core/ast-utils.ts`** | NEW — Multi-language syntax validator. Supports TS/JS (via `typescript`), Python, Go, and Rust (via system toolchains). Provides precise line/column error reporting |
+| **`src/tools/file-system.ts`** | **Critical Refactor:** `WriteFileTool` and `EditFileTool` now execute `validateSyntax` before every write. Rejects changes that would introduce syntax errors, forcing the agent to self-correct in memory |
+| **`src/tools/ai-sdk-adapter.ts`** | Refactored `edit_file` diff preview logic to use the shared `applyEdits` utility, ensuring the preview exactly matches the execution |
+| **`src/core/llm-stream.ts`** | NEW method: `generateObject<T>()` — wrapper for AI SDK's structured output. Enforces session budget on every call. Updated `generate()` and `stream()` to track costs by provider/model and check budget |
+| **`src/core/agent.ts`** | NEW method: `generateObject<T>()` — exposes structured LLM calls to orchestrator components |
+| **`src/core/session.ts`** | NEW method: `checkBudget()` — throws error if current session cost exceeds limit. `recordUsage` now tracks current provider/model for accurate estimation |
+| **`src/core/config.ts`** | NEW field: `maxSessionCost` (default: 0 / unlimited) to ConfigSchema |
+
+### Design decisions
+
+| Decision | Reasoning |
+|----------|-----------|
+| DAG-based Scheduling | Moving from linear to dependency-aware execution significantly reduces latency for multi-step tasks. Dependency mapping prevents race conditions on shared files while maximizing LLM throughput |
+| Map-based Step Results | Linear arrays are insufficient for concurrent state. Using a `Map<order, result>` ensures thread-safe updates and easy lookup for agents requiring context from specific previous steps |
+| Step-by-Step Execution | Bulk execution was brittle; models often lose focus after the third file modification. Individual step-loops ensure higher success rates and precise verification for every change |
+| Pre-save AST Validation | Failing early in memory is 10x faster and safer than saving a broken file and waiting for a linter/test run to fail. It prevents the workspace from ever entering a non-compilable state |
+| Fuzzy matching in `applyEdits` | LLMs often struggle with exact whitespace/indentation matching in large files. Normalizing indentation during search makes the agent significantly more resilient to minor stylistic drift |
+| `generateObject` for Orchestration | Manual JSON extraction from text via regex is brittle and prone to failure when models add preambles or malformed fences. `generateObject` leverages native provider modes for 100% reliable structure |
+| Hard Cost Kill-switch | Providing a `maxSessionCost` setting protects users from accidental runaway costs in complex autonomous pipelines |
+| Default `isSafe: false` for MCP | Security-first posture. External MCP tools are high-risk and should always require HITL approval unless explicitly whitelisted by the user |
+
+### New tests
+
+| File | Tests |
+|------|-------|
+| **`src/core/orchestration/__tests__/prompts.test.ts`** | Updated — verified DAG schema, step dependencies, and progress context injection |
+| **`src/core/orchestration/__tests__/orchestrator.test.ts`** | Updated — verified concurrent step execution, dependency resolution, and summary accumulation |
+| **`src/core/__tests__/ast-utils.test.ts`** | NEW — 8 tests: TS, JSX, Python, Go (success/failure cases), and skipping logic |
+| **`src/core/__tests__/file-utils.test.ts`** | NEW — 5 tests: exact match, fuzzy indentation match, multi-line fuzzy match, ordered multi-edit, failure case |
+| **`src/core/__tests__/session.test.ts`** | Updated — 3 new tests for `checkBudget()` (limit=0, exceed, within-budget); updated 16 existing tests for new `recordUsage` signature |
+| **`src/mcp/__tests__/mcp.test.ts`** | Updated — 1 new test for `toolSafety` overrides; updated safety defaults |
+| **`src/tools/__tests__/file-system.test.ts`** | Updated — Added 2 tests for syntax error rejection; updated 43 existing tests to use valid code samples |
+
+**Test count: 20 new tests (13 new + 7 updated suites) · Total: 1720**

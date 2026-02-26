@@ -121,8 +121,14 @@ describe('file-system path validation', () => {
     it('writes a file inside the workspace', async () => {
       (fs.mkdir as any).mockResolvedValue(undefined);
       (fs.writeFile as any).mockResolvedValue(undefined);
-      expect(await tool.execute({ path: 'output.txt', content: 'hello' })).toContain(
+      expect(await tool.execute({ path: 'output.ts', content: 'export const a = 1;' })).toContain(
         'Successfully wrote',
+      );
+    });
+
+    it('rejects invalid syntax', async () => {
+      await expect(tool.execute({ path: 'test.ts', content: 'const a =' })).rejects.toThrow(
+        'Syntax validation failed',
       );
     });
 
@@ -271,31 +277,42 @@ describe('file-system path validation', () => {
     const tool = new EditFileTool();
 
     it('applies a single edit correctly', async () => {
-      (fs.readFile as any).mockResolvedValue('hello world\n');
+      (fs.readFile as any).mockResolvedValue('export const a = 1;\n');
       (fs.mkdir as any).mockResolvedValue(undefined);
       (fs.writeFile as any).mockResolvedValue(undefined);
       const result = await tool.execute({
         path: 'src/a.ts',
-        edits: [{ old_string: 'hello', new_string: 'goodbye' }],
+        edits: [{ old_string: '1', new_string: '2' }],
       });
       expect(result).toContain('Applied 1 edit');
       const written = (fs.writeFile as any).mock.calls[0][1];
-      expect(written).toBe('goodbye world\n');
+      expect(written).toBe('export const a = 2;\n');
     });
 
     it('applies multiple edits in order (each sees result of previous)', async () => {
-      (fs.readFile as any).mockResolvedValue('foo bar baz\n');
+      (fs.readFile as any).mockResolvedValue('export const x = { a: 1, b: 2 };\n');
       (fs.mkdir as any).mockResolvedValue(undefined);
       (fs.writeFile as any).mockResolvedValue(undefined);
       await tool.execute({
         path: 'src/a.ts',
         edits: [
-          { old_string: 'foo', new_string: 'qux' },
-          { old_string: 'bar', new_string: 'quux' },
+          { old_string: '1', new_string: '10' },
+          { old_string: '2', new_string: '20' },
         ],
       });
       const written = (fs.writeFile as any).mock.calls[0][1];
-      expect(written).toBe('qux quux baz\n');
+      expect(written).toBe('export const x = { a: 10, b: 20 };\n');
+    });
+
+    it('rejects changes that introduce syntax errors', async () => {
+      (fs.readFile as any).mockResolvedValue('export const a = 1;\n');
+      await expect(
+        tool.execute({
+          path: 'src/a.ts',
+          edits: [{ old_string: '1', new_string: '1 {' }], // Invalid syntax
+        }),
+      ).rejects.toThrow('Syntax validation failed');
+      expect(fs.writeFile).not.toHaveBeenCalled();
     });
 
     it('fails fast when old_string not found — file is NOT written', async () => {

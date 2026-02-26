@@ -17,7 +17,15 @@
  *   - Tool registration / HITL / snapshots      → ai-sdk-adapter
  */
 import type { LanguageModel, ModelMessage, ToolSet } from 'ai';
-import { generateText, jsonSchema, stepCountIs, streamText, tool, wrapLanguageModel } from 'ai';
+import {
+  generateObject,
+  generateText,
+  jsonSchema,
+  stepCountIs,
+  streamText,
+  tool,
+  wrapLanguageModel,
+} from 'ai';
 import { logger } from './logger.js';
 import { ProviderTransform } from '../providers/transform.js';
 import type { LLMHooks } from '../hooks/llm-hooks.js';
@@ -32,8 +40,8 @@ interface CallInput {
   model: LanguageModel;
   system: string;
   messages: ModelMessage[];
-  tools: ToolSet;
-  maxSteps: number;
+  tools?: ToolSet;
+  maxSteps?: number;
   /** Turn number, used only for structured log messages. */
   turn: number;
   /**
@@ -66,6 +74,22 @@ export interface StreamMeta {
 /** Return value of LLMStream.generate(). */
 export interface GenerateResult extends StreamMeta {
   text: string;
+}
+
+/** Inputs for generateObject calls. */
+export interface ObjectInput extends Omit<CallInput, 'tools' | 'maxSteps' | 'onMaxStepsReached'> {
+  schema: Record<string, unknown>;
+  schemaName?: string;
+  schemaDescription?: string;
+  /** Optional abort signal for cancellation. */
+  abortSignal?: AbortSignal;
+}
+
+/** Return value of LLMStream.generateObject(). */
+export interface ObjectResult<T> {
+  object: T;
+  finishReason: string;
+  usage?: { inputTokens?: number; outputTokens?: number };
 }
 
 /** Additional inputs accepted only by stream(). */
@@ -218,7 +242,7 @@ function extractRequestUrl(model: LanguageModel): string {
  * Messages content is truncated to avoid bloating logs while still being useful for debugging.
  */
 function buildRequestBodyLog(params: {
-  method: 'generateText' | 'streamText';
+  method: 'generateText' | 'streamText' | 'generateObject';
   requestUrl: string;
   providerId: string;
   modelId: string;
@@ -395,7 +419,7 @@ function makeStepHandler(turn: number) {
  *   3. LLMHooks.runSystem  — system prompt hook chain (Sprint 23)
  *   4. ConfigPipeline      — resolve temperature/topP options (Sprint 24)
  */
-async function prepareCall(input: CallInput) {
+async function prepareCall(input: CallInput | ObjectInput) {
   const { providerId, rawProviderId, modelId } = await resolveCallContext(input.model);
 
   // Sprint 22: Wrap model with provider-specific middleware (e.g. Anthropic caching)
@@ -444,6 +468,63 @@ async function prepareCall(input: CallInput) {
 
 export const LLMStream = {
   /**
+   * Structured LLM call via generateObject().
+   * Returns a typed object matching the provided JSON schema.
+   */
+  async generateObject<T>(input: ObjectInput): Promise<ObjectResult<T>> {
+    const { model, system, llmOptions, providerId, modelId, providerOptions, requestUrl } =
+      await prepareCall(input);
+
+    logger.debug(
+      `[Turn ${input.turn}] LLMStream.generateObject — provider: ${providerId}, model: ${modelId}`,
+    );
+
+    const requestBodyLog = buildRequestBodyLog({
+      method: 'generateObject',
+      requestUrl,
+      providerId,
+      modelId,
+      system,
+      messages: input.messages,
+      tools: {},
+      maxSteps: 0,
+      turn: input.turn,
+      llmOptions,
+      providerOptions,
+    });
+    logger.info(`[Turn ${input.turn}] LLM API request: ${JSON.stringify(requestBodyLog, null, 2)}`);
+
+    const result = await withRetry(() =>
+      generateObject({
+        model: model as any,
+        system,
+        messages: input.messages,
+        schema: jsonSchema(input.schema as any),
+        schemaName: input.schemaName,
+        schemaDescription: input.schemaDescription,
+        ...(input.abortSignal && { abortSignal: input.abortSignal }),
+        ...(llmOptions.temperature !== undefined && { temperature: llmOptions.temperature }),
+        ...(llmOptions.topP !== undefined && { topP: llmOptions.topP }),
+        ...(llmOptions.topK !== undefined && { topK: llmOptions.topK }),
+        ...(llmOptions.maxOutputTokens !== undefined && {
+          maxOutputTokens: llmOptions.maxOutputTokens,
+        }),
+        ...(providerOptions && { providerOptions }),
+      }),
+    );
+
+    const usage = result.usage;
+    session.recordUsage(usage?.inputTokens ?? 0, usage?.outputTokens ?? 0, providerId, modelId);
+    session.checkBudget();
+
+    return {
+      object: result.object as T,
+      finishReason: result.finishReason,
+      usage: usage,
+    };
+  },
+
+  /**
    * Blocking LLM call via generateText().
    *
    * Use for: compact/summarise flows, tests, any scenario where streaming
@@ -455,7 +536,7 @@ export const LLMStream = {
 
     // LiteLLM proxy compat: inject _noop when proxy detected, no tools registered,
     // but prior tool history exists — otherwise the proxy rejects the request.
-    let resolvedTools = input.tools;
+    let resolvedTools = input.tools ?? {};
     if (
       isLiteLLMProxy(providerId) &&
       Object.keys(resolvedTools).length === 0 &&
@@ -472,6 +553,8 @@ export const LLMStream = {
       logger.debug(`[Turn ${input.turn}] LiteLLM proxy detected — injected _noop tool`);
     }
 
+    const maxSteps = input.maxSteps ?? 1;
+
     logger.debug(
       `[Turn ${input.turn}] LLMStream.generate — provider: ${providerId}, model: ${modelId}, messages: ${input.messages.length}`,
     );
@@ -485,7 +568,7 @@ export const LLMStream = {
       system,
       messages: input.messages,
       tools: resolvedTools,
-      maxSteps: input.maxSteps,
+      maxSteps,
       turn: input.turn,
       llmOptions,
       providerOptions,
@@ -500,7 +583,7 @@ export const LLMStream = {
         system,
         messages: input.messages,
         tools: resolvedTools,
-        stopWhen: stepCountIs(input.maxSteps),
+        stopWhen: stepCountIs(maxSteps),
         onStepFinish,
         experimental_repairToolCall: makeRepairFn(resolvedTools) as any,
         ...(llmOptions.temperature !== undefined && { temperature: llmOptions.temperature }),
@@ -518,7 +601,8 @@ export const LLMStream = {
 
     // Sprint 28: Record token usage for session cost tracking
     const usage = result.usage;
-    session.recordUsage(usage?.inputTokens ?? 0, usage?.outputTokens ?? 0);
+    session.recordUsage(usage?.inputTokens ?? 0, usage?.outputTokens ?? 0, providerId, modelId);
+    session.checkBudget();
 
     logger.info(
       `[Turn ${input.turn}] LLMStream.generate done — finishReason: ${result.finishReason}, steps: ${stepCount}, responseLen: ${result.text?.length ?? 0}, tokens: ${usage?.inputTokens ?? 0}in/${usage?.outputTokens ?? 0}out`,
@@ -550,12 +634,12 @@ export const LLMStream = {
     // - loopDetected = 3+ consecutive identical tool calls
     const stoppedMidProgress =
       result.finishReason === 'length' ||
-      (result.finishReason === 'tool-calls' && stepCount >= input.maxSteps) ||
+      (result.finishReason === 'tool-calls' && stepCount >= maxSteps) ||
       loopDetected;
 
     if (stoppedMidProgress) {
       logger.warn(
-        `[Turn ${input.turn}] Max steps reached — finishReason: ${result.finishReason}, steps: ${stepCount}/${input.maxSteps}, loopDetected: ${loopDetected}`,
+        `[Turn ${input.turn}] Max steps reached — finishReason: ${result.finishReason}, steps: ${stepCount}/${maxSteps}, loopDetected: ${loopDetected}`,
       );
       input.onMaxStepsReached?.();
     }
@@ -582,7 +666,7 @@ export const LLMStream = {
       await prepareCall(input);
 
     // LiteLLM proxy compat: same as generate() — inject _noop when needed.
-    let resolvedTools = input.tools;
+    let resolvedTools = input.tools ?? {};
     if (
       isLiteLLMProxy(providerId) &&
       Object.keys(resolvedTools).length === 0 &&
@@ -599,6 +683,8 @@ export const LLMStream = {
       logger.debug(`[Turn ${input.turn}] LiteLLM proxy detected — injected _noop tool`);
     }
 
+    const maxSteps = input.maxSteps ?? 1;
+
     logger.debug(
       `[Turn ${input.turn}] LLMStream.stream — provider: ${providerId}, model: ${modelId}, messages: ${input.messages.length}`,
     );
@@ -612,7 +698,7 @@ export const LLMStream = {
       system,
       messages: input.messages,
       tools: resolvedTools,
-      maxSteps: input.maxSteps,
+      maxSteps,
       turn: input.turn,
       llmOptions,
       providerOptions,
@@ -626,7 +712,7 @@ export const LLMStream = {
       system,
       messages: input.messages,
       tools: resolvedTools,
-      stopWhen: stepCountIs(input.maxSteps),
+      stopWhen: stepCountIs(maxSteps),
       onStepFinish,
       experimental_repairToolCall: makeRepairFn(resolvedTools) as any,
       ...(llmOptions.temperature !== undefined && { temperature: llmOptions.temperature }),
@@ -658,7 +744,13 @@ export const LLMStream = {
     const stepCount = getStepCount();
 
     // Sprint 28: Record token usage for session cost tracking
-    session.recordUsage(streamUsage?.inputTokens ?? 0, streamUsage?.outputTokens ?? 0);
+    session.recordUsage(
+      streamUsage?.inputTokens ?? 0,
+      streamUsage?.outputTokens ?? 0,
+      providerId,
+      modelId,
+    );
+    session.checkBudget();
 
     logger.info(
       `[Turn ${input.turn}] LLMStream.stream done — finishReason: ${finishReason}, steps: ${stepCount}, tokens: ${streamUsage?.inputTokens ?? 0}in/${streamUsage?.outputTokens ?? 0}out`,
@@ -666,12 +758,12 @@ export const LLMStream = {
 
     const stoppedMidProgress =
       finishReason === 'length' ||
-      (finishReason === 'tool-calls' && stepCount >= input.maxSteps) ||
+      (finishReason === 'tool-calls' && stepCount >= maxSteps) ||
       loopDetected;
 
     if (stoppedMidProgress) {
       logger.warn(
-        `[Turn ${input.turn}] Max steps reached — finishReason: ${finishReason}, steps: ${stepCount}/${input.maxSteps}, loopDetected: ${loopDetected}`,
+        `[Turn ${input.turn}] Max steps reached — finishReason: ${finishReason}, steps: ${stepCount}/${maxSteps}, loopDetected: ${loopDetected}`,
       );
       input.onMaxStepsReached?.();
     }

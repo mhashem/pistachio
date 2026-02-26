@@ -60,7 +60,24 @@ describe('mcpToolToTool', () => {
     const tool = mcpToolToTool('myserver', mockClient, def);
     expect(tool.name).toBe('mcp__myserver__read_file');
     expect(tool.description).toBe('Read a file');
+    expect(tool.isSafe).toBe(false); // Default is now false
+  });
+
+  it('honors toolSafety overrides in config', () => {
+    const mockClient = { callTool: vi.fn() } as unknown as McpClient;
+    const def: McpToolDefinition = {
+      name: 'read_file',
+      description: 'Read a file',
+      inputSchema: { type: 'object', properties: { path: { type: 'string' } } },
+    };
+
+    const tool = mcpToolToTool('myserver', mockClient, def, [{ pattern: 'read_*', isSafe: true }]);
     expect(tool.isSafe).toBe(true);
+
+    const unsafeTool = mcpToolToTool('myserver', mockClient, { ...def, name: 'write_file' }, [
+      { pattern: 'read_*', isSafe: true },
+    ]);
+    expect(unsafeTool.isSafe).toBe(false);
   });
 
   it('tool.execute() delegates to client.callTool() with original name', async () => {
