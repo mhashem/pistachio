@@ -1,6 +1,8 @@
 import * as fs from 'fs/promises';
 import * as path from 'path';
 import { Tool } from '../types/tools.js';
+import { applyEdits } from '../core/file-utils.js';
+import { validateSyntax } from '../core/ast-utils.js';
 
 /**
  * Paths (relative to workspace root) the agent must never read, write, or list.
@@ -125,6 +127,13 @@ export class WriteFileTool implements Tool {
 
   async execute({ path: filePath, content }: { path: string; content: string }): Promise<string> {
     const validatedPath = validatePath(filePath);
+
+    // Syntax validation before write
+    const validation = await validateSyntax(filePath, content);
+    if (!validation.valid) {
+      throw new Error(`Syntax validation failed for "${filePath}":\n${validation.error}`);
+    }
+
     await fs.mkdir(path.dirname(validatedPath), { recursive: true });
     await fs.writeFile(validatedPath, content, 'utf-8');
     return `Successfully wrote to ${filePath}`;
@@ -321,22 +330,20 @@ export class EditFileTool implements Tool {
     edits: Array<{ old_string: string; new_string: string }>;
   }): Promise<string> {
     const validatedPath = validatePath(filePath);
-    let content = await fs.readFile(validatedPath, 'utf-8');
+    const content = await fs.readFile(validatedPath, 'utf-8');
 
-    // Apply edits sequentially; fail-fast on first mismatch (before writing)
-    for (let i = 0; i < edits.length; i++) {
-      const { old_string, new_string } = edits[i];
-      if (!content.includes(old_string)) {
-        throw new Error(
-          `Edit ${i + 1}/${edits.length}: old_string not found in "${filePath}".\n` +
-            `Expected:\n${old_string.slice(0, 200)}`,
-        );
-      }
-      content = content.replace(old_string, new_string);
+    const updated = applyEdits(content, edits, filePath);
+
+    // Syntax validation before write
+    const validation = await validateSyntax(filePath, updated);
+    if (!validation.valid) {
+      throw new Error(
+        `Syntax validation failed for "${filePath}" after applying edits:\n${validation.error}`,
+      );
     }
 
     await fs.mkdir(path.dirname(validatedPath), { recursive: true });
-    await fs.writeFile(validatedPath, content, 'utf-8');
+    await fs.writeFile(validatedPath, updated, 'utf-8');
     return `Applied ${edits.length} edit(s) to "${filePath}"`;
   }
 }

@@ -18,6 +18,7 @@ function makeState(overrides?: Partial<SharedState>): SharedState {
       strategy: 'full-pipeline',
     },
     reflections: createReflectionMemory(),
+    stepResults: new Map(),
     reasoningTraces: new Map([
       ['planner', []],
       ['reviewer', []],
@@ -83,6 +84,7 @@ describe('buildPlanReviewPrompt', () => {
             description: 'Install JWT lib',
             files: ['package.json'],
             outcome: 'JWT available',
+            dependencies: [],
           },
         ],
         newFiles: ['src/auth.ts'],
@@ -123,6 +125,7 @@ describe('buildImplementerPrompt', () => {
             description: 'Create middleware',
             files: ['src/auth.ts'],
             outcome: 'Auth works',
+            dependencies: [],
           },
         ],
         newFiles: ['src/auth.ts'],
@@ -132,7 +135,7 @@ describe('buildImplementerPrompt', () => {
       },
     });
 
-    const prompt = buildImplementerPrompt(state, 1);
+    const prompt = buildImplementerPrompt(state, state.plan!.steps[0], 1);
     expect(prompt).toContain('Implementer Agent');
     expect(prompt).toContain('Add auth');
     expect(prompt).toContain('Create middleware');

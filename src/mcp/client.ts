@@ -13,6 +13,7 @@
  */
 
 import { spawn, type ChildProcess } from 'child_process';
+import { VERSION } from '../version.js';
 import { logger } from '../core/logger.js';
 import type {
   JsonRpcRequest,
@@ -72,7 +73,7 @@ export class McpClient {
     const params: McpInitializeParams = {
       protocolVersion: MCP_PROTOCOL_VERSION,
       capabilities: {},
-      clientInfo: { name: 'pistachio', version: '0.5.2' },
+      clientInfo: { name: 'pistachio', version: VERSION },
     };
     await this.sendRequest('initialize', params);
 

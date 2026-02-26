@@ -41,6 +41,80 @@ import {
   VERIFIER_DEFINITION,
 } from './profiles.js';
 import { logger } from '../logger.js';
+import { PipelineScheduler } from './scheduler.js';
+
+// ── Schemas ──────────────────────────────────────────────────────────────────
+
+const PLAN_SCHEMA = {
+  type: 'object',
+  properties: {
+    summary: { type: 'string' },
+    steps: {
+      type: 'array',
+      items: {
+        type: 'object',
+        properties: {
+          order: { type: 'number' },
+          description: { type: 'string' },
+          files: { type: 'array', items: { type: 'string' } },
+          outcome: { type: 'string' },
+          dependencies: {
+            type: 'array',
+            items: { type: 'number' },
+            description: 'Orders of steps that must finish before this one starts',
+          },
+        },
+        required: ['order', 'description', 'files', 'outcome', 'dependencies'],
+      },
+    },
+    newFiles: { type: 'array', items: { type: 'string' } },
+    modifiedFiles: { type: 'array', items: { type: 'string' } },
+    acceptanceCriteria: { type: 'array', items: { type: 'string' } },
+    signatures: { type: 'array', items: { type: 'string' } },
+  },
+  required: ['summary', 'steps', 'newFiles', 'modifiedFiles', 'acceptanceCriteria', 'signatures'],
+};
+
+const REVIEW_VERDICT_SCHEMA = {
+  type: 'object',
+  properties: {
+    approved: { type: 'boolean' },
+    requiresReplan: { type: 'boolean' },
+    issues: {
+      type: 'array',
+      items: {
+        type: 'object',
+        properties: {
+          severity: { type: 'string', enum: ['blocker', 'warning'] },
+          description: { type: 'string' },
+          location: { type: 'string' },
+          suggestion: { type: 'string' },
+        },
+        required: ['severity', 'description'],
+      },
+    },
+    suggestions: { type: 'array', items: { type: 'string' } },
+    summary: { type: 'string' },
+  },
+  required: ['approved', 'issues', 'suggestions', 'summary'],
+};
+
+const VERIFIER_VERDICT_SCHEMA = {
+  type: 'object',
+  properties: {
+    passed: {
+      type: 'boolean',
+      description: 'Whether the verification passed (true) or failed (false)',
+    },
+    command: { type: 'string', description: 'The exact command that was run to verify' },
+    output: {
+      type: 'string',
+      description: 'The relevant output or error message from the command',
+    },
+    summary: { type: 'string', description: 'One-line summary of the verification result' },
+  },
+  required: ['passed', 'command', 'summary'],
+};
 
 // ── Depth Guard ──────────────────────────────────────────────────────────────
 
@@ -69,33 +143,6 @@ function emit(
   onEvent?.({ type, timestamp: Date.now(), ...data });
 }
 
-// ── JSON Extraction Helper ───────────────────────────────────────────────────
-
-export function extractJson<T>(text: string): T | null {
-  // Try code-fenced JSON first
-  const fenceMatch = text.match(/```(?:json)?\s*\n?([\s\S]*?)\n?```/);
-  if (fenceMatch) {
-    try {
-      return JSON.parse(fenceMatch[1].trim()) as T;
-    } catch {
-      // Fall through
-    }
-  }
-
-  // Try raw JSON object extraction
-  const braceStart = text.indexOf('{');
-  const braceEnd = text.lastIndexOf('}');
-  if (braceStart !== -1 && braceEnd > braceStart) {
-    try {
-      return JSON.parse(text.slice(braceStart, braceEnd + 1)) as T;
-    } catch {
-      // Fall through
-    }
-  }
-
-  return null;
-}
-
 // ── Stage Runners ────────────────────────────────────────────────────────────
 
 async function runPlanner(
@@ -115,16 +162,18 @@ async function runPlanner(
     const prompt = buildPlannerPrompt(state, iteration);
 
     try {
-      const response = await agent.chat(prompt);
-      state.reasoningTraces.get('planner')?.push(response);
+      const plan = await agent.generateObject<StructuredPlan>(prompt, PLAN_SCHEMA, {
+        schemaName: 'StructuredPlan',
+        schemaDescription: 'A detailed execution plan for a coding task',
+      });
 
-      const plan = extractJson<StructuredPlan>(response);
       if (plan && plan.steps && plan.steps.length > 0) {
+        state.reasoningTraces.get('planner')?.push(JSON.stringify(plan, null, 2));
         emit(onEvent, 'agent-complete', { agentRole: 'planner', iteration });
         return plan;
       }
 
-      logger.warn(`Planner iteration ${iteration}: failed to extract valid plan JSON`);
+      logger.warn(`Planner iteration ${iteration}: failed to produce valid plan object`);
       addReflection(
         state.reflections,
         reflectionFromError('planner', iteration, 'Failed to produce valid JSON plan output'),
@@ -162,17 +211,19 @@ async function runReviewer(
   const prompt = gate === 'plan' ? buildPlanReviewPrompt(state) : buildCodeReviewPrompt(state);
 
   try {
-    const response = await agent.chat(prompt);
-    state.reasoningTraces.get('reviewer')?.push(response);
+    const verdict = await agent.generateObject<ReviewVerdict>(prompt, REVIEW_VERDICT_SCHEMA, {
+      schemaName: 'ReviewVerdict',
+      schemaDescription: `A review of the ${gate} for a coding task`,
+    });
 
-    const verdict = extractJson<ReviewVerdict>(response);
     if (verdict && typeof verdict.approved === 'boolean') {
+      state.reasoningTraces.get('reviewer')?.push(JSON.stringify(verdict, null, 2));
       emit(onEvent, 'agent-complete', { agentRole: 'reviewer' });
       return verdict;
     }
 
-    // Parse failure → advisory pass
-    logger.warn(`Reviewer (${gate}): failed to extract verdict JSON — advisory pass`);
+    // Advisory pass if object structure is wrong (unlikely with generateObject)
+    logger.warn(`Reviewer (${gate}): failed to produce valid verdict object — advisory pass`);
     emit(onEvent, 'agent-complete', { agentRole: 'reviewer' });
     return {
       approved: true,
@@ -196,6 +247,7 @@ async function runReviewer(
 async function runImplementer(
   config: OrchestratorConfig,
   state: SharedState,
+  step: import('./types.js').PlanStep,
   onEvent?: PipelineEventHandler,
 ): Promise<string> {
   const maxAttempts = IMPLEMENTER_DEFINITION.maxRetries + 1;
@@ -205,9 +257,9 @@ async function runImplementer(
 
     emit(onEvent, 'agent-start', { agentRole: 'implementer', iteration });
 
-    const suffix = `${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+    const suffix = `${step.order}-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
     const agent = createPipelineAgent(IMPLEMENTER_DEFINITION, config, suffix);
-    const prompt = buildImplementerPrompt(state, iteration);
+    const prompt = buildImplementerPrompt(state, step, iteration);
 
     try {
       const response = await agent.chat(prompt);
@@ -228,11 +280,72 @@ async function runImplementer(
   return 'Error: Implementer failed after all retry attempts.';
 }
 
+/**
+ * Extracts a VerifierVerdict from a verifier's chat response.
+ * Tries JSON parsing first, then falls back to keyword analysis.
+ */
+function parseVerifierResponse(response: string): import('./types.js').VerifierVerdict {
+  // Try code-fenced JSON first
+  const fenceMatch = response.match(/```(?:json)?\s*\n?([\s\S]*?)\n?```/);
+  if (fenceMatch) {
+    try {
+      const parsed = JSON.parse(fenceMatch[1].trim());
+      if (typeof parsed.passed === 'boolean') return parsed;
+    } catch {
+      /* fall through */
+    }
+  }
+
+  // Try raw JSON extraction
+  const braceStart = response.indexOf('{');
+  const braceEnd = response.lastIndexOf('}');
+  if (braceStart !== -1 && braceEnd > braceStart) {
+    try {
+      const parsed = JSON.parse(response.slice(braceStart, braceEnd + 1));
+      if (typeof parsed.passed === 'boolean') return parsed;
+    } catch {
+      /* fall through */
+    }
+  }
+
+  // Keyword-based fallback: look for explicit failure indicators
+  const lower = response.toLowerCase();
+  const failPatterns = [
+    /\bfail(ed|ure|ing)?\b.*\b(test|build|compil|tsc|npm)\b/,
+    /\b(test|build|compil|tsc|npm)\b.*\bfail(ed|ure|ing)?\b/,
+    /exit\s*(code|status)\s*[1-9]/,
+    /\berror\b.*\b(test|build|compil)\b/,
+    /\bnot\s+pass(ed|ing)?\b/,
+  ];
+  const passPatterns = [
+    /\b(all\s+)?tests?\s+pass(ed|ing)?\b/,
+    /\bbuild\s+succeed(ed)?\b/,
+    /\bcompil(ed|ation)\s+success/,
+    /exit\s*(code|status)\s*0\b/,
+    /\bno\s+errors?\b/,
+    /\bpass(ed|ing)?\b/,
+  ];
+
+  const hasFailure = failPatterns.some((p) => p.test(lower));
+  const hasPass = passPatterns.some((p) => p.test(lower));
+
+  // Fail if explicit failure found; pass if explicit pass found; default to pass
+  const passed = hasFailure ? false : hasPass ? true : true;
+
+  // Extract command if mentioned
+  const cmdMatch = response.match(/`([^`]+)`/);
+  const command = cmdMatch ? cmdMatch[1] : 'unknown';
+
+  return { passed, command, summary: response.slice(0, 200) };
+}
+
 async function runVerifier(
   config: OrchestratorConfig,
   state: SharedState,
+  step: import('./types.js').PlanStep,
+  implementationSummary: string,
   onEvent?: PipelineEventHandler,
-): Promise<string> {
+): Promise<import('./types.js').VerifierVerdict> {
   const maxAttempts = VERIFIER_DEFINITION.maxRetries + 1;
 
   for (let iteration = 1; iteration <= maxAttempts; iteration++) {
@@ -240,15 +353,17 @@ async function runVerifier(
 
     emit(onEvent, 'agent-start', { agentRole: 'verifier', iteration });
 
-    const suffix = `${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+    const suffix = `${step.order}-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
     const agent = createPipelineAgent(VERIFIER_DEFINITION, config, suffix);
-    const prompt = buildVerifierPrompt(state, iteration);
+    const prompt = buildVerifierPrompt(state, step, implementationSummary, iteration);
 
     try {
       const response = await agent.chat(prompt);
       state.reasoningTraces.get('verifier')?.push(response);
+
+      const verdict = parseVerifierResponse(response);
       emit(onEvent, 'agent-complete', { agentRole: 'verifier', iteration });
-      return response;
+      return verdict;
     } catch (error: unknown) {
       const msg = error instanceof Error ? error.message : String(error);
       logger.error(`Verifier iteration ${iteration} error: ${msg}`);
@@ -260,7 +375,7 @@ async function runVerifier(
     }
   }
 
-  return 'Error: Verifier failed after all retry attempts.';
+  return { passed: false, command: 'none', summary: 'Verifier failed after all retry attempts.' };
 }
 
 // ── Strategy Executors ───────────────────────────────────────────────────────
@@ -270,9 +385,17 @@ async function executeDirect(
   state: SharedState,
   onEvent?: PipelineEventHandler,
 ): Promise<string> {
+  const syntheticStep = {
+    order: 1,
+    description: state.userTask,
+    files: [],
+    outcome: 'Task completed',
+    dependencies: [],
+  };
+
   emit(onEvent, 'agent-start', { agentRole: 'implementer', data: { stage: 'CODING' } });
   logger.info('[PIPELINE] ⠋ Stage: [CODING]');
-  const result = await runImplementer(config, state, onEvent);
+  const result = await runImplementer(config, state, syntheticStep, onEvent);
   state.implementationSummary = result;
   return result;
 }
@@ -295,18 +418,22 @@ async function executePlanImplementReview(
 
   for (let cycle = 0; cycle <= maxCycles; cycle++) {
     config.signal?.throwIfAborted();
+    state.stepResults.clear(); // Reset Map for each global retry cycle
 
-    emit(onEvent, 'agent-start', { agentRole: 'implementer', data: { stage: 'CODING' } });
-    logger.info('[PIPELINE] ⠋ Stage: [CODING]');
-    // Implementer
-    const implResult = await runImplementer(config, state, onEvent);
-    state.implementationSummary = implResult;
+    // ── Parallel Execution via Scheduler ─────────────────────────────────────
+    const scheduler = new PipelineScheduler(config, state, onEvent);
+    const schedulerResult = await scheduler.execute(
+      state.plan.steps,
+      (step) => runImplementer(config, state, step, onEvent),
+      (step, implSummary) => runVerifier(config, state, step, implSummary, onEvent),
+    );
 
-    emit(onEvent, 'agent-start', { agentRole: 'verifier', data: { stage: 'VERIFYING' } });
-    logger.info('[PIPELINE] ⠋ Stage: [VERIFYING]');
-    // Verifier
-    const verifierResult = await runVerifier(config, state, onEvent);
-    state.verificationSummary = verifierResult;
+    // Accumulate summaries for reviewer from the Map
+    const resultsArray = Array.from(state.stepResults.values()).sort(
+      (a, b) => a.step.order - b.step.order,
+    );
+    state.implementationSummary = resultsArray.map((r) => r.implementationSummary).join('\n\n');
+    state.verificationSummary = resultsArray.map((r) => r.verificationSummary).join('\n\n');
 
     emit(onEvent, 'agent-start', { agentRole: 'reviewer', data: { stage: 'REVIEWING' } });
     logger.info('[PIPELINE] ⠋ Stage: [REVIEWING]');
@@ -314,9 +441,9 @@ async function executePlanImplementReview(
     const codeReview = await runReviewer(config, state, 'code', onEvent);
     state.codeReview = codeReview;
 
-    if (codeReview.approved) {
+    if (codeReview.approved && schedulerResult.success) {
       emit(onEvent, 'gate-pass', { agentRole: 'reviewer', data: { gate: 'code' } });
-      return implResult;
+      return state.implementationSummary;
     }
 
     emit(onEvent, 'gate-fail', { agentRole: 'reviewer', data: { gate: 'code' } });
@@ -326,7 +453,7 @@ async function executePlanImplementReview(
 
     if (cycle < maxCycles) {
       logger.info(
-        `↺ Self-Correcting: Pipeline code review rejected (cycle ${cycle + 1}/${maxCycles + 1}) — retrying implementer`,
+        `↺ Self-Correcting: Pipeline rejected (cycle ${cycle + 1}/${maxCycles + 1}) — retrying implementation loop`,
       );
     }
   }
@@ -389,24 +516,32 @@ async function executeFullPipeline(
 
     for (let codeCycle = 0; codeCycle <= maxCycles; codeCycle++) {
       config.signal?.throwIfAborted();
+      state.stepResults.clear(); // Reset Map for each implementation retry cycle
 
-      const implResult = await runImplementer(config, state, onEvent);
-      state.implementationSummary = implResult;
+      // ── Parallel Execution via Scheduler ───────────────────────────────────
+      const scheduler = new PipelineScheduler(config, state, onEvent);
+      const schedulerResult = await scheduler.execute(
+        state.plan!.steps,
+        (step) => runImplementer(config, state, step, onEvent),
+        (step, implSummary) => runVerifier(config, state, step, implSummary, onEvent),
+      );
 
-      emit(onEvent, 'agent-start', { agentRole: 'verifier', data: { stage: 'VERIFYING' } });
-      logger.info('[PIPELINE] ⠋ Stage: [VERIFYING]');
-      const verifierResult = await runVerifier(config, state, onEvent);
-      state.verificationSummary = verifierResult;
+      // Accumulate summaries for reviewer from the Map
+      const resultsArray = Array.from(state.stepResults.values()).sort(
+        (a, b) => a.step.order - b.step.order,
+      );
+      state.implementationSummary = resultsArray.map((r) => r.implementationSummary).join('\n\n');
+      state.verificationSummary = resultsArray.map((r) => r.verificationSummary).join('\n\n');
 
       emit(onEvent, 'agent-start', { agentRole: 'reviewer', data: { stage: 'REVIEWING' } });
       logger.info('[PIPELINE] ⠋ Stage: [REVIEWING]');
       const codeReview = await runReviewer(config, state, 'code', onEvent);
       state.codeReview = codeReview;
 
-      if (codeReview.approved) {
+      if (codeReview.approved && schedulerResult.success) {
         emit(onEvent, 'gate-pass', { agentRole: 'reviewer', data: { gate: 'code' } });
         codeApproved = true;
-        return implResult;
+        return state.implementationSummary;
       }
 
       emit(onEvent, 'gate-fail', { agentRole: 'reviewer', data: { gate: 'code' } });
@@ -428,7 +563,7 @@ async function executeFullPipeline(
 
       if (codeCycle < maxCycles) {
         logger.info(
-          `↺ Self-Correcting: Code review rejected (cycle ${codeCycle + 1}/${maxCycles + 1}) — retrying implementer`,
+          `↺ Self-Correcting: Pipeline rejected (cycle ${codeCycle + 1}/${maxCycles + 1}) — retrying implementation loop`,
         );
       }
     }
@@ -526,6 +661,7 @@ function createInitialState(
       strategy: 'full-pipeline',
     },
     reflections: createReflectionMemory(),
+    stepResults: new Map(),
     reasoningTraces: new Map([
       ['planner', []],
       ['reviewer', []],

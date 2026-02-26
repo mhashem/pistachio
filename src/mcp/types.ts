@@ -16,6 +16,12 @@ export interface McpServerConfig {
   args?: string[];
   /** Additional environment variables merged with process.env. */
   env?: Record<string, string>;
+  /**
+   * Tool safety overrides.
+   * - pattern: Glob pattern matching tool names (e.g. "read_*").
+   * - isSafe: Whether matched tools bypass HITL confirmation.
+   */
+  toolSafety?: Array<{ pattern: string; isSafe: boolean }>;
 }
 
 export interface McpConfig {

@@ -8,9 +8,10 @@ import * as fsPromises from 'fs/promises';
 import { logger } from '../core/logger.js';
 
 // ---------------------------------------------------------------------------
-// Version (shared with cli.ts)
+// Version (re-exported from src/version.ts — reads package.json)
 // ---------------------------------------------------------------------------
-export const VERSION = '2.5.0';
+import { VERSION } from '../version.js';
+export { VERSION };
 
 // ---------------------------------------------------------------------------
 // @file and @url mention expansion

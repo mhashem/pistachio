@@ -5,7 +5,7 @@
  * the LLM returns. The session ID is generated at module-load time so it
  * survives across AgentCoreV2 instances within the same process.
  *
- * Sprint 28 (v0.8.2).
+ * Since v0.8.2 (Sprint 28), updated through v2.7.0.
  */
 
 // ── Pricing ───────────────────────────────────────────────────────────────────
@@ -57,13 +57,15 @@ function lookupPrice(providerId: string, modelId: string): ModelPrice | undefine
 
 // ── Session singleton ─────────────────────────────────────────────────────────
 
+import { config } from './config.js';
+import { logger } from './logger.js';
+
 /**
  * Module-level session singleton. One instance per process.
  *
  * Usage pattern:
- *   session.recordUsage(inputTokens, outputTokens);  // called by LLMStream
- *   session.getLastCallCost(providerId, modelId);    // called by AgentCoreV2
- *   session.estimateCost(providerId, modelId);       // called by AgentCoreV2
+ *   session.recordUsage(inputTokens, outputTokens, provider, model); // called by LLMStream
+ *   session.estimateCost();                         // called by AgentCoreV2
  */
 export const session = {
   /** Unique ID generated at process start. */
@@ -81,23 +83,51 @@ export const session = {
   /** Output tokens from the most recent LLM call. */
   lastOutputTokens: 0,
 
+  /** Track current provider/model for cost estimation. */
+  currentProviderId: '',
+  currentModelId: '',
+
   /**
    * Record token usage from one LLM call.
    * Updates both cumulative totals and the last-call snapshot.
    */
-  recordUsage(input: number, output: number): void {
+  recordUsage(input: number, output: number, providerId: string, modelId: string): void {
     this.lastInputTokens = input;
     this.lastOutputTokens = output;
     this.totalInputTokens += input;
     this.totalOutputTokens += output;
+    this.currentProviderId = providerId;
+    this.currentModelId = modelId;
+  },
+
+  /** True when budget was exceeded — checked by the agent loop. */
+  budgetExceeded: false,
+
+  /**
+   * Checks if the current session cost exceeds maxSessionCost.
+   * Sets `budgetExceeded` flag and logs a warning (does not throw).
+   */
+  checkBudget(): void {
+    const budget = config.get('maxSessionCost');
+    if (budget <= 0) return;
+
+    const currentCost = this.estimateCost();
+    if (currentCost > budget) {
+      if (!this.budgetExceeded) {
+        logger.warn(`Session budget exceeded: $${currentCost.toFixed(4)} / $${budget.toFixed(4)}`);
+      }
+      this.budgetExceeded = true;
+    }
   },
 
   /**
    * Estimate total session cost in USD.
    * Returns 0 when no pricing data is available for the provider/model.
    */
-  estimateCost(providerId: string, modelId: string): number {
-    const price = lookupPrice(providerId, modelId);
+  estimateCost(providerId?: string, modelId?: string): number {
+    const pid = providerId ?? this.currentProviderId;
+    const mid = modelId ?? this.currentModelId;
+    const price = lookupPrice(pid, mid);
     if (!price) return 0;
     return (
       (this.totalInputTokens / 1_000_000) * price.input +
@@ -109,8 +139,10 @@ export const session = {
    * Estimate cost of the most recent LLM call in USD.
    * Returns 0 when no pricing data is available for the provider/model.
    */
-  getLastCallCost(providerId: string, modelId: string): number {
-    const price = lookupPrice(providerId, modelId);
+  getLastCallCost(providerId?: string, modelId?: string): number {
+    const pid = providerId ?? this.currentProviderId;
+    const mid = modelId ?? this.currentModelId;
+    const price = lookupPrice(pid, mid);
     if (!price) return 0;
     return (
       (this.lastInputTokens / 1_000_000) * price.input +
@@ -124,5 +156,8 @@ export const session = {
     this.totalOutputTokens = 0;
     this.lastInputTokens = 0;
     this.lastOutputTokens = 0;
+    this.currentProviderId = '';
+    this.currentModelId = '';
+    this.budgetExceeded = false;
   },
 };
