@@ -1,3 +1,10 @@
+/**
+ * @component ThoughtBlock
+ * @part Messaging System
+ * @description Renders the agent's internal reasoning/thinking.
+ * Can be toggled between a minimal "Thinking" line and a detailed, italicized "REASONING" box.
+ * Supports live streaming tokens with a cursor indicator.
+ */
 import React from 'react';
 import { Box, Text } from 'ink';
 import { theme } from './theme.js';
@@ -54,33 +61,49 @@ export const ThoughtBlock: React.FC<ThoughtBlockProps> = ({
     return (
       <Box
         flexDirection="column"
-        borderStyle="round"
+        borderStyle="double"
         borderColor={theme.colors.primary}
-        paddingX={1}
+        paddingX={2}
         marginY={1}
+        width="100%"
       >
-        <Box>
-          <Text color={theme.colors.primary}>
-            {`${theme.icons.thinking} thinking`}
+        <Box justifyContent="space-between" marginBottom={1} flexWrap="wrap">
+          <Box gap={1} flexWrap="wrap">
+            <Text color={theme.colors.primary} bold>
+              {theme.icons.thinking} REASONING
+            </Text>
+            <Text dimColor color="gray">
+              {tokenStr}
+            </Text>
+          </Box>
+          <Text dimColor color="gray">
+            press [T] to collapse
           </Text>
-          <Text dimColor>{`  ${tokenStr}`}</Text>
-          {!isLive && <Text dimColor>{'  [T to collapse]'}</Text>}
-          {isLive && <Text color={theme.colors.primary}>{'  [T to collapse]'}</Text>}
         </Box>
-        <Text color={theme.colors.primary} dimColor>
-          {text + liveIndicator}
-        </Text>
+        <Box flexDirection="column">
+          {text.split('\n\n').map((chunk, i) => (
+            <Box key={i} marginBottom={1}>
+              <Text italic dimColor color="gray">
+                {chunk.trim() + (isLive && i === text.split('\n\n').length - 1 ? liveIndicator : '')}
+              </Text>
+            </Box>
+          ))}
+        </Box>
       </Box>
     );
   }
 
   return (
-    <Box>
-      <Text dimColor>
-        {` ${theme.icons.thinking} thinking ▸ ${summary(text)}${liveIndicator}  `}
+    <Box marginY={0.5}>
+      <Text dimColor color="gray">
+        {` ${theme.icons.thinking} ${summary(text)}${liveIndicator}  `}
       </Text>
-      <Text dimColor>{tokenStr}</Text>
-      {!isLive && <Text color={theme.colors.primary}>{'  [T]'}</Text>}
+      <Text dimColor color="cyan" bold italic>
+        [T to expand thoughts]
+      </Text>
+      <Text dimColor color="gray">
+        {`  ${tokenStr}`}
+      </Text>
     </Box>
   );
 };

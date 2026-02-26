@@ -37,6 +37,16 @@ export class PipelineScheduler {
     }
   }
 
+  private emitStateUpdate() {
+    if (this.onEvent) {
+      this.onEvent({
+        type: 'state-update',
+        timestamp: Date.now(),
+        data: this.state,
+      });
+    }
+  }
+
   /**
    * Executes the provided plan steps, respecting dependencies.
    */
@@ -91,6 +101,7 @@ export class PipelineScheduler {
           timestamp: Date.now(),
           success: false,
         });
+        this.emitStateUpdate();
 
         try {
           // IMPLEMENT
@@ -131,6 +142,7 @@ export class PipelineScheduler {
           this.failed.add(step.order);
         } finally {
           this.running.delete(step.order);
+          this.emitStateUpdate();
         }
       });
 

@@ -66,6 +66,9 @@ export async function triageTask(
   signal?: AbortSignal,
 ): Promise<TriageResult> {
   try {
+    logger.info(
+      `[TRIAGE] ✦ Analyzing task: "${userTask.slice(0, 100)}${userTask.length > 100 ? '...' : ''}"`,
+    );
     const result = await generateText({
       model,
       system: TRIAGE_SYSTEM,
@@ -76,15 +79,16 @@ export async function triageTask(
 
     const obj = result.experimental_output;
     if (!obj) {
-      logger.warn('Triage: structured output was null, falling back to full-pipeline');
+      logger.warn('[TRIAGE] ✦ Structured output was null, falling back to full-pipeline');
       return fallbackResult(userTask);
     }
 
     const strategy = selectStrategy(obj.complexity, obj.obvious, obj.risk);
 
     logger.info(
-      `Triage: complexity=${obj.complexity} obvious=${obj.obvious} risk=${obj.risk} → strategy=${strategy}`,
+      `[TRIAGE] ✦ Classification: complexity=${obj.complexity}, risk=${obj.risk}, strategy=${strategy}`,
     );
+    logger.info(`[TRIAGE] ✦ Rationale: ${obj.rationale}`);
 
     return {
       complexity: obj.complexity,

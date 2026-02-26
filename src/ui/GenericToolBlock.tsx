@@ -1,3 +1,9 @@
+/**
+ * @component GenericToolBlock
+ * @part Tool Execution
+ * @description A universal fallback component for rendering tool call results that don't have a specialized block.
+ * Handles string output, JSON objects, and automatic diff detection.
+ */
 import React from 'react';
 import { Box, Text } from 'ink';
 import { ToolCallBlock } from './ToolCallBlock.js';
@@ -24,7 +30,7 @@ interface GenericToolBlockProps {
  *       ... +N lines
  */
 export const GenericToolBlock: React.FC<GenericToolBlockProps> = ({ toolStatus }) => {
-  const { name, status, output, errorMessage, args } = toolStatus;
+  const { name, status, output, errorMessage, args, durationMs } = toolStatus;
   const argSummary = getArgSummary(toolStatus);
 
   const variant: StatusDotVariant =
@@ -50,7 +56,7 @@ export const GenericToolBlock: React.FC<GenericToolBlockProps> = ({ toolStatus }
   const visibleLines = outputLines.slice(0, MAX_OUTPUT_LINES);
 
   return (
-    <ToolCallBlock toolName={name} args={argSummary} variant={variant}>
+    <ToolCallBlock toolName={name} args={argSummary} variant={variant} durationMs={durationMs}>
       {/* Inline diff viewer for diff_files */}
       {showDiff && <DiffViewer diff={output!} />}
 

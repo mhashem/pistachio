@@ -156,6 +156,9 @@ async function runPlanner(
     config.signal?.throwIfAborted();
 
     emit(onEvent, 'agent-start', { agentRole: 'planner', iteration });
+    logger.info(
+      `[ORCHESTRATOR] ✦ Planner running (iteration ${iteration}/${maxAttempts}) — Designing implementation strategy...`,
+    );
 
     const suffix = `${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
     const agent = createPipelineAgent(PLANNER_DEFINITION, config, suffix);
@@ -205,6 +208,9 @@ async function runReviewer(
   config.signal?.throwIfAborted();
 
   emit(onEvent, 'agent-start', { agentRole: 'reviewer' });
+  logger.info(
+    `[ORCHESTRATOR] ✦ Reviewer running (${gate} gate) — Auditing implementation quality...`,
+  );
 
   const suffix = `${gate}-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
   const agent = createPipelineAgent(REVIEWER_DEFINITION, config, suffix);
@@ -256,6 +262,9 @@ async function runImplementer(
     config.signal?.throwIfAborted();
 
     emit(onEvent, 'agent-start', { agentRole: 'implementer', iteration });
+    logger.info(
+      `[ORCHESTRATOR] ✦ Implementer running (step ${step.order}, iteration ${iteration}/${maxAttempts}) — Executing surgical code changes...`,
+    );
 
     const suffix = `${step.order}-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
     const agent = createPipelineAgent(IMPLEMENTER_DEFINITION, config, suffix);
@@ -352,6 +361,9 @@ async function runVerifier(
     config.signal?.throwIfAborted();
 
     emit(onEvent, 'agent-start', { agentRole: 'verifier', iteration });
+    logger.info(
+      `[ORCHESTRATOR] ✦ Verifier running (step ${step.order}, iteration ${iteration}/${maxAttempts}) — Empirically validating changes...`,
+    );
 
     const suffix = `${step.order}-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
     const agent = createPipelineAgent(VERIFIER_DEFINITION, config, suffix);
@@ -605,6 +617,7 @@ export async function orchestrate(
     const state = createInitialState(userTask, triageResult);
 
     emit(onEvent, 'triage-complete', { data: triageResult });
+    emit(onEvent, 'state-update', { data: state });
 
     let result: string;
     try {
@@ -621,6 +634,7 @@ export async function orchestrate(
         default:
           result = await executeFullPipeline(config, state, onEvent);
       }
+      emit(onEvent, 'state-update', { data: state });
     } catch (error: unknown) {
       const msg = error instanceof Error ? error.message : String(error);
       logger.error(`Pipeline error: ${msg}`);

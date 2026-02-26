@@ -324,22 +324,20 @@ const startChat = async (options: ChatOptions) => {
       onEnd: () => {},
     };
 
-    /**
-     * Wraps a Tool's execute() to report status via callbacks.
-     * The callbacks are wired to React state in App.tsx.
-     */
     const wrapWithToolStatus = (t: Tool): Tool => {
       const originalExecute = t.execute.bind(t);
       return {
         ...t,
         execute: async (args: any) => {
+          const startTime = Date.now();
           toolStatusFns.onStart(t.name, args);
           try {
             const result = await originalExecute(args);
+            const durationMs = Date.now() - startTime;
             const output = typeof result === 'string' ? result : JSON.stringify(result);
 
             // Enrich with extra metadata for specialized tool blocks
-            const extra: Record<string, any> = {};
+            const extra: Record<string, any> = { durationMs };
             if (t.name === 'run_shell_command' && args?.command) {
               extra.command = args.command;
 

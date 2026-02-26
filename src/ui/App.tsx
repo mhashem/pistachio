@@ -1,10 +1,18 @@
+/**
+ * @component App
+ * @part Root Layout
+ * @description The main entry point for the Pistachio UI.
+ * Coordinates the global application state, orchestrates agent turns,
+ * manages input routing, and renders the primary viewport components
+ * (StatusBar, InputPrompt, Static history items).
+ */
 import React, { useCallback, useEffect, useReducer, useRef } from 'react';
 import { ThoughtBlock } from './ThoughtBlock.js';
 import { Box, Static, Text, useApp, useInput } from 'ink';
 import { Spinner } from '@inkjs/ui';
 import { Banner } from './Banner.js';
 import { theme } from './theme.js';
-import { TaskTracker } from './TaskTracker.js';
+import { ConcurrentTaskGrid } from './ConcurrentTaskGrid.js';
 import { StatusBar } from './StatusBar.js';
 import { getArgSummary, getToolCategory } from './toolHelpers.js';
 import { BashBlock } from './BashBlock.js';
@@ -14,7 +22,7 @@ import { GenericToolBlock } from './GenericToolBlock.js';
 import { AgentMessage } from './AgentMessage.js';
 import { SessionTimer } from './SessionTimer.js';
 import { UserInputBadge } from './UserInputBadge.js';
-import { CookingSpinner } from './CookingSpinner.js';
+import { ThinkingSpinner } from './ThinkingSpinner.js';
 import { StreamingChecklist } from './StreamingChecklist.js';
 import { FileReadProgress } from './FileReadProgress.js';
 import { parseTasks } from './toolHelpers.js';
@@ -32,8 +40,10 @@ import {
 import { InputPrompt } from './InputPrompt.js';
 import { HitlConfirm } from './HitlConfirm.js';
 import { ClarificationPrompt } from './ClarificationPrompt.js';
+import { ContinuationGate } from './ContinuationGate.js';
 import { Onboarding } from './Onboarding.js';
 import { AgentCoreV2, COMPACTION_WARN_PCT } from '../core/agent.js';
+import type { StepLimitSummary, StepLogEntry } from '../core/llm-stream.js';
 import type { SpinnerFns } from '../tools/ai-sdk-adapter.js';
 import type { SnapshotManager } from '../snapshots/snapshot-manager.js';
 import type { CustomCommand } from '../core/command-loader.js';
@@ -67,6 +77,31 @@ const renderMarkdown = (text: string): string => {
 };
 
 // ---------------------------------------------------------------------------
+// MaxSteps summary helpers
+// ---------------------------------------------------------------------------
+
+/** Format a single step log entry for the terminal summary. */
+function formatStepLine(entry: StepLogEntry, allEntries: StepLogEntry[]): string {
+  const status = entry.error ? '\u2718' : '\u2713';
+  const result = entry.resultSummary
+    ? entry.resultSummary.length > 60
+      ? entry.resultSummary.slice(0, 57) + '...'
+      : entry.resultSummary
+    : '';
+  const resultDisplay = entry.error ? `\u2718 ${result}` : result ? `${result.length.toLocaleString()} chars` : '';
+
+  // Detect repeated calls — same tool + same args as the previous entry
+  const idx = allEntries.indexOf(entry);
+  const prev = idx > 0 ? allEntries[idx - 1] : null;
+  const repeated =
+    prev && prev.tool === entry.tool && prev.argsSummary === entry.argsSummary ? '  \u2190 repeated' : '';
+
+  const argDisplay = entry.argsSummary.length > 50 ? entry.argsSummary.slice(0, 47) + '...' : entry.argsSummary;
+
+  return `   ${entry.step}. ${entry.tool}(${argDisplay}) \u2192 ${resultDisplay}${repeated}`;
+}
+
+// ---------------------------------------------------------------------------
 // State
 // ---------------------------------------------------------------------------
 
@@ -80,6 +115,7 @@ type AppPhase =
   | { type: 'onboarding' }
   | { type: 'idle' }
   | { type: 'running'; startTime: number; cancelled: boolean }
+  | { type: 'interrupted'; lastResponse: string }
   | { type: 'hitl'; toolName: string; message?: string; diffPreview?: string; resolve: (ok: boolean) => void }
   | { type: 'asking'; question: string; resolve: (answer: string) => void }
   | { type: 'error'; message: string; isAuth: boolean };
@@ -95,6 +131,7 @@ interface AppState {
   liveReasoningExpanded: boolean;  // collapsed/expanded state of the live reasoning block
   showTaskTracker: boolean;        // toggled by ctrl+t during running phase
   autoApprove: boolean;            // set by "Yes, allow all" in HITL dialog
+  wasInterrupted: boolean;         // true if turn hit step limit/loop
   /** Cumulative session cost string, e.g. "~$0.0042". Empty when unknown. */
   sessionCostStr: string;
   /** Sprint 35: Plan mode — read-only exploration */
@@ -118,6 +155,7 @@ type Action =
   | { type: 'START_RUN' }
   | { type: 'STREAM_CHUNK'; chunk: string }
   | { type: 'FINISH_RUN'; response: string; sessionCostStr?: string }
+  | { type: 'INTERRUPT_RUN' }
   | { type: 'CANCEL_RUN' }
   | { type: 'ADD_USER_MESSAGE'; content: string }
   | { type: 'SET_SPINNER'; text: string | null }
@@ -155,6 +193,7 @@ function reducer(state: AppState, action: Action): AppState {
         thoughts: [],
         liveReasoning: '',
         liveReasoningExpanded: false,
+        wasInterrupted: false,
         lastInputTokens: undefined,
         lastOutputTokens: undefined,
         readFileCount: 0,
@@ -172,7 +211,9 @@ function reducer(state: AppState, action: Action): AppState {
       }
       return {
         ...state,
-        phase: { type: 'idle' },
+        phase: state.wasInterrupted
+          ? { type: 'interrupted', lastResponse: action.response }
+          : { type: 'idle' },
         history: newHistory,
         streamChunks: [],
         spinnerText: null,
@@ -184,6 +225,8 @@ function reducer(state: AppState, action: Action): AppState {
         activeAgent: null,
       };
     }
+    case 'INTERRUPT_RUN':
+      return { ...state, wasInterrupted: true };
     case 'CANCEL_RUN':
       return {
         ...state,
@@ -308,6 +351,7 @@ const initialState: AppState = {
   liveReasoningExpanded: false,
   showTaskTracker: false,
   autoApprove: false,
+  wasInterrupted: false,
   sessionCostStr: '',
   planMode: false,
   lastInputTokens: undefined,
@@ -528,30 +572,67 @@ export const App: React.FC<AppProps> = ({
     };
   }, [agent]);
 
-  // Wire onMaxStepsReached — S52: Elevated to "ask" mode instead of just warning.
-  // When the agent hits the step limit or a loop is detected, we inject a
-  // synthetic user message that redirects the agent to ask for guidance
-  // rather than continuing to loop or silently stopping.
+  // Wire onMaxStepsReached — deterministic step summary + synthetic context injection.
+  // When the agent hits the step limit or a loop is detected, render a structured
+  // summary of all tool calls, then inject context so the LLM can explain itself.
   useEffect(() => {
-    agent.onMaxStepsReached = () => {
+    agent.onMaxStepsReached = (summary: StepLimitSummary) => {
+      dispatch({ type: 'INTERRUPT_RUN' });
+      const stopReason = summary.loopDetected
+        ? 'Loop detected — consecutive identical calls with same output'
+        : summary.finishReason === 'length'
+          ? 'Token output limit reached'
+          : `Step limit reached (${summary.stepCount}/${summary.maxSteps})`;
+
+      // Build step log lines — show up to 15 entries, truncate middle if more
+      const entries = summary.stepLog;
+      let stepLines: string[];
+      if (entries.length <= 15) {
+        stepLines = entries.map((e) => formatStepLine(e, entries));
+      } else {
+        const head = entries.slice(0, 7);
+        const tail = entries.slice(-7);
+        stepLines = [
+          ...head.map((e) => formatStepLine(e, entries)),
+          `     ... ${entries.length - 14} more steps ...`,
+          ...tail.map((e) => formatStepLine(e, entries)),
+        ];
+      }
+
+      const summaryText =
+        `  \u26A0  Agent stopped after ${summary.stepCount}/${summary.maxSteps} steps` +
+        (summary.loopDetected ? ' (loop detected)' : '') +
+        '\n\n' +
+        (stepLines.length > 0
+          ? '   Steps taken:\n' + stepLines.join('\n') + '\n\n'
+          : '') +
+        `   Stop reason: ${stopReason}\n` +
+        '   The agent will ask for guidance on how to proceed.';
+
       setStaticItems((prev) => [
         ...prev,
         {
           id: `max-steps-${Date.now()}`,
           type: 'user' as const,
-          content: chalk.yellow(
-            `  ⚠  Agent hit the step limit — possible loop detected.\n` +
-              `     The agent will ask for your guidance on how to proceed.`,
-          ),
+          content: chalk.yellow(summaryText),
         },
       ]);
 
-      // Inject a synthetic message to redirect the agent to ask the user
+      // Build a text version of the step log for the LLM
+      const logForLLM = entries
+        .map(
+          (e) =>
+            `  ${e.step}. ${e.tool}(${e.argsSummary}) → ${e.error ? 'ERROR: ' : ''}${e.resultSummary || '(no output)'}`,
+        )
+        .join('\n');
+
       agent.injectSyntheticContext(
         'SYSTEM NOTICE: You have hit the maximum step limit. You may be stuck in a loop — ' +
           'repeating the same actions without progress. STOP making tool calls. Instead, ' +
           'summarize what you have tried so far, explain what is blocking you, and ask the ' +
-          'user for specific guidance on how to proceed. Do NOT retry the same approach.',
+          'user for specific guidance on how to proceed. Do NOT retry the same approach.\n\n' +
+          `Stop reason: ${stopReason}\n` +
+          `Steps completed (${summary.stepCount}/${summary.maxSteps}):\n${logForLLM}`,
       );
     };
   }, [agent]);
@@ -1024,6 +1105,18 @@ export const App: React.FC<AppProps> = ({
           dispatch({ type: 'FINISH_RUN', response: fullResponse });
           return;
         }
+
+        // Catch-all for unrecognized slash commands
+        setStaticItems((prev) => [
+          ...prev,
+          {
+            id: `unknown-cmd-${Date.now()}`,
+            type: 'user' as const,
+            content: chalk.red(`\n  ${figures.cross} Unknown command: ${cmdName}\n`) +
+              chalk.dim('  Type /help or use the arrow keys to see available commands.\n'),
+          },
+        ]);
+        return;
       }
 
       // ---- Process user message ----
@@ -1250,9 +1343,11 @@ export const App: React.FC<AppProps> = ({
             return <UserInputBadge key={item.id} text={item.text!} />;
           if (item.type === 'assistant')
             return (
-              <AgentMessage key={item.id}>
-                <Text>{item.content}</Text>
-              </AgentMessage>
+              <Box borderStyle="single" borderColor={theme.colors.dotAgent} paddingX={2} marginY={1} width="100%">
+                <AgentMessage key={item.id}>
+                  <Text>{item.content}</Text>
+                </AgentMessage>
+              </Box>
             );
           if (item.type === 'timing')
             return (
@@ -1282,8 +1377,11 @@ export const App: React.FC<AppProps> = ({
 
       {/* Live area: task tracker, spinner, streaming response, input */}
       {/* Task tracker — toggled by ctrl+t */}
-      {state.phase.type === 'running' && state.showTaskTracker && state.toolStatuses.length > 0 && (
-        <TaskTracker toolStatuses={state.toolStatuses} />
+      {state.phase.type === 'running' && state.showTaskTracker && (
+        <ConcurrentTaskGrid
+          stepResults={agent.getSharedState().stepResults}
+          totalSteps={agent.getSharedState().plan?.steps.length || 0}
+        />
       )}
 
       {/* Live reasoning block — streams in real-time as the model thinks */}
@@ -1311,13 +1409,15 @@ export const App: React.FC<AppProps> = ({
       )}
 
       {state.phase.type === 'running' && state.streamChunks.length === 0 && (
-        <CookingSpinner
+        <ThinkingSpinner
           elapsedMs={Date.now() - state.phase.startTime}
+          sessionElapsedMs={state.sessionStartMs ? Date.now() - state.sessionStartMs : 0}
           thinkingDurationMs={state.liveReasoning ? Date.now() - state.phase.startTime : undefined}
           inputTokens={state.lastInputTokens}
           outputTokens={state.lastOutputTokens}
           pipelineStage={state.pipelineStage}
           activeAgent={state.activeAgent}
+          rationale={agent.getSharedState().triageResult.rationale}
         >
           {state.toolStatuses
             .filter((t) => t.status === 'running')
@@ -1335,7 +1435,7 @@ export const App: React.FC<AppProps> = ({
             />
           )}
           <StreamingChecklist items={parseTasks(state.streamChunks)} />
-        </CookingSpinner>
+        </ThinkingSpinner>
       )}
 
       {state.phase.type === 'running' && state.streamChunks.length > 0 && (
@@ -1393,6 +1493,24 @@ export const App: React.FC<AppProps> = ({
           onAnswer={(answer) => {
             (state.phase as any).resolve(answer);
             dispatch({ type: 'RESOLVE_ASKING' });
+          }}
+        />
+      )}
+
+      {state.phase.type === 'interrupted' && (
+        <ContinuationGate
+          lastResponse={state.phase.lastResponse}
+          onResult={(choice) => {
+            if (choice === 'continue') {
+              // Auto-submit a continuation prompt
+              handleSubmit('Please continue with the remaining steps in your plan.');
+            } else if (choice === 'manual') {
+              // Just go back to idle so the user can type manual guidance
+              dispatch({ type: 'CLEAR_ERROR' }); // Reusing CLEAR_ERROR to go idle
+            } else {
+              // Stop: just go idle
+              dispatch({ type: 'CLEAR_ERROR' });
+            }
           }}
         />
       )}

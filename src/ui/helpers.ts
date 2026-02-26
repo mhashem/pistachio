@@ -174,6 +174,7 @@ export interface ToolStatusEntry {
   addedLines?: number; // for edit/write tools
   removedLines?: number; // for edit tools
   interrupted?: boolean; // user-interrupted tool
+  durationMs?: number; // turn duration for this specific tool call
 }
 
 /**

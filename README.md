@@ -2,7 +2,7 @@
 
 Pistachio is an AI Code Agent CLI built with TypeScript. It is an extensible, LLM-agnostic developer assistant that understands project context, executes tools safely, and supports multiple LLM providers out of the box.
 
-**Current version:** 0.2.15
+**Current version:** 0.2.17
 
 ## Features
 
@@ -12,8 +12,9 @@ Pistachio is an AI Code Agent CLI built with TypeScript. It is an extensible, LL
 - **Interactive Ink UI** — rich terminal interface with streaming output, tool status indicators, and HITL confirmation
 - **Headless mode** — pipe prompts in or use `--print` for CI/scripting
 - **Server mode** — REST + SSE API (`pistachio serve`)
-- **Enterprise-ready** — Bearer token auth, custom proxy endpoints, blocking (non-streaming) mode, TLS certificate support
+- **Enterprise-ready** — OAuth2 auth, Bearer token auth, custom proxy endpoints, blocking (non-streaming) mode, TLS certificate support
 - **Multi-agent orchestration** — hybrid Reflexion + ReAct pipeline with complexity triage, plan/review gates, and self-improving retries
+- **Session cost tracking** — real-time token usage and cost estimates with optional budget limits
 - **Extensible** — hooks system, MCP tool servers, custom slash commands, agent profiles
 
 ## Quick Start
@@ -32,24 +33,23 @@ npm install
 npm run build
 ```
 
-### Set your provider and API key
+### First Run
 
-```bash
-# Gemini (default provider)
-pistachio config set provider gemini
-pistachio config set apiKey <your-gemini-api-key>
-
-# Or use an environment variable
-export GEMINI_API_KEY=your_key
-```
-
-### Run
+On first launch, Pistachio shows an interactive onboarding wizard that lets you pick a provider and enter your API key:
 
 ```bash
 pistachio chat
 ```
 
-## Global Installation
+You can also configure everything upfront:
+
+```bash
+pistachio config set provider gemini
+export GEMINI_API_KEY=your_key
+pistachio chat
+```
+
+### Global Installation
 
 ```bash
 npm run build && npm link
@@ -57,44 +57,237 @@ npm run build && npm link
 
 Now `pistachio` is available system-wide.
 
-## Providers
+---
+
+## Usage Guide
+
+### Provider Overview
 
 Pistachio supports four LLM providers via the [Vercel AI SDK](https://ai-sdk.dev/):
 
-| Provider | Config value | Default model | SDK package |
-|----------|-------------|---------------|-------------|
-| Gemini | `gemini` | `gemini-2.5-flash` | `@ai-sdk/google` |
-| OpenAI | `openai` | — | `@ai-sdk/openai` |
-| Claude | `claude` | — | `@ai-sdk/anthropic` |
-| Ollama | `ollama` | `llama3.2` | `ollama-ai-provider` |
+| Provider | Config value | Default model | API key required | SDK package |
+|----------|-------------|---------------|------------------|-------------|
+| Gemini | `gemini` | `gemini-2.5-flash` | Yes (OAuth2) | `@ai-sdk/google` |
+| OpenAI | `openai` | `gpt-4o` | Yes | `@ai-sdk/openai` |
+| Claude | `claude` | `claude-opus-4-6` | Yes | `@ai-sdk/anthropic` |
+| Ollama | `ollama` | `llama3.2` | No (local) | `ollama-ai-provider` |
 
-Switch providers:
+Switch providers at any time:
 
 ```bash
-pistachio config set provider openai
-pistachio config set apiKey <your-openai-key>
+pistachio config set provider <gemini|openai|claude|ollama>
 ```
 
-Or override per-session:
+Or override for a single session:
 
 ```bash
 pistachio chat --provider openai
 ```
 
-### Environment Variables
+### Model Selection (All Providers)
 
-Each provider checks specific environment variables for the API key:
+Every provider supports model selection through the same config key:
 
-| Provider | Environment variables |
-|----------|----------------------|
-| Gemini | `GEMINI_API_KEY`, `GOOGLE_GENERATIVE_AI_API_KEY`, `GOOGLE_API_KEY` |
-| OpenAI | `OPENAI_API_KEY` |
-| Claude | `ANTHROPIC_API_KEY` |
-| Ollama | *(no key required)* |
+```bash
+# Persistent (saved to config)
+pistachio config set model <model-name>
 
-You can also set the key via config: `pistachio config set apiKey <key>`
+# View current model
+pistachio config get model
+```
 
-## Gemini Configuration
+Provider-specific environment variables override the config value (see each provider section below).
+
+### Per-Model Parameter Overrides
+
+Fine-tune LLM parameters for specific models:
+
+```bash
+pistachio config set modelOverrides '{"gpt_4o": {"temperature": 0.5, "maxOutputTokens": 4096}, "gemini_2_5_flash": {"topK": 40}}'
+```
+
+Model IDs are sanitized (dashes become underscores). Available parameters: `temperature`, `topP`, `topK`, `maxOutputTokens`.
+
+---
+
+## Ollama (Local Models)
+
+[Ollama](https://ollama.com/) lets you run open-source LLMs locally. Pistachio connects to your local Ollama server — no API key, no cloud, fully private.
+
+### Prerequisites
+
+1. Install Ollama: https://ollama.com/download
+2. Pull a model:
+
+```bash
+ollama pull llama3.2          # Default model
+ollama pull codellama:13b     # Code-focused model
+ollama pull deepseek-coder-v2 # Another coding model
+ollama pull qwen2.5-coder:7b  # Lightweight coding model
+ollama pull mistral            # General purpose
+```
+
+3. Ollama must be running (`ollama serve` or the Ollama desktop app).
+
+### Basic Setup
+
+```bash
+pistachio config set provider ollama
+pistachio chat
+```
+
+That's it. No API key needed. Pistachio connects to `http://localhost:11434/api` by default.
+
+### Selecting an Ollama Model
+
+You can use **any model you've pulled** with `ollama pull`. Set it via config or environment variable:
+
+```bash
+# Via config (persistent)
+pistachio config set model codellama:13b
+
+# Via environment variable (per-session, overrides config)
+export OLLAMA_MODEL=deepseek-coder-v2
+pistachio chat
+
+# Or inline
+OLLAMA_MODEL=qwen2.5-coder:7b pistachio chat
+```
+
+To see what models you have available locally:
+
+```bash
+ollama list
+```
+
+Use any name from that list as the model value.
+
+### Common Ollama Models for Coding
+
+| Model | Size | Best for |
+|-------|------|----------|
+| `llama3.2` | 3B | Quick tasks, lightweight (default) |
+| `llama3.1:8b` | 8B | Balanced general-purpose |
+| `llama3.1:70b` | 70B | Highest quality (requires ~40GB RAM) |
+| `codellama:13b` | 13B | Code generation and understanding |
+| `deepseek-coder-v2` | 16B | Strong code generation |
+| `qwen2.5-coder:7b` | 7B | Lightweight code assistant |
+| `mistral` | 7B | General purpose |
+
+### Custom Ollama Host
+
+If Ollama runs on a different machine or port:
+
+```bash
+# Via config (persistent)
+pistachio config set ollamaHost http://192.168.1.100:11434/api
+
+# Via environment variable (per-session)
+export OLLAMA_HOST=http://my-gpu-server:11434/api
+pistachio chat
+```
+
+### Example: Full Ollama Workflow
+
+```bash
+# 1. Pull a coding model
+ollama pull deepseek-coder-v2
+
+# 2. Configure Pistachio
+pistachio config set provider ollama
+pistachio config set model deepseek-coder-v2
+
+# 3. Start coding
+pistachio chat
+
+# Or as a one-liner for a different model:
+OLLAMA_MODEL=codellama:13b pistachio chat --provider ollama
+```
+
+---
+
+## OpenAI
+
+### Basic Setup
+
+```bash
+pistachio config set provider openai
+pistachio config set apiKey sk-...
+pistachio chat
+```
+
+Or use an environment variable:
+
+```bash
+export OPENAI_API_KEY=sk-...
+pistachio config set provider openai
+pistachio chat
+```
+
+### Model Selection
+
+```bash
+# Via config
+pistachio config set model gpt-4o-mini
+
+# The default is gpt-4o if no model is set
+```
+
+You can use any model available on your OpenAI account. Pass the model ID exactly as OpenAI documents it:
+
+| Model | Input ($/1M tokens) | Output ($/1M tokens) | Notes |
+|-------|---------------------|----------------------|-------|
+| `gpt-4o` (default) | $2.50 | $10.00 | Best quality |
+| `gpt-4o-mini` | $0.15 | $0.60 | Fast and cheap |
+| `gpt-4-turbo` | $10.00 | $30.00 | Legacy |
+| `o3-mini` | $1.10 | $4.40 | Reasoning model |
+
+### Custom Endpoint
+
+For Azure OpenAI or compatible APIs, set the base URL and API key as environment variables per the `@ai-sdk/openai` SDK docs.
+
+---
+
+## Claude (Anthropic)
+
+### Basic Setup
+
+```bash
+pistachio config set provider claude
+pistachio config set apiKey sk-ant-...
+pistachio chat
+```
+
+Or use an environment variable:
+
+```bash
+export ANTHROPIC_API_KEY=sk-ant-...
+pistachio config set provider claude
+pistachio chat
+```
+
+### Model Selection
+
+```bash
+# Via config
+pistachio config set model claude-sonnet-4-6
+```
+
+The default is `claude-opus-4-6` if no model is set. You can use any model ID from your Anthropic account:
+
+| Model | Input ($/1M tokens) | Output ($/1M tokens) | Notes |
+|-------|---------------------|----------------------|-------|
+| `claude-opus-4-6` (default) | $15.00 | $75.00 | Most capable |
+| `claude-sonnet-4-6` | $3.00 | $15.00 | Balanced |
+| `claude-haiku-4-5` | $0.80 | $4.00 | Fast and cheap |
+
+### Prompt Caching
+
+Pistachio automatically enables Anthropic prompt caching when using Claude. The system prompt is split into a static block (agent instructions) and a dynamic block (project context) with `cache_control: ephemeral`, saving up to ~90% of input tokens on repeated turns.
+
+---
+
+## Gemini (Google)
 
 Gemini is the default provider with first-class support including enterprise proxy authentication, safety settings, and extended thinking.
 
@@ -106,10 +299,18 @@ export GEMINI_API_KEY=your_key
 pistachio chat
 ```
 
+The API key can be set via any of these environment variables (checked in order):
+
+| Variable | Notes |
+|----------|-------|
+| `GEMINI_API_KEY` | Pistachio-specific |
+| `GOOGLE_GENERATIVE_AI_API_KEY` | AI SDK default (works with other AI SDK projects) |
+| `GOOGLE_API_KEY` | General Google API key |
+
 ### Model Selection
 
 ```bash
-# Via config
+# Via config (persistent)
 pistachio config set model gemini-2.5-pro
 
 # Via environment variable (overrides config)
@@ -127,43 +328,23 @@ Supported models with pricing:
 | `gemini-3-pro-preview` | $1.25 | $10.00 |
 | `gemini-3.1-pro-preview` | $1.25 | $10.00 |
 
-### Custom Endpoint
-
-For Google Cloud Vertex AI or enterprise Apigee proxies:
-
-```bash
-export GEMINI_HOST=https://your-proxy.example.com/v1/models
-```
-
 ### Authentication Modes
 
-Pistachio supports two authentication modes for Gemini:
-
-**API Key (default)** — sends `x-goog-api-key` header (standard Gemini API):
+**API Key (default)** — sends `x-goog-api-key` header:
 
 ```bash
 export GEMINI_API_KEY=your_key
-# or
-pistachio config set geminiAuthMode apiKey
 ```
 
-**Bearer Token** — sends `Authorization: Bearer` header (required by enterprise Apigee proxies):
+**Bearer Token** — sends `Authorization: Bearer` header (enterprise Apigee proxies):
 
 ```bash
 pistachio config set geminiAuthMode bearer
 export GEMINI_BEARER_TOKEN=your_token
+# or via env: export GEMINI_AUTH_MODE=bearer
 ```
 
-You can also set the auth mode via environment variable:
-
-```bash
-export GEMINI_AUTH_MODE=bearer
-export GEMINI_BEARER_TOKEN=your_token
-```
-
-When using bearer mode, Pistachio omits the `x-goog-api-key` header to prevent dual-header conflicts with proxies.
-
-**OAuth2 Client Credentials** — automatic token fetching and refresh (enterprise Apigee proxies):
+**OAuth2 Client Credentials** — automatic token fetching and refresh:
 
 ```bash
 export GEMINI_OAUTH2_TOKEN_URL=https://proxy.corp.com/oauth2/token
@@ -171,67 +352,53 @@ export GEMINI_OAUTH2_CLIENT_ID=your_client_id
 export GEMINI_OAUTH2_CLIENT_SECRET=your_client_secret
 ```
 
-When OAuth2 is configured, Pistachio automatically fetches tokens, caches them, and refreshes before expiry. No API key is needed.
+When OAuth2 is configured, Pistachio automatically fetches tokens, caches them, and refreshes before expiry.
 
-### Full URL Override
-
-Enterprise proxies may use a single endpoint URL that doesn't follow the standard Gemini API path structure. Use `GEMINI_FULL_URL` to bypass SDK URL construction entirely:
+### Custom Endpoint
 
 ```bash
-export GEMINI_FULL_URL=https://proxy.corp.com/path/to/generateContent
-```
+# Standard proxy
+export GEMINI_HOST=https://your-proxy.example.com/v1/models
 
-This replaces the SDK-constructed URL on every request while keeping all message format conversion and response parsing.
+# Full URL override (bypasses SDK URL construction entirely)
+export GEMINI_FULL_URL=https://proxy.corp.com/path/to/generateContent
+
+# Vertex AI base URL
+pistachio config set geminiBaseURL https://us-central1-aiplatform.googleapis.com
+```
 
 ### Safety Settings
 
-Configure Gemini's content safety filters:
-
 ```bash
-pistachio config set geminiSafetySettings '[{"category":"HARM_CATEGORY_DANGEROUS_CONTENT","threshold":"BLOCK_NONE"},{"category":"HARM_CATEGORY_HARASSMENT","threshold":"BLOCK_ONLY_HIGH"}]'
+pistachio config set geminiSafetySettings '[{"category":"HARM_CATEGORY_DANGEROUS_CONTENT","threshold":"BLOCK_NONE"}]'
 ```
 
-Available categories: `HARM_CATEGORY_HARASSMENT`, `HARM_CATEGORY_HATE_SPEECH`, `HARM_CATEGORY_SEXUALLY_EXPLICIT`, `HARM_CATEGORY_DANGEROUS_CONTENT`, `HARM_CATEGORY_CIVIC_INTEGRITY`
+Categories: `HARM_CATEGORY_HARASSMENT`, `HARM_CATEGORY_HATE_SPEECH`, `HARM_CATEGORY_SEXUALLY_EXPLICIT`, `HARM_CATEGORY_DANGEROUS_CONTENT`, `HARM_CATEGORY_CIVIC_INTEGRITY`
 
-Available thresholds: `BLOCK_NONE`, `BLOCK_ONLY_HIGH`, `BLOCK_MEDIUM_AND_ABOVE`, `BLOCK_LOW_AND_ABOVE`
+Thresholds: `BLOCK_NONE`, `BLOCK_ONLY_HIGH`, `BLOCK_MEDIUM_AND_ABOVE`, `BLOCK_LOW_AND_ABOVE`
 
 ### Extended Thinking
 
-For models that support reasoning (Gemini 2.5+, 3.x):
-
 ```bash
-# Token budget for thinking (Gemini 2.5 models)
+# Token budget (Gemini 2.5)
 pistachio config set geminiThinkingConfig '{"thinkingBudget": 8192}'
 
-# Preset level (Gemini 3.x models)
+# Preset level (Gemini 3.x)
 pistachio config set geminiThinkingConfig '{"thinkingLevel": "high", "includeThoughts": true}'
 ```
 
 ### Structured Output
 
-JSON structured output is enabled by default for Gemini. To disable:
+JSON structured output is enabled by default. To disable:
 
 ```bash
 pistachio config set geminiStructuredOutputs false
 ```
 
-### Streaming vs Blocking
-
-Blocking mode is the default (enterprise-friendly). Enable streaming for direct API access:
-
-```bash
-# Via config (persistent)
-pistachio config set streaming false
-
-# Via environment variable (per-session)
-export LLM_RESPONSE=blocking
-```
-
 ### Enterprise Proxy Example (.env)
 
-**With OAuth2 (recommended for enterprise):**
-
 ```env
+# OAuth2 (recommended)
 GEMINI_OAUTH2_TOKEN_URL=https://proxy.corp.example.com/oauth2/token
 GEMINI_OAUTH2_CLIENT_ID=your_client_id
 GEMINI_OAUTH2_CLIENT_SECRET=your_client_secret
@@ -240,15 +407,7 @@ GEMINI_MODEL=gemini-2.5-flash
 NODE_EXTRA_CA_CERTS=./your-ca-cert.pem
 ```
 
-**With static bearer token:**
-
-```env
-GEMINI_AUTH_MODE=bearer
-GEMINI_BEARER_TOKEN=your_bearer_token
-GEMINI_HOST=https://proxy.corp.example.com/v1/models
-GEMINI_MODEL=gemini-2.5-flash
-NODE_EXTRA_CA_CERTS=./your-ca-cert.pem
-```
+---
 
 ## CLI Commands
 
@@ -295,6 +454,32 @@ pistachio serve              # Default port 3141
 pistachio serve --port 8080  # Custom port
 ```
 
+## Streaming vs Blocking
+
+Blocking mode is the default (enterprise-friendly). Enable streaming for direct API access:
+
+```bash
+# Via config (persistent)
+pistachio config set streaming true
+
+# Via environment variable (per-session)
+export LLM_RESPONSE=streaming
+```
+
+## Session Cost Tracking
+
+Pistachio tracks token usage and estimates cost in real time. Optionally set a budget limit:
+
+```bash
+# Set a $5 budget for the session
+pistachio config set maxSessionCost 5
+
+# Disable budget (default)
+pistachio config set maxSessionCost 0
+```
+
+When the budget is exceeded, the agent finishes the current step gracefully and stops.
+
 ## Configuration Reference
 
 All configuration is persisted via `pistachio config set <key> <value>`.
@@ -302,23 +487,47 @@ All configuration is persisted via `pistachio config set <key> <value>`.
 | Key | Type | Default | Description |
 |-----|------|---------|-------------|
 | `provider` | string | `gemini` | LLM provider (`gemini`, `openai`, `claude`, `ollama`) |
-| `apiKey` | string | — | API key for the configured provider |
-| `model` | string | `gemini-2.5-flash` | Model name |
+| `apiKey` | string | -- | API key for the configured provider |
+| `model` | string | `gemini-2.5-flash` | Model name (any model your provider supports) |
 | `maxSteps` | number | `25` | Maximum agent tool-use steps per turn |
+| `maxSessionCost` | number | `0` | Budget limit in USD (0 = unlimited) |
 | `streaming` | boolean | `false` | Use streaming (SSE) responses |
 | `theme` | string | `dark` | UI theme (`dark`, `light`) |
 | `autoConfirmTools` | boolean | `false` | Skip HITL confirmation for tool use |
 | `allowInsecureTLS` | boolean | `false` | Allow self-signed TLS certificates |
-| `proxy` | string | — | HTTP proxy URL |
+| `proxy` | string | -- | HTTP proxy URL |
 | `ollamaHost` | string | `http://localhost:11434/api` | Ollama server URL |
 | `geminiAuthMode` | string | `apiKey` | Gemini auth: `apiKey` or `bearer` |
 | `geminiSafetySettings` | array | `[]` | Gemini safety filter overrides |
 | `geminiThinkingConfig` | object | `{}` | Gemini thinking/reasoning config |
 | `geminiStructuredOutputs` | boolean | `true` | Enable Gemini structured JSON output |
-| `geminiOAuth2` | object | — | OAuth2 client_credentials config (`tokenUrl`, `clientId`, `clientSecret`) |
-| `geminiFullUrl` | string | — | Complete URL override for Gemini (bypasses SDK URL construction) |
+| `geminiOAuth2` | object | -- | OAuth2 client_credentials config |
+| `geminiBaseURL` | string | -- | Custom Vertex AI base URL |
 | `modelOverrides` | object | `{}` | Per-model LLM parameter overrides |
 | `sandbox` | object | disabled | OS-level sandboxing for shell commands |
+
+## Environment Variables Reference
+
+| Variable | Provider | Description |
+|----------|----------|-------------|
+| `GEMINI_API_KEY` | Gemini | API key |
+| `GOOGLE_GENERATIVE_AI_API_KEY` | Gemini | AI SDK default key |
+| `GOOGLE_API_KEY` | Gemini | Google API key |
+| `GEMINI_MODEL` | Gemini | Model override |
+| `GEMINI_HOST` | Gemini | Custom endpoint base URL |
+| `GEMINI_FULL_URL` | Gemini | Full URL override |
+| `GEMINI_BASE_URL` | Gemini | Vertex AI base URL |
+| `GEMINI_AUTH_MODE` | Gemini | Auth mode (`apiKey` or `bearer`) |
+| `GEMINI_BEARER_TOKEN` | Gemini | Bearer token |
+| `GEMINI_OAUTH2_TOKEN_URL` | Gemini | OAuth2 token endpoint |
+| `GEMINI_OAUTH2_CLIENT_ID` | Gemini | OAuth2 client ID |
+| `GEMINI_OAUTH2_CLIENT_SECRET` | Gemini | OAuth2 client secret |
+| `OPENAI_API_KEY` | OpenAI | API key |
+| `ANTHROPIC_API_KEY` | Claude | API key |
+| `OLLAMA_MODEL` | Ollama | Model override |
+| `OLLAMA_HOST` | Ollama | Server URL override |
+| `LLM_RESPONSE` | All | `streaming` or `blocking` |
+| `NODE_EXTRA_CA_CERTS` | All | Path to custom CA certificate |
 
 ## Built-in Tools
 
@@ -347,9 +556,10 @@ Pistachio provides 30+ tools the agent can use during a session:
 ```
 src/
 ├── cli.ts              # Entry point and command definitions
+├── version.ts          # App version (reads package.json)
 ├── core/               # Agent engine, config, sessions, context
 │   └── orchestration/  # Multi-agent pipeline (triage, reflexion, orchestrator)
-├── providers/ai-sdk/   # LLM provider adapters (Gemini, OpenAI, etc.)
+├── providers/ai-sdk/   # LLM provider adapters (Gemini, OpenAI, Claude, Ollama)
 ├── tools/              # Built-in tool implementations
 ├── ui/                 # Ink/React terminal UI components
 ├── hooks/              # Lifecycle hooks system
@@ -451,6 +661,7 @@ The orchestration system lives in `src/core/orchestration/` with these modules:
 | `profiles.ts` | `REVIEWER_PROFILE`, `VERIFIER_PROFILE`, and `AgentDefinition` constants |
 | `agent-factory.ts` | Creates configured `AgentCoreV2` instances per pipeline role with profile-filtered tools |
 | `orchestrator.ts` | Pipeline state machine — triage, strategy selection, stage runners, gate logic |
+| `scheduler.ts` | DAG-based parallel step execution with concurrency control |
 
 The pipeline is triggered through the existing `task_agent` tool via an optional `orchestratorConfig` on `SubagentTool`. It uses dynamic `import()` to avoid circular dependencies.
 

@@ -1,3 +1,9 @@
+/**
+ * @component ReadBlock
+ * @part Tool Execution
+ * @description A specialized UI block for rendering `read_file` results.
+ * Includes "read-aware" metadata like line counts and file paths.
+ */
 import React from 'react';
 import { Text } from 'ink';
 import { ToolCallBlock } from './ToolCallBlock.js';
@@ -20,7 +26,7 @@ interface ReadBlockProps {
  *     └ Fetched N chars
  */
 export const ReadBlock: React.FC<ReadBlockProps> = ({ toolStatus }) => {
-  const { name, status, output, errorMessage } = toolStatus;
+  const { name, status, output, errorMessage, durationMs } = toolStatus;
   const arg = getArgSummary(toolStatus);
 
   const variant: StatusDotVariant =
@@ -41,7 +47,7 @@ export const ReadBlock: React.FC<ReadBlockProps> = ({ toolStatus }) => {
   }
 
   return (
-    <ToolCallBlock toolName={label} args={arg} variant={variant}>
+    <ToolCallBlock toolName={label} args={arg} variant={variant} durationMs={durationMs}>
       {summary && (
         <TreeConnector>
           <Text dimColor>{summary}</Text>

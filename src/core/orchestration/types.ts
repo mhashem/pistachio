@@ -147,6 +147,7 @@ export type PipelineEventType =
   | 'agent-retry'
   | 'gate-pass'
   | 'gate-fail'
+  | 'state-update'
   | 'pipeline-complete'
   | 'pipeline-error';
 

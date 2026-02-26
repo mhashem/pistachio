@@ -1,3 +1,9 @@
+/**
+ * @component ClarificationPrompt
+ * @part Human-in-the-Loop (HITL)
+ * @description An interactive input field that appears when the agent needs more information.
+ * Blocks the execution pipeline until the user provides an answer or cancels.
+ */
 import React from 'react';
 import { Box, Text, useInput } from 'ink';
 import { theme } from './theme.js';

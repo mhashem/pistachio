@@ -2,19 +2,19 @@ import React from 'react';
 import { render } from 'ink-testing-library';
 import { Box, Text } from 'ink';
 import { describe, expect, it } from 'vitest';
-import { CookingSpinner } from '../CookingSpinner.js';
+import { ThinkingSpinner } from '../ThinkingSpinner.js';
 
-describe('CookingSpinner', () => {
-  it('renders Cooking label with elapsed time', () => {
-    const { lastFrame } = render(<CookingSpinner elapsedMs={31000} />);
+describe('ThinkingSpinner', () => {
+  it('renders Thinking label with elapsed time', () => {
+    const { lastFrame } = render(<ThinkingSpinner elapsedMs={31000} />);
     const frame = lastFrame() ?? '';
-    expect(frame).toContain('Cooking');
+    expect(frame).toContain('Thinking');
     expect(frame).toContain('31s');
   });
 
   it('shows token metrics when provided', () => {
     const { lastFrame } = render(
-      <CookingSpinner elapsedMs={5000} inputTokens={831} outputTokens={200} />,
+      <ThinkingSpinner elapsedMs={5000} inputTokens={831} outputTokens={200} />,
     );
     const frame = lastFrame() ?? '';
     expect(frame).toContain('831');
@@ -24,7 +24,7 @@ describe('CookingSpinner', () => {
 
   it('shows thinking duration when provided', () => {
     const { lastFrame } = render(
-      <CookingSpinner elapsedMs={10000} thinkingDurationMs={3000} />,
+      <ThinkingSpinner elapsedMs={10000} thinkingDurationMs={3000} />,
     );
     const frame = lastFrame() ?? '';
     expect(frame).toContain('thought for 3s');
@@ -32,16 +32,16 @@ describe('CookingSpinner', () => {
 
   it('renders children as nested content', () => {
     const { lastFrame } = render(
-      <CookingSpinner elapsedMs={1000}>
+      <ThinkingSpinner elapsedMs={1000}>
         <Text>child content</Text>
-      </CookingSpinner>,
+      </ThinkingSpinner>,
     );
     const frame = lastFrame() ?? '';
     expect(frame).toContain('child content');
   });
 
   it('renders the asterisk brew icon', () => {
-    const { lastFrame } = render(<CookingSpinner elapsedMs={0} />);
+    const { lastFrame } = render(<ThinkingSpinner elapsedMs={0} />);
     const frame = lastFrame() ?? '';
     expect(frame).toContain('*');
   });

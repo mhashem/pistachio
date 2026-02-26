@@ -1,3 +1,9 @@
+/**
+ * @component SessionHeader
+ * @part Branding & Onboarding
+ * @description A metadata block displayed immediately after the Banner.
+ * Shows the current working directory and high-level provider configuration.
+ */
 import React from 'react';
 import { Box, Text } from 'ink';
 

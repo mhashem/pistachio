@@ -1,3 +1,12 @@
+/**
+ * @component BadgeChip
+ * @part UI Primitives
+ * @description A compact, color-coded status tag used to label tool types or special states.
+ * 
+ * @example
+ * [ RUN ] (Green)
+ * [ TEST ] (Yellow)
+ */
 import React from 'react';
 import { Text } from 'ink';
 import chalk from 'chalk';

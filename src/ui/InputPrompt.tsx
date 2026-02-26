@@ -1,3 +1,9 @@
+/**
+ * @component InputPrompt
+ * @part Root Layout
+ * @description The primary interactive command-line interface for the user.
+ * Supports multi-line editing, slash-command autocompletion, and @mention file loading.
+ */
 import React, { useCallback, useMemo, useRef, useState } from 'react';
 import { Box, Text, useInput } from 'ink';
 import chalk from 'chalk';
