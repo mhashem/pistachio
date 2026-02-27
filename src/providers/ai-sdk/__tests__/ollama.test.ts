@@ -17,10 +17,10 @@ describe('Ollama Provider', () => {
   });
 
   it('should create an ollama model with custom options', () => {
-    const model = createOllamaModel('llama3.1', 'http://custom-host:11434/api') as any;
+    const model = createOllamaModel('llama3.1', 'http://custom-host:11434') as any;
     expect(model.modelId).toBe('mock-ollama-model');
     expect(createOllama).toHaveBeenCalledWith({
-      baseURL: 'http://custom-host:11434/api',
+      baseURL: 'http://custom-host:11434',
     });
     const ollamaInstance = vi.mocked(createOllama).mock.results[0].value;
     expect(ollamaInstance).toHaveBeenCalledWith('llama3.1');

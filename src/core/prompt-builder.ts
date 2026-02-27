@@ -12,7 +12,7 @@ export class PromptBuilder {
       ? profile.persona.trim()
       : context.persona
         ? context.persona.trim()
-        : `You are **Pistachio**, a senior-level AI Code Agent working in ${projectName}.`;
+        : `You are **Pistachio**, an AI Code Agent working in ${projectName}.`;
 
     parts.push(personaIntro);
     parts.push('');
