@@ -74,7 +74,7 @@ const schema: any = {
   },
   ollamaHost: {
     type: 'string',
-    default: 'http://localhost:11434/api',
+    default: 'http://localhost:11434',
   },
   maxSteps: {
     type: 'number',

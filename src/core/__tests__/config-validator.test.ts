@@ -10,7 +10,7 @@ vi.mock('../config.js', () => {
   store.set('provider', 'gemini');
   store.set('model', 'gemini-1.5-pro');
   store.set('maxSteps', 25);
-  store.set('ollamaHost', 'http://localhost:11434/api');
+  store.set('ollamaHost', 'http://localhost:11434');
   store.set('sandbox', {
     enabled: false,
     allowNetwork: false,
@@ -40,7 +40,7 @@ describe('validateConfig', () => {
     mockStore.set('apiKey', undefined);
     mockStore.set('maxSteps', 25);
     mockStore.set('proxy', undefined);
-    mockStore.set('ollamaHost', 'http://localhost:11434/api');
+    mockStore.set('ollamaHost', 'http://localhost:11434');
     mockStore.set('sandbox', {
       enabled: false,
       allowNetwork: false,

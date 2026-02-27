@@ -3,7 +3,7 @@ import type { LanguageModel } from 'ai';
 
 /**
  * Creates an Ollama language model.
- * Defaults to 'llama3.2' and 'http://localhost:11434/api' if not provided.
+ * Defaults to 'llama3.2' and 'http://localhost:11434' if not provided.
  */
 export function createOllamaModel(model: string = 'llama3.2', baseURL?: string): LanguageModel {
   const ollama = createOllama({

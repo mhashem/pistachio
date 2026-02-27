@@ -136,7 +136,7 @@ pistachio config set provider ollama
 pistachio chat
 ```
 
-That's it. No API key needed. Pistachio connects to `http://localhost:11434/api` by default.
+That's it. No API key needed. Pistachio connects to `http://localhost:11434` by default.
 
 ### Selecting an Ollama Model
 
@@ -180,10 +180,10 @@ If Ollama runs on a different machine or port:
 
 ```bash
 # Via config (persistent)
-pistachio config set ollamaHost http://192.168.1.100:11434/api
+pistachio config set ollamaHost http://192.168.1.100:11434
 
 # Via environment variable (per-session)
-export OLLAMA_HOST=http://my-gpu-server:11434/api
+export OLLAMA_HOST=http://my-gpu-server:11434
 pistachio chat
 ```
 
@@ -496,7 +496,7 @@ All configuration is persisted via `pistachio config set <key> <value>`.
 | `autoConfirmTools` | boolean | `false` | Skip HITL confirmation for tool use |
 | `allowInsecureTLS` | boolean | `false` | Allow self-signed TLS certificates |
 | `proxy` | string | -- | HTTP proxy URL |
-| `ollamaHost` | string | `http://localhost:11434/api` | Ollama server URL |
+| `ollamaHost` | string | `http://localhost:11434` | Ollama server URL |
 | `geminiAuthMode` | string | `apiKey` | Gemini auth: `apiKey` or `bearer` |
 | `geminiSafetySettings` | array | `[]` | Gemini safety filter overrides |
 | `geminiThinkingConfig` | object | `{}` | Gemini thinking/reasoning config |
