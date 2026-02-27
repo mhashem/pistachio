@@ -10,12 +10,22 @@ export interface GeminiModelOptions {
   baseURL?: string;
   customFetch?: typeof globalThis.fetch;
   headers?: Record<string, string>;
+  project?: string;
+  location?: string;
   /** OAuth2 client_credentials config (required). */
   oauth2: OAuth2Config;
 }
 
 export function createGeminiModel(options: GeminiModelOptions): LanguageModel {
-  const { model = 'gemini-2.5-flash', baseURL, customFetch, headers, oauth2 } = options;
+  const {
+    model = 'gemini-2.5-flash',
+    baseURL,
+    customFetch,
+    headers,
+    oauth2,
+    project,
+    location,
+  } = options;
 
   const tokenManager = new OAuth2TokenManager(oauth2, customFetch);
   const baseFetch = customFetch ?? globalThis.fetch;
@@ -38,9 +48,9 @@ export function createGeminiModel(options: GeminiModelOptions): LanguageModel {
 
   const provider = createVertex({
     // Project/location are required by the Vertex AI SDK; use 'custom' as dummy
-    // values since the real routing is handled by the baseURL/OAuth2 layer.
-    project: 'custom',
-    location: 'custom',
+    // values if not provided, assuming routing is handled by baseURL/OAuth2.
+    project: project ?? 'custom',
+    location: location ?? 'custom',
     baseURL: baseURL,
     fetch: authFetch,
     // Suppress google-auth-library ADC by providing a no-op authClient
