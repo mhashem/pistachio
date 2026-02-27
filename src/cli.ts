@@ -201,6 +201,16 @@ const startChat = async (options: ChatOptions) => {
         ? (process.env.GEMINI_BASE_URL ?? config.get('geminiBaseURL') ?? undefined)
         : undefined;
 
+    // Resolve Gemini Project and Location
+    const geminiProject =
+      providerName === 'gemini'
+        ? (process.env.GEMINI_PROJECT ?? config.get('geminiProject') ?? undefined)
+        : undefined;
+    const geminiLocation =
+      providerName === 'gemini'
+        ? (process.env.GEMINI_LOCATION ?? config.get('geminiLocation') ?? undefined)
+        : undefined;
+
     // Gemini requires OAuth2
     if (providerName === 'gemini' && !geminiOAuth2) {
       console.error(chalk.red(`${figures.cross} OAuth2 config required for Gemini.`));
@@ -241,6 +251,8 @@ const startChat = async (options: ChatOptions) => {
       providerName === 'gemini'
         ? {
             baseURL: geminiBaseURL,
+            project: geminiProject,
+            location: geminiLocation,
             oauth2: geminiOAuth2!, // Guaranteed by guard above
           }
         : undefined;
@@ -250,7 +262,9 @@ const startChat = async (options: ChatOptions) => {
       providerName === 'ollama' ? (process.env.OLLAMA_HOST ?? config.get('ollamaHost')) : undefined;
 
     if (providerName === 'gemini') {
-      logger.debug(`Gemini: model=${modelName} baseURL=${geminiBaseURL ?? 'default'} auth=oauth2`);
+      logger.debug(
+        `Gemini: model=${modelName} project=${geminiProject} location=${geminiLocation} baseURL=${geminiBaseURL ?? 'default'} auth=oauth2`,
+      );
     } else if (providerName === 'ollama') {
       logger.debug(`Ollama: model=${modelName} host=${host}`);
     }

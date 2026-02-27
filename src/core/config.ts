@@ -55,6 +55,10 @@ interface ConfigSchema {
   };
   /** Custom base URL for the Vertex AI endpoint (e.g. enterprise proxy). */
   geminiBaseURL?: string;
+  /** Google Cloud Project ID for Vertex AI. */
+  geminiProject?: string;
+  /** Google Cloud Location (region) for Vertex AI. */
+  geminiLocation?: string;
 }
 
 const schema: any = {
@@ -142,6 +146,12 @@ const schema: any = {
     },
   },
   geminiBaseURL: {
+    type: 'string',
+  },
+  geminiProject: {
+    type: 'string',
+  },
+  geminiLocation: {
     type: 'string',
   },
 };

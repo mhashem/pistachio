@@ -503,6 +503,8 @@ All configuration is persisted via `pistachio config set <key> <value>`.
 | `geminiStructuredOutputs` | boolean | `true` | Enable Gemini structured JSON output |
 | `geminiOAuth2` | object | -- | OAuth2 client_credentials config |
 | `geminiBaseURL` | string | -- | Custom Vertex AI base URL |
+| `geminiProject` | string | -- | Google Cloud Project for Vertex AI |
+| `geminiLocation` | string | -- | Google Cloud Location for Vertex AI |
 | `modelOverrides` | object | `{}` | Per-model LLM parameter overrides |
 | `sandbox` | object | disabled | OS-level sandboxing for shell commands |
 
@@ -522,6 +524,8 @@ All configuration is persisted via `pistachio config set <key> <value>`.
 | `GEMINI_OAUTH2_TOKEN_URL` | Gemini | OAuth2 token endpoint |
 | `GEMINI_OAUTH2_CLIENT_ID` | Gemini | OAuth2 client ID |
 | `GEMINI_OAUTH2_CLIENT_SECRET` | Gemini | OAuth2 client secret |
+| `GEMINI_PROJECT` | Gemini | Vertex AI Project ID |
+| `GEMINI_LOCATION` | Gemini | Vertex AI Location (region) |
 | `OPENAI_API_KEY` | OpenAI | API key |
 | `ANTHROPIC_API_KEY` | Claude | API key |
 | `OLLAMA_MODEL` | Ollama | Model override |
