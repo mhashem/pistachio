@@ -116,7 +116,7 @@ describe('orchestrate — plan-implement-review strategy', () => {
     const mockAgent = new MockAgent([
       makePlan(), // Planner generateObject
       'Implemented step 1', // Implementer chat (step 1)
-      '```json\n{"passed": true, "command": "npm test", "summary": "All tests passed"}\n```', // Verifier chat (step 1)
+      { passed: true, command: 'npm test', summary: 'All tests passed' }, // Verifier generateObject (step 1)
       makeApprovedVerdict(), // Reviewer generateObject
     ]);
     (createPipelineAgent as any).mockReturnValue(mockAgent);
@@ -148,7 +148,7 @@ describe('orchestrate — full-pipeline strategy', () => {
       makePlan(), // Planner generateObject
       makeApprovedVerdict(), // Reviewer (plan) generateObject
       'Implemented everything', // Implementer chat (step 1)
-      '```json\n{"passed": true, "command": "npm test", "summary": "All tests passed"}\n```', // Verifier chat (step 1)
+      { passed: true, command: 'npm test', summary: 'All tests passed' }, // Verifier generateObject (step 1)
       makeApprovedVerdict(), // Reviewer (code) generateObject
     ]);
     (createPipelineAgent as any).mockReturnValue(mockAgent);
@@ -180,10 +180,10 @@ describe('gate failure and reflexion', () => {
     const mockAgent = new MockAgent([
       makePlan(), // Planner
       'First attempt', // Implementer (cycle 1, step 1)
-      '```json\n{"passed": true, "command": "npm test", "summary": "Tests passed"}\n```', // Verifier (cycle 1, step 1)
+      { passed: true, command: 'npm test', summary: 'Tests passed' }, // Verifier generateObject (cycle 1, step 1)
       makeRejectedVerdict(), // Reviewer (rejected)
       'Second attempt', // Implementer retry (cycle 2, step 1)
-      '```json\n{"passed": true, "command": "npm test", "summary": "Tests passed"}\n```', // Verifier retry (cycle 2, step 1)
+      { passed: true, command: 'npm test', summary: 'Tests passed' }, // Verifier generateObject (cycle 2, step 1)
       makeApprovedVerdict(), // Reviewer (approved)
     ]);
     (createPipelineAgent as any).mockReturnValue(mockAgent);
@@ -252,17 +252,12 @@ describe('reviewer error', () => {
       strategy: 'plan-implement-review',
     });
 
-    let chatCallCount = 0;
     const mockAgent = {
-      chat: vi.fn().mockImplementation(() => {
-        chatCallCount++;
-        if (chatCallCount === 1) return 'Implemented';
-        // Verifier response
-        return '```json\n{"passed": true, "command": "npm test", "summary": "OK"}\n```';
-      }),
+      chat: vi.fn().mockResolvedValue('Implemented'), // Implementer
       generateObject: vi
         .fn()
         .mockResolvedValueOnce(makePlan()) // Planner
+        .mockResolvedValueOnce({ passed: true, command: 'npm test', summary: 'OK' }) // Verifier
         .mockRejectedValue(new Error('Reviewer failed')), // Reviewer
     };
     (createPipelineAgent as any).mockReturnValue(mockAgent);
@@ -273,6 +268,59 @@ describe('reviewer error', () => {
     // Should succeed because reviewer error → advisory pass (approved: true)
     expect(state.codeReview?.approved).toBe(true);
     expect(state.codeReview?.summary).toContain('Advisory pass');
+  });
+});
+
+// ── S4: Verifier override (containsObviousFailure) ───────────────────────────
+
+describe('verifier obvious failure override', () => {
+  it('overrides passed=true when output contains FAIL', async () => {
+    (triageTask as any).mockResolvedValue({
+      complexity: 'moderate',
+      obvious: true,
+      risk: 'medium',
+      strategy: 'plan-implement-review',
+    });
+
+    const mockAgent = new MockAgent([
+      makePlan(), // Planner
+      'Implemented step 1', // Implementer
+      { passed: true, command: 'npm test', output: '3 tests FAIL', summary: 'Tests ran' }, // Verifier says passed but output has FAIL
+      makeApprovedVerdict(), // Reviewer
+    ]);
+    (createPipelineAgent as any).mockReturnValue(mockAgent);
+
+    const config = makeConfig({ maxPipelineRetries: 0 });
+    const { state } = await orchestrate('Fix bug', config);
+
+    // The verifier returned passed=true but output has "FAIL" → should be overridden
+    const stepResult = state.stepResults.get(1);
+    expect(stepResult).toBeDefined();
+    expect(stepResult!.success).toBe(false);
+  });
+
+  it('accepts passed=true when output is clean', async () => {
+    (triageTask as any).mockResolvedValue({
+      complexity: 'moderate',
+      obvious: true,
+      risk: 'medium',
+      strategy: 'plan-implement-review',
+    });
+
+    const mockAgent = new MockAgent([
+      makePlan(), // Planner
+      'Implemented step 1', // Implementer
+      { passed: true, command: 'npm test', output: 'All 5 tests passed', summary: 'OK' }, // Verifier clean output
+      makeApprovedVerdict(), // Reviewer
+    ]);
+    (createPipelineAgent as any).mockReturnValue(mockAgent);
+
+    const config = makeConfig({ maxPipelineRetries: 0 });
+    const { state } = await orchestrate('Fix bug', config);
+
+    const stepResult = state.stepResults.get(1);
+    expect(stepResult).toBeDefined();
+    expect(stepResult!.success).toBe(true);
   });
 });
 

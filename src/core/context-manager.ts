@@ -13,8 +13,70 @@ export class ContextManager {
   private skills: Skill[] = [];
   private indexer = new CodebaseIndexer();
   private workspaceFiles: string[] = [];
+  private workspaceRoot: string = '';
+
+  /**
+   * S7/P3.15: Load a shallow repo map (depth 1) initially.
+   * Only lists root directories with file counts, not full content.
+   * Use expandRepoMap() for on-demand deep loading of specific paths.
+   */
+  async loadShallowRepoMap(workspaceRoot: string): Promise<string> {
+    const ig = ignore();
+    ig.add(['node_modules', '.git', '.agent', 'dist', '.DS_Store']);
+
+    try {
+      const gitignoreContent = await fs.readFile(path.join(workspaceRoot, '.gitignore'), 'utf-8');
+      ig.add(gitignoreContent);
+    } catch {
+      // No .gitignore
+    }
+
+    const entries = await fs.readdir(workspaceRoot, { withFileTypes: true });
+    const lines: string[] = [];
+
+    for (const entry of entries) {
+      if (ig.ignores(entry.name) || ig.ignores(entry.name + '/')) continue;
+
+      if (entry.isDirectory()) {
+        try {
+          const subEntries = await fs.readdir(path.join(workspaceRoot, entry.name));
+          const fileCount = subEntries.length;
+          lines.push(`📁 ${entry.name}/ (${fileCount} items)`);
+        } catch {
+          lines.push(`📁 ${entry.name}/`);
+        }
+      } else {
+        lines.push(`📄 ${entry.name}`);
+      }
+    }
+
+    return lines.join('\n');
+  }
+
+  /**
+   * S7/P3.15: Deep-load repo map for a specific subdirectory.
+   * Returns the indexer output for files under the given path.
+   */
+  async expandRepoMap(subPath: string): Promise<string> {
+    if (!this.workspaceRoot) return '';
+    const fullPath = path.join(this.workspaceRoot, subPath);
+
+    try {
+      const stats = await fs.stat(fullPath);
+      if (!stats.isDirectory()) return '';
+    } catch {
+      return '';
+    }
+
+    // Get files under this path
+    const subFiles = this.workspaceFiles.filter((f) => f.startsWith(subPath));
+    if (subFiles.length === 0) return '';
+
+    return this.indexer.index(this.workspaceRoot, subFiles);
+  }
 
   async loadContext(workspaceRoot: string): Promise<void> {
+    this.workspaceRoot = workspaceRoot;
     const agentDirs = ['.agent', '.agents'];
 
     for (const dir of agentDirs) {

@@ -1380,6 +1380,7 @@ export const App: React.FC<AppProps> = ({
         <HierarchicalTaskGrid
           stepResults={agent.getSharedState().stepResults}
           totalSteps={agent.getSharedState().plan?.steps.length || 0}
+          toolStatuses={state.toolStatuses}
         />
       )}
 
@@ -1418,15 +1419,19 @@ export const App: React.FC<AppProps> = ({
           activeAgent={state.activeAgent}
           rationale={agent.getSharedState().triageResult.rationale}
         >
-          {state.toolStatuses
-            .filter((t) => t.status === 'running')
-            .map((t, i) => (
-              <Box key={i} marginLeft={1}>
-                <Text color="gray">{theme.icons.treeCorner} </Text>
-                <Text>{t.name}</Text>
-                <Text dimColor color="gray">{`   ${getArgSummary(t)}`}</Text>
-              </Box>
-            ))}
+          {!state.showTaskTracker && (
+            <Box flexDirection="column">
+              {state.toolStatuses
+                .filter((t) => t.status === 'running')
+                .map((t, i) => (
+                  <Box key={i} marginLeft={1}>
+                    <Text color="gray">{theme.icons.treeCorner} </Text>
+                    <Text>{t.name}</Text>
+                    <Text dimColor color="gray">{`   ${getArgSummary(t)}`}</Text>
+                  </Box>
+                ))}
+            </Box>
+          )}
           {state.readFileCount > 0 && (
             <FileReadProgress
               fileCount={state.readFileCount}

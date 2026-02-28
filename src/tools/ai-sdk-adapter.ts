@@ -11,11 +11,15 @@ import {
 import { type AgentProfile, isToolAllowed } from '../core/agent-profiles.js';
 import { applyEdits } from '../core/file-utils.js';
 import * as fs from 'fs/promises';
+import { config } from '../core/config.js';
 
 /**
- * Maximum characters kept from a single tool result before truncation.
+ * Default max tokens for tool output (configurable via toolOutputMaxTokens).
+ * Uses 4:1 char-to-token ratio approximation.
  */
-const MAX_TOOL_OUTPUT = 20_000;
+const DEFAULT_MAX_TOOL_TOKENS = 5_000;
+const HEAD_RATIO = 0.6;
+const TAIL_RATIO = 0.3;
 
 export type HitlFn = (
   toolName: string,
@@ -31,15 +35,34 @@ export interface SpinnerFns {
 }
 
 /**
- * Truncates tool output to MAX_TOOL_OUTPUT characters.
+ * Truncates tool output using head+tail strategy to preserve error messages.
+ *
+ * Instead of chopping the tail (losing error messages at the end),
+ * keeps HEAD_RATIO from the start + TAIL_RATIO from the end, with a
+ * truncation marker in the middle. This ensures both the beginning
+ * context and trailing errors/summaries are preserved.
+ *
+ * Uses 4:1 char-to-token ratio approximation to avoid TokenManager dependency.
  */
 function truncateToolOutput(raw: unknown, toolName: string): string {
   const str = typeof raw === 'string' ? raw : JSON.stringify(raw);
-  if (str.length <= MAX_TOOL_OUTPUT) return str;
-  logger.debug(`Tool output truncated for ${toolName}: ${str.length} → ${MAX_TOOL_OUTPUT} chars`);
+  const maxTokens = config.get('toolOutputMaxTokens') ?? DEFAULT_MAX_TOOL_TOKENS;
+  const maxChars = maxTokens * 4; // Approximate 4 chars per token
+
+  if (str.length <= maxChars) return str;
+
+  const headChars = Math.floor(maxChars * HEAD_RATIO);
+  const tailChars = Math.floor(maxChars * TAIL_RATIO);
+  const omitted = str.length - headChars - tailChars;
+
+  logger.debug(
+    `Tool output truncated for ${toolName}: ${str.length} chars → head(${headChars}) + tail(${tailChars})`,
+  );
+
   return (
-    str.slice(0, MAX_TOOL_OUTPUT) +
-    `\n\n[Output truncated — ${str.length.toLocaleString()} chars total, showing first ${MAX_TOOL_OUTPUT.toLocaleString()}]`
+    str.slice(0, headChars) +
+    `\n\n[…truncated ${omitted.toLocaleString()} chars from middle…]\n\n` +
+    str.slice(-tailChars)
   );
 }
 

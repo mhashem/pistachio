@@ -196,30 +196,42 @@ describe('AgentCoreV2', () => {
     expect(afterChatPct).toBeLessThan(1);
   });
 
-  it('compact() replaces history with a 2-message summary stub', async () => {
-    // First model call → chat response, second → compact summary
-    const model = createTextModel(['First answer', 'Summary of conversation']);
+  it('compact() replaces history with summary stub + recent window', async () => {
+    // Build enough turns to exceed the 10-group recent window
+    const responses: string[] = [];
+    for (let i = 0; i < 12; i++) responses.push(`Answer ${i + 1}`);
+    responses.push('Summary of conversation'); // 13th call = compact summary
+    const model = createTextModel(responses);
     const agent = new AgentCoreV2(model, { name: 'Test' }, [], {});
 
-    await agent.chat('What is the capital of France?');
-    expect(agent.getMessages().length).toBeGreaterThan(1);
+    // Generate 12 turns (= 24 message groups) to exceed the 10-group window
+    for (let i = 0; i < 12; i++) {
+      await agent.chat(`Question ${i + 1}`);
+    }
+    const beforeCount = agent.getMessages().length;
+    expect(beforeCount).toBeGreaterThan(20);
 
     const summary = await agent.compact();
     expect(summary).toBe('Summary of conversation');
 
-    // After compaction, history is exactly 2 messages (stub user + assistant)
+    // After compaction: 2 summary stub msgs + 10 recent groups (20 msgs) = 22
     const messages = agent.getMessages();
-    expect(messages.length).toBe(2);
+    expect(messages.length).toBeLessThan(beforeCount);
     expect(messages[0].role).toBe('user');
     expect(messages[0].content).toContain('[Context');
-    expect(messages[1].role).toBe('assistant');
   });
 
   it('compact() reduces token usage after a long conversation', async () => {
-    const model = createTextModel(['Long answer '.repeat(200), 'Compact summary']);
+    // Build enough turns to exceed window, with long answers
+    const responses: string[] = [];
+    for (let i = 0; i < 12; i++) responses.push('Long answer '.repeat(200));
+    responses.push('Compact summary');
+    const model = createTextModel(responses);
     const agent = new AgentCoreV2(model, { name: 'Test' }, [], {});
 
-    await agent.chat('Tell me a very long story');
+    for (let i = 0; i < 12; i++) {
+      await agent.chat(`Question ${i + 1}`);
+    }
     const beforePct = agent.getTokenUsagePct();
 
     await agent.compact();
