@@ -10,7 +10,7 @@
  * 6. Iteration-aware warnings
  */
 
-import type { SharedState } from './types.js';
+import type { ReviewVerdict, SharedState } from './types.js';
 import { formatReflectionsForPrompt } from './reflexion.js';
 
 // ── Reasoning Protocol ───────────────────────────────────────────────────────
@@ -294,17 +294,61 @@ ${stepResultsBlock(state)}
 
 ${implementationSummary}
 
-## Output Format
+## Output
 
-Output a JSON verdict inside a \`\`\`json code fence:
-
-\`\`\`json
-{
-  "passed": true,
-  "command": "npm test",
-  "output": "...",
-  "summary": "Step X verified successfully."
-}
-\`\`\`
+Provide your verdict as a structured object with:
+- **passed**: true if verification succeeded, false if it failed
+- **command**: the exact command you ran
+- **output**: relevant output or error messages
+- **summary**: one-line summary of the result
 ${reflectionBlock(state, 'verifier', iteration)}`;
+}
+
+/**
+ * S4: Plan refinement prompt — asks planner to adjust specific steps
+ * rather than replanning from scratch.
+ */
+export function buildRefinementPrompt(state: SharedState, reviewFeedback: ReviewVerdict): string {
+  const issuesList = reviewFeedback.issues
+    .map(
+      (i) =>
+        `- [${i.severity}] ${i.description}${i.location ? ` (at ${i.location})` : ''}${i.suggestion ? ` — Suggestion: ${i.suggestion}` : ''}`,
+    )
+    .join('\n');
+
+  return `${REACT_PREAMBLE}
+
+## Role: Architect & Planner (Refinement Mode)
+
+You are a **Pistachio Planner** operating in **refinement mode**. The original plan has been reviewed and specific issues were found. Your job is to produce a **minimal set of changes** to fix these issues — NOT a complete replan.
+
+${triageBlock(state)}
+
+## User Task
+
+${state.userTask}
+
+${planBlock(state)}
+
+## Reviewer Feedback
+
+**Summary**: ${reviewFeedback.summary}
+
+**Issues**:
+${issuesList}
+
+**Suggestions**: ${reviewFeedback.suggestions.join('; ') || 'None'}
+
+## Instructions
+
+1. Analyze each reviewer issue and determine which plan steps need to change.
+2. Produce ONLY the steps that need modification or addition.
+3. List any step orders that should be removed entirely.
+4. Preserve all unchanged steps — do NOT include them in your output.
+5. Ensure dependencies remain valid after your changes.
+
+Provide your refinement as a structured object with:
+- **changedSteps**: array of modified or new plan steps (full step objects)
+- **removedStepOrders**: array of step order numbers to remove
+- **reason**: brief explanation of what was changed and why`;
 }

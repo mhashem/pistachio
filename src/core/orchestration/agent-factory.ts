@@ -65,7 +65,10 @@ export function createPipelineAgent(
     `AgentFactory: creating ${definition.role} agent — profile: ${definition.profile.name}, tools: ${Object.keys(filteredTools).length}, session: ${childSessionId}`,
   );
 
-  return new AgentCoreV2(config.model, config.context, config.skills, filteredTools, {
+  // S4: Per-role model selection — use role-specific model if configured, else default
+  const roleModel = config.roleModels?.[definition.role] ?? config.model;
+
+  return new AgentCoreV2(roleModel, config.context, config.skills, filteredTools, {
     maxSteps: definition.profile.maxSteps,
     llmHooks: config.llmHooks,
     profile: definition.profile,

@@ -10,8 +10,9 @@ import type { LLMHooks } from '../hooks/llm-hooks.js';
 import { session } from './session.js';
 import type { AgentProfile } from './agent-profiles.js';
 import { SessionStore } from './session-store.js';
+import { getModelCapabilities, selectCompactionModel } from './model-registry.js';
+import { ConversationWindow } from './conversation-window.js';
 
-const MAX_TOKENS = 1_000_000;
 /** Warn the user when token usage passes this fraction. */
 export const COMPACTION_WARN_PCT = 0.7;
 /** Auto-compact before a turn when token usage passes this fraction. */
@@ -46,6 +47,8 @@ export interface AgentOptions {
   sessionStore?: SessionStore;
   /** S45: Session ID for persistence. Required if sessionStore is provided. */
   sessionId?: string;
+  /** Optional cheaper model for compaction (summarization). Auto-selected if omitted. */
+  compactionModel?: LanguageModel;
 }
 
 export class AgentCoreV2 {
@@ -69,6 +72,14 @@ export class AgentCoreV2 {
   private llmHooks?: LLMHooks;
   private turnCount = 0;
   private lastTurnInterrupted = false;
+  /** Resolved model ID for capability lookups. */
+  private modelId: string;
+  /** Resolved provider ID for capability lookups. */
+  private providerId: string;
+  /** Cheaper model used for compaction/summarization. Falls back to this.model. */
+  private compactionModel: LanguageModel;
+  /** Rolling-window conversation management for incremental compaction. */
+  private window: ConversationWindow = new ConversationWindow();
   /** The active agent profile. Exposed for UI display. */
   public readonly profile?: AgentProfile;
   /** S45: SQLite session store for persistence. */
@@ -86,6 +97,9 @@ export class AgentCoreV2 {
     this.profile = options.profile;
     this.sessionStore = options.sessionStore;
     this.sessionId = options.sessionId;
+    this.modelId = (model as any).modelId ?? 'unknown';
+    this.providerId = (model as any).provider ?? 'unknown';
+    this.compactionModel = options.compactionModel ?? model;
     this.sharedState = {
       triageResult: {
         complexity: 'moderate',
@@ -326,15 +340,16 @@ export class AgentCoreV2 {
   }
 
   /**
-   * Returns the current token usage as a fraction of MAX_TOKENS (0–1).
+   * Returns the current token usage as a fraction of the model's context window (0–1).
    * Includes the system prompt so the estimate matches what gets sent to the API.
    */
   getTokenUsagePct(): number {
+    const caps = getModelCapabilities(this.modelId, this.providerId);
     const legacy: Message[] = [
       { role: 'system', content: this.systemPrompt },
       ...this.coreToLegacyMessages(this.messages),
     ];
-    return this.tokenManager.countMessagesTokens(legacy) / MAX_TOKENS;
+    return this.tokenManager.countMessagesTokens(legacy) / caps.contextWindow;
   }
 
   /**
@@ -345,37 +360,27 @@ export class AgentCoreV2 {
    * Returns the summary text so the caller can display it.
    */
   async compact(): Promise<string> {
-    const legacy = this.coreToLegacyMessages(this.messages);
-    if (legacy.length === 0) return '';
-
-    const conversationText = legacy
-      .map((m) => `[${m.role.toUpperCase()}]: ${m.content}`)
-      .join('\n\n');
+    if (this.messages.length === 0) return '';
 
     const tokensBeforeCompact = this.getTokenUsagePct();
     logger.info(
-      `Compacting conversation history — ${legacy.length} msgs, ctx: ${(tokensBeforeCompact * 100).toFixed(1)}%`,
+      `Compacting conversation history — ${this.messages.length} msgs, ctx: ${(tokensBeforeCompact * 100).toFixed(1)}%`,
     );
-    const result = await generateText({
-      model: this.model,
-      system:
-        'You are a conversation summariser. Produce a concise but complete summary of the following conversation, ' +
-        'preserving: all key decisions made, code changes and file paths mentioned, important context required to ' +
-        'continue the work, and any outstanding tasks. Format as structured bullet points.',
-      messages: [{ role: 'user', content: conversationText }],
-    });
 
-    const summary = result.text;
+    // Use incremental rolling-window summarization
+    const summary = await this.window.summarizeOldTurns(
+      this.messages,
+      { recentWindowSize: 10, summaryBudgetTokens: 2000 },
+      this.compactionModel,
+    );
 
-    // Replace full history with a lightweight stub carrying the summary
-    this.messages = [
-      { role: 'user', content: `[Context — previous conversation compacted]\n\n${summary}` },
-      {
-        role: 'assistant',
-        content:
-          'Understood. I have the context from our previous conversation and am ready to continue.',
-      },
-    ];
+    if (!summary) {
+      logger.info('Compaction skipped — all messages fit within recent window');
+      return '';
+    }
+
+    // Replace full history with window-managed messages (summary + recent)
+    this.messages = this.window.toMessages(this.messages);
 
     const tokensAfterCompact = this.getTokenUsagePct();
     logger.info(
@@ -401,11 +406,12 @@ export class AgentCoreV2 {
    * then converts back to ModelMessage[].
    */
   private pruneForAISDK(): ModelMessage[] {
+    const caps = getModelCapabilities(this.modelId, this.providerId);
     const legacyMessages: Message[] = [
       { role: 'system', content: this.systemPrompt },
       ...this.coreToLegacyMessages(this.messages),
     ];
-    const pruned = this.tokenManager.pruneMessages(legacyMessages, MAX_TOKENS);
+    const pruned = this.tokenManager.scoredPruneMessages(legacyMessages, caps.contextWindow);
     const dropped = legacyMessages.length - pruned.length;
     if (dropped > 0) {
       logger.debug(

@@ -163,8 +163,8 @@ describe('withRetry', () => {
     const fn = vi.fn().mockRejectedValueOnce({ status: 429 }).mockResolvedValueOnce('success');
 
     const promise = withRetry(fn, undefined, 3);
-    // Advance past first retry delay (1000ms * 2^0 = 1000ms)
-    await vi.advanceTimersByTimeAsync(1100);
+    // Advance past first retry delay (rate-limit: 2000ms * 2^0 = 2000ms)
+    await vi.advanceTimersByTimeAsync(2100);
     const result = await promise;
 
     expect(result).toBe('success');
@@ -306,7 +306,8 @@ describe('LLMStream.generate — retry integration', () => {
     }) as LanguageModel;
 
     const promise = LLMStream.generate({ ...baseInput, model });
-    await vi.advanceTimersByTimeAsync(1100);
+    // 429 = rate-limit → 2000ms backoff
+    await vi.advanceTimersByTimeAsync(2100);
     const result = await promise;
 
     expect(result.text).toBe('retry worked');

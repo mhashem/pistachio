@@ -4,6 +4,7 @@ import {
   buildPlanReviewPrompt,
   buildCodeReviewPrompt,
   buildImplementerPrompt,
+  buildRefinementPrompt,
 } from '../prompts.js';
 import { createReflectionMemory, addReflection } from '../reflexion.js';
 import type { SharedState } from '../types.js';
@@ -140,5 +141,60 @@ describe('buildImplementerPrompt', () => {
     expect(prompt).toContain('Software Engineer');
     expect(prompt).toContain('Add auth');
     expect(prompt).toContain('Create middleware');
+  });
+});
+
+describe('buildRefinementPrompt', () => {
+  it('includes original plan and reviewer feedback', () => {
+    const state = makeState({
+      plan: {
+        summary: 'Add auth',
+        steps: [
+          {
+            order: 1,
+            description: 'Create middleware',
+            files: ['src/auth.ts'],
+            outcome: 'Auth works',
+            dependencies: [],
+          },
+          {
+            order: 2,
+            description: 'Add tests',
+            files: ['src/auth.test.ts'],
+            outcome: 'Tests pass',
+            dependencies: [1],
+          },
+        ],
+        newFiles: ['src/auth.ts'],
+        modifiedFiles: [],
+        acceptanceCriteria: ['Middleware validates tokens'],
+        signatures: [],
+      },
+    });
+
+    const reviewFeedback = {
+      approved: false,
+      requiresReplan: true,
+      issues: [
+        {
+          severity: 'blocker' as const,
+          description: 'Missing error handling in middleware',
+          location: 'src/auth.ts:15',
+          suggestion: 'Add try-catch around token validation',
+        },
+      ],
+      suggestions: ['Consider adding rate limiting'],
+      summary: 'Needs error handling',
+    };
+
+    const prompt = buildRefinementPrompt(state, reviewFeedback);
+    expect(prompt).toContain('Refinement Mode');
+    expect(prompt).toContain('Add auth');
+    expect(prompt).toContain('Missing error handling in middleware');
+    expect(prompt).toContain('src/auth.ts:15');
+    expect(prompt).toContain('Add try-catch');
+    expect(prompt).toContain('Consider adding rate limiting');
+    expect(prompt).toContain('changedSteps');
+    expect(prompt).toContain('removedStepOrders');
   });
 });

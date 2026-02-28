@@ -1,8 +1,12 @@
 /**
  * Pipeline Scheduler — Executes a DAG of plan steps with concurrency control.
  *
- * It resolves dependencies between steps and executes independent branches
- * in parallel using a promise-based queue.
+ * Features:
+ * - S6/P2.13: Partial success reporting (continue-and-report mode)
+ * - S6/P3.16: Hierarchical sub-steps (recursive execution)
+ * - S6/P3.17: Conditional/branching steps (if-step-passed/failed)
+ * - S6/P3.18: Rollback on failure (via SnapshotManager)
+ * - Original: DAG dependency resolution + parallel execution
  */
 
 import { logger } from '../logger.js';
@@ -12,12 +16,19 @@ import type {
   SharedState,
   StepExecutionResult,
   PlanStep,
+  StepStatus,
   VerifierVerdict,
 } from './types.js';
 
 export interface SchedulerResult {
   success: boolean;
   stepResults: Map<number, StepExecutionResult>;
+  /** S6: Partial success statistics */
+  completedSteps: number;
+  totalSteps: number;
+  failedSteps: number[];
+  skippedSteps: number[];
+  summary: string;
 }
 
 export class PipelineScheduler {
@@ -25,6 +36,7 @@ export class PipelineScheduler {
   private running = new Set<number>();
   private completed = new Set<number>();
   private failed = new Set<number>();
+  private skipped = new Set<number>();
 
   constructor(
     private config: OrchestratorConfig,
@@ -48,42 +60,142 @@ export class PipelineScheduler {
   }
 
   /**
+   * S6/P3.17: Check if a conditional step's referenced step has resolved.
+   * Returns 'pending' if the referenced step hasn't finished yet,
+   * 'run' if the condition is met, 'skip' if the condition is not met.
+   */
+  private evaluateCondition(step: PlanStep): 'run' | 'skip' | 'pending' {
+    if (!step.condition) return 'run';
+
+    const { type, stepOrder } = step.condition;
+    const resolved =
+      this.completed.has(stepOrder) || this.failed.has(stepOrder) || this.skipped.has(stepOrder);
+    if (!resolved) return 'pending'; // Wait for the referenced step to finish
+
+    if (type === 'if-step-passed') {
+      return this.completed.has(stepOrder) ? 'run' : 'skip';
+    }
+    if (type === 'if-step-failed') {
+      return this.failed.has(stepOrder) ? 'run' : 'skip';
+    }
+    return 'run';
+  }
+
+  /**
+   * S6/P3.16: Flatten hierarchical steps into a linear list.
+   * Sub-steps inherit the parent's order prefix (e.g., parent 1 → sub-steps 1.1, 1.2).
+   * For execution, sub-steps are given synthetic order numbers.
+   */
+  private flattenSteps(steps: PlanStep[]): PlanStep[] {
+    const result: PlanStep[] = [];
+    for (const step of steps) {
+      result.push(step);
+      if (step.subSteps && step.subSteps.length > 0) {
+        // Sub-steps depend on the parent step completing first
+        const subSteps = step.subSteps.map((sub) => ({
+          ...sub,
+          dependencies: [...sub.dependencies, step.order],
+        }));
+        result.push(...this.flattenSteps(subSteps));
+      }
+    }
+    return result;
+  }
+
+  /**
    * Executes the provided plan steps, respecting dependencies.
+   *
+   * S6/P2.13: In continue-and-report mode, failed steps don't stop the pipeline.
+   * Steps that depend on failed steps are skipped (not failed).
    */
   async execute(
     steps: PlanStep[],
     runImplementer: (step: PlanStep) => Promise<string>,
     runVerifier: (step: PlanStep, implSummary: string) => Promise<VerifierVerdict>,
   ): Promise<SchedulerResult> {
-    const totalSteps = steps.length;
+    // S6/P3.16: Flatten sub-steps
+    const allSteps = this.flattenSteps(steps);
+    const totalSteps = allSteps.length;
+    const failFast = !this.config.rollbackOnFailure; // In rollback mode, we continue
+
     logger.info(
-      `[SCHEDULER] Starting execution of ${totalSteps} steps (concurrency: ${this.concurrencyLimit})`,
+      `[SCHEDULER] Starting execution of ${totalSteps} steps (concurrency: ${this.concurrencyLimit}, failFast: ${failFast})`,
     );
 
-    while (this.completed.size + this.failed.size < totalSteps) {
+    while (this.completed.size + this.failed.size + this.skipped.size < totalSteps) {
       this.config.signal?.throwIfAborted();
 
-      // 1. Identify ready steps (not started, all dependencies met)
-      const readySteps = steps.filter((step) => {
+      // 1. Identify ready steps (not started, all dependencies met, conditions evaluated)
+      const readySteps = allSteps.filter((step) => {
         if (
           this.running.has(step.order) ||
           this.completed.has(step.order) ||
-          this.failed.has(step.order)
+          this.failed.has(step.order) ||
+          this.skipped.has(step.order)
         ) {
           return false;
         }
+
+        // Check if any dependency failed — skip this step
+        const hasFailedDep = step.dependencies.some(
+          (d) => this.failed.has(d) || this.skipped.has(d),
+        );
+        if (hasFailedDep) {
+          this.skipped.add(step.order);
+          this.state.stepResults.set(step.order, {
+            step,
+            status: 'skipped',
+            implementationSummary: 'Skipped: dependency failed',
+            verificationSummary: '',
+            timestamp: Date.now(),
+            success: false,
+          });
+          logger.info(`[SCHEDULER] Step ${step.order} skipped — dependency failed`);
+          this.emitStateUpdate();
+          return false;
+        }
+
         // All dependencies must be in the 'completed' set
-        return step.dependencies.every((depOrder) => this.completed.has(depOrder));
+        if (!step.dependencies.every((depOrder) => this.completed.has(depOrder))) {
+          return false;
+        }
+
+        // S6/P3.17: Evaluate conditional execution
+        const condResult = this.evaluateCondition(step);
+        if (condResult === 'pending') {
+          return false; // Wait for the referenced step to finish
+        }
+        if (condResult === 'skip') {
+          this.skipped.add(step.order);
+          this.state.stepResults.set(step.order, {
+            step,
+            status: 'skipped',
+            implementationSummary: `Skipped: condition ${step.condition!.type} on step ${step.condition!.stepOrder} not met`,
+            verificationSummary: '',
+            timestamp: Date.now(),
+            success: false,
+          });
+          logger.info(
+            `[SCHEDULER] Step ${step.order} skipped — condition ${step.condition!.type} on step ${step.condition!.stepOrder} not met`,
+          );
+          this.emitStateUpdate();
+          return false;
+        }
+
+        return true;
       });
 
       // 2. Handle stall (no steps ready but none running)
       if (readySteps.length === 0 && this.running.size === 0) {
-        const remaining = steps.filter(
-          (s) => !this.completed.has(s.order) && !this.failed.has(s.order),
+        const remaining = allSteps.filter(
+          (s) =>
+            !this.completed.has(s.order) && !this.failed.has(s.order) && !this.skipped.has(s.order),
         );
+        if (remaining.length === 0) break; // All done
+
         const msg = `[SCHEDULER] Pipeline stalled! Remaining steps: ${remaining.map((s) => s.order).join(', ')}. Check for circular dependencies.`;
         logger.error(msg);
-        return { success: false, stepResults: this.state.stepResults };
+        return this.buildResult(totalSteps);
       }
 
       // 3. Launch ready steps up to concurrency limit
@@ -92,7 +204,7 @@ export class PipelineScheduler {
       const promises = toLaunch.map(async (step) => {
         this.running.add(step.order);
 
-        // Initial pending state
+        // Initial running state
         this.state.stepResults.set(step.order, {
           step,
           status: 'running',
@@ -154,14 +266,62 @@ export class PipelineScheduler {
         await new Promise((resolve) => setTimeout(resolve, 100));
       }
 
-      // 5. If any step failed, we stop launching new branches (fail-fast)
-      if (this.failed.size > 0) {
-        logger.warn(`[SCHEDULER] Step failure detected. Stopping further execution.`);
+      // 5. Fail-fast mode: stop on first failure
+      if (failFast && this.failed.size > 0) {
+        logger.warn(`[SCHEDULER] Step failure detected (fail-fast). Stopping further execution.`);
+        // Mark remaining steps as skipped
+        for (const step of allSteps) {
+          if (
+            !this.completed.has(step.order) &&
+            !this.failed.has(step.order) &&
+            !this.skipped.has(step.order) &&
+            !this.running.has(step.order)
+          ) {
+            this.skipped.add(step.order);
+            this.state.stepResults.set(step.order, {
+              step,
+              status: 'skipped',
+              implementationSummary: 'Skipped: earlier step failed (fail-fast)',
+              verificationSummary: '',
+              timestamp: Date.now(),
+              success: false,
+            });
+          }
+        }
         break;
       }
     }
 
+    return this.buildResult(totalSteps);
+  }
+
+  /**
+   * S6/P2.13: Build a detailed result with partial success info.
+   */
+  private buildResult(totalSteps: number): SchedulerResult {
+    const failedSteps = Array.from(this.failed);
+    const skippedSteps = Array.from(this.skipped);
     const success = this.failed.size === 0 && this.completed.size === totalSteps;
-    return { success, stepResults: this.state.stepResults };
+
+    const parts: string[] = [];
+    parts.push(`${this.completed.size}/${totalSteps} steps completed`);
+    if (failedSteps.length > 0) parts.push(`${failedSteps.length} failed`);
+    if (skippedSteps.length > 0) parts.push(`${skippedSteps.length} skipped`);
+
+    const summary = success
+      ? `All ${totalSteps} steps completed successfully.`
+      : parts.join(', ') + '.';
+
+    logger.info(`[SCHEDULER] ${summary}`);
+
+    return {
+      success,
+      stepResults: this.state.stepResults,
+      completedSteps: this.completed.size,
+      totalSteps,
+      failedSteps,
+      skippedSteps,
+      summary,
+    };
   }
 }

@@ -15,6 +15,8 @@ import type {
   OrchestratorConfig,
   PipelineEvent,
   PipelineEventHandler,
+  PlanRefinement,
+  PlanStep,
   ReviewVerdict,
   SharedState,
   StructuredPlan,
@@ -33,6 +35,7 @@ import {
   buildCodeReviewPrompt,
   buildImplementerPrompt,
   buildVerifierPrompt,
+  buildRefinementPrompt,
 } from './prompts.js';
 import {
   PLANNER_DEFINITION,
@@ -41,7 +44,11 @@ import {
   VERIFIER_DEFINITION,
 } from './profiles.js';
 import { logger } from '../logger.js';
+import { session } from '../session.js';
+import { config as appConfig } from '../config.js';
+import { getModelCapabilities } from '../model-registry.js';
 import { PipelineScheduler } from './scheduler.js';
+import type { PipelineTokenBudget } from './types.js';
 
 // ── Schemas ──────────────────────────────────────────────────────────────────
 
@@ -290,62 +297,22 @@ async function runImplementer(
 }
 
 /**
- * Extracts a VerifierVerdict from a verifier's chat response.
- * Tries JSON parsing first, then falls back to keyword analysis.
+ * S4: Heuristic check for obvious failure indicators in output.
+ * Acts as a safety net: if structured output says "passed: true"
+ * but the output clearly contains failure indicators, override.
  */
-function parseVerifierResponse(response: string): import('./types.js').VerifierVerdict {
-  // Try code-fenced JSON first
-  const fenceMatch = response.match(/```(?:json)?\s*\n?([\s\S]*?)\n?```/);
-  if (fenceMatch) {
-    try {
-      const parsed = JSON.parse(fenceMatch[1].trim());
-      if (typeof parsed.passed === 'boolean') return parsed;
-    } catch {
-      /* fall through */
-    }
-  }
-
-  // Try raw JSON extraction
-  const braceStart = response.indexOf('{');
-  const braceEnd = response.lastIndexOf('}');
-  if (braceStart !== -1 && braceEnd > braceStart) {
-    try {
-      const parsed = JSON.parse(response.slice(braceStart, braceEnd + 1));
-      if (typeof parsed.passed === 'boolean') return parsed;
-    } catch {
-      /* fall through */
-    }
-  }
-
-  // Keyword-based fallback: look for explicit failure indicators
-  const lower = response.toLowerCase();
+function containsObviousFailure(output: string): boolean {
+  if (!output) return false;
+  const lower = output.toLowerCase();
   const failPatterns = [
-    /\bfail(ed|ure|ing)?\b.*\b(test|build|compil|tsc|npm)\b/,
-    /\b(test|build|compil|tsc|npm)\b.*\bfail(ed|ure|ing)?\b/,
-    /exit\s*(code|status)\s*[1-9]/,
-    /\berror\b.*\b(test|build|compil)\b/,
-    /\bnot\s+pass(ed|ing)?\b/,
+    /\bFAIL\b/, // Test frameworks
+    /exit\s*(code|status)\s*[1-9]/i,
+    /\berror\b.*\b(compil|build|test)\b/i,
+    /\b\d+ failing\b/i,
+    /\bcommand failed\b/i,
+    /\btsc.*error\b/i,
   ];
-  const passPatterns = [
-    /\b(all\s+)?tests?\s+pass(ed|ing)?\b/,
-    /\bbuild\s+succeed(ed)?\b/,
-    /\bcompil(ed|ation)\s+success/,
-    /exit\s*(code|status)\s*0\b/,
-    /\bno\s+errors?\b/,
-    /\bpass(ed|ing)?\b/,
-  ];
-
-  const hasFailure = failPatterns.some((p) => p.test(lower));
-  const hasPass = passPatterns.some((p) => p.test(lower));
-
-  // Fail if explicit failure found; pass if explicit pass found; default to pass
-  const passed = hasFailure ? false : hasPass ? true : true;
-
-  // Extract command if mentioned
-  const cmdMatch = response.match(/`([^`]+)`/);
-  const command = cmdMatch ? cmdMatch[1] : 'unknown';
-
-  return { passed, command, summary: response.slice(0, 200) };
+  return failPatterns.some((p) => p.test(output));
 }
 
 async function runVerifier(
@@ -370,12 +337,37 @@ async function runVerifier(
     const prompt = buildVerifierPrompt(state, step, implementationSummary, iteration);
 
     try {
-      const response = await agent.chat(prompt);
-      state.reasoningTraces.get('verifier')?.push(response);
+      const verdict = await agent.generateObject<import('./types.js').VerifierVerdict>(
+        prompt,
+        VERIFIER_VERDICT_SCHEMA,
+        { schemaName: 'VerifierVerdict', schemaDescription: 'Verification result for a plan step' },
+      );
 
-      const verdict = parseVerifierResponse(response);
-      emit(onEvent, 'agent-complete', { agentRole: 'verifier', iteration });
-      return verdict;
+      state.reasoningTraces.get('verifier')?.push(JSON.stringify(verdict, null, 2));
+
+      // S4: Safety net — override "passed: true" if output clearly contains failure indicators
+      if (verdict && verdict.passed && verdict.output && containsObviousFailure(verdict.output)) {
+        logger.warn(
+          `[ORCHESTRATOR] Verifier reported passed but output contains failure indicators — overriding to failed`,
+        );
+        verdict.passed = false;
+        verdict.summary = `[OVERRIDDEN] Output contains failure indicators: ${verdict.summary}`;
+      }
+
+      if (verdict && typeof verdict.passed === 'boolean') {
+        emit(onEvent, 'agent-complete', { agentRole: 'verifier', iteration });
+        return verdict;
+      }
+
+      logger.warn(`Verifier iteration ${iteration}: failed to produce valid verdict object`);
+      addReflection(
+        state.reflections,
+        reflectionFromError('verifier', iteration, 'Failed to produce valid verdict output'),
+      );
+
+      if (iteration < maxAttempts) {
+        emit(onEvent, 'agent-retry', { agentRole: 'verifier', iteration });
+      }
     } catch (error: unknown) {
       const msg = error instanceof Error ? error.message : String(error);
       logger.error(`Verifier iteration ${iteration} error: ${msg}`);
@@ -388,6 +380,185 @@ async function runVerifier(
   }
 
   return { passed: false, command: 'none', summary: 'Verifier failed after all retry attempts.' };
+}
+
+// ── Token Budget Tracking (S5: P2.9) ────────────────────────────────────
+
+function createTokenBudget(budgetLimit: number): PipelineTokenBudget {
+  return {
+    entries: [],
+    totalInputTokens: 0,
+    totalOutputTokens: 0,
+    totalEstimatedCost: 0,
+    budgetLimit,
+  };
+}
+
+/**
+ * Snapshots the session's last-call token usage into the pipeline budget.
+ * Returns true if the budget has been exceeded.
+ */
+export function recordAgentUsage(
+  budget: PipelineTokenBudget,
+  role: AgentRole,
+  config: OrchestratorConfig,
+): boolean {
+  const inputTokens = session.lastInputTokens;
+  const outputTokens = session.lastOutputTokens;
+
+  // Estimate cost for this call using model registry
+  const modelId = (config.model as any)?.modelId ?? 'unknown';
+  const providerId = (config.model as any)?.provider ?? 'unknown';
+  const caps = getModelCapabilities(modelId, providerId);
+  const estimatedCost =
+    (inputTokens / 1_000_000) * caps.inputPrice + (outputTokens / 1_000_000) * caps.outputPrice;
+
+  budget.entries.push({ role, inputTokens, outputTokens, estimatedCost });
+  budget.totalInputTokens += inputTokens;
+  budget.totalOutputTokens += outputTokens;
+  budget.totalEstimatedCost += estimatedCost;
+
+  // S7/P3.19: Check per-role budget limits
+  const roleBudgets = appConfig.get('orchestrationBudgets') as Record<
+    string,
+    { maxTokens?: number; maxCost?: number }
+  >;
+  if (roleBudgets && roleBudgets[role]) {
+    const roleBudget = roleBudgets[role];
+    const roleEntries = budget.entries.filter((e) => e.role === role);
+    const roleTokens = roleEntries.reduce((s, e) => s + e.inputTokens + e.outputTokens, 0);
+    const roleCost = roleEntries.reduce((s, e) => s + e.estimatedCost, 0);
+
+    if (roleBudget.maxTokens && roleTokens > roleBudget.maxTokens) {
+      logger.warn(
+        `[ORCHESTRATOR] Per-role budget exceeded for ${role}: ${roleTokens} tokens > ${roleBudget.maxTokens}`,
+      );
+      return true;
+    }
+    if (roleBudget.maxCost && roleCost > roleBudget.maxCost) {
+      logger.warn(
+        `[ORCHESTRATOR] Per-role cost exceeded for ${role}: $${roleCost.toFixed(4)} > $${roleBudget.maxCost}`,
+      );
+      return true;
+    }
+  }
+
+  // Check global pipeline budget
+  if (budget.budgetLimit > 0 && budget.totalEstimatedCost > budget.budgetLimit) {
+    logger.warn(
+      `[ORCHESTRATOR] Pipeline budget exceeded: $${budget.totalEstimatedCost.toFixed(4)} > $${budget.budgetLimit.toFixed(4)}`,
+    );
+    return true;
+  }
+  return false;
+}
+
+// ── Plan Refinement (S4: P1.8) ──────────────────────────────────────────
+
+const PLAN_REFINEMENT_SCHEMA = {
+  type: 'object',
+  properties: {
+    changedSteps: {
+      type: 'array',
+      items: {
+        type: 'object',
+        properties: {
+          order: { type: 'number' },
+          description: { type: 'string' },
+          files: { type: 'array', items: { type: 'string' } },
+          outcome: { type: 'string' },
+          dependencies: { type: 'array', items: { type: 'number' } },
+        },
+        required: ['order', 'description', 'files', 'outcome', 'dependencies'],
+      },
+    },
+    removedStepOrders: { type: 'array', items: { type: 'number' } },
+    reason: { type: 'string' },
+  },
+  required: ['changedSteps', 'removedStepOrders', 'reason'],
+};
+
+/**
+ * Checks whether reviewer feedback targets specific steps (vs general complaints).
+ */
+function hasSpecificStepFeedback(review: ReviewVerdict): boolean {
+  return review.issues.some((issue) => issue.location && issue.location.length > 0);
+}
+
+/**
+ * Merges a PlanRefinement into an existing StructuredPlan.
+ * Replaces changed steps, removes listed steps, re-validates DAG integrity.
+ */
+function mergePlanRefinement(plan: StructuredPlan, refinement: PlanRefinement): StructuredPlan {
+  const removedSet = new Set(refinement.removedStepOrders);
+  const changedMap = new Map(refinement.changedSteps.map((s) => [s.order, s]));
+
+  // Remove, then replace/add changed steps
+  let steps = plan.steps.filter((s) => !removedSet.has(s.order));
+  steps = steps.map((s) => changedMap.get(s.order) ?? s);
+
+  // Add any new steps from refinement that don't exist in current plan
+  const existingOrders = new Set(steps.map((s) => s.order));
+  for (const changed of refinement.changedSteps) {
+    if (!existingOrders.has(changed.order)) {
+      steps.push(changed);
+    }
+  }
+
+  // Sort by order
+  steps.sort((a, b) => a.order - b.order);
+
+  // Re-validate: remove dangling dependencies
+  const validOrders = new Set(steps.map((s) => s.order));
+  for (const step of steps) {
+    step.dependencies = step.dependencies.filter((d) => validOrders.has(d));
+  }
+
+  return { ...plan, steps };
+}
+
+/**
+ * S4: Runs plan refinement — partial plan update instead of full replan.
+ */
+async function runPlanRefinement(
+  config: OrchestratorConfig,
+  state: SharedState,
+  reviewFeedback: ReviewVerdict,
+  onEvent?: PipelineEventHandler,
+): Promise<StructuredPlan | null> {
+  config.signal?.throwIfAborted();
+
+  emit(onEvent, 'agent-start', { agentRole: 'planner', data: { stage: 'REFINING PLAN' } });
+  logger.info(
+    '[ORCHESTRATOR] ✦ Planner running (refinement mode) — Adjusting plan based on feedback...',
+  );
+
+  const suffix = `refine-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+  const agent = createPipelineAgent(PLANNER_DEFINITION, config, suffix);
+  const prompt = buildRefinementPrompt(state, reviewFeedback);
+
+  try {
+    const refinement = await agent.generateObject<PlanRefinement>(prompt, PLAN_REFINEMENT_SCHEMA, {
+      schemaName: 'PlanRefinement',
+      schemaDescription: 'Partial plan update based on reviewer feedback',
+    });
+
+    if (refinement && refinement.changedSteps && state.plan) {
+      const refined = mergePlanRefinement(state.plan, refinement);
+      logger.info(
+        `[ORCHESTRATOR] Plan refined: ${refinement.changedSteps.length} steps changed, ${refinement.removedStepOrders.length} removed. Reason: ${refinement.reason}`,
+      );
+      emit(onEvent, 'agent-complete', { agentRole: 'planner' });
+      return refined;
+    }
+
+    logger.warn('Plan refinement failed to produce valid output — falling back to full replan');
+    return null;
+  } catch (error: unknown) {
+    const msg = error instanceof Error ? error.message : String(error);
+    logger.warn(`Plan refinement error: ${msg} — falling back to full replan`);
+    return null;
+  }
 }
 
 // ── Strategy Executors ───────────────────────────────────────────────────────
@@ -427,6 +598,11 @@ async function executePlanImplementReview(
     return 'Error: Planner failed to produce a valid plan after all attempts.';
   }
   state.plan = plan;
+
+  // S5: Track planner budget
+  if (state.tokenBudget && recordAgentUsage(state.tokenBudget, 'planner', config)) {
+    return `Pipeline budget exceeded after planning ($${state.tokenBudget.totalEstimatedCost.toFixed(4)}).`;
+  }
 
   for (let cycle = 0; cycle <= maxCycles; cycle++) {
     config.signal?.throwIfAborted();
@@ -545,6 +721,38 @@ async function executeFullPipeline(
       state.implementationSummary = resultsArray.map((r) => r.implementationSummary).join('\n\n');
       state.verificationSummary = resultsArray.map((r) => r.verificationSummary).join('\n\n');
 
+      // S7/P3.20: Adaptive planning — if partial success, try to adapt remaining plan
+      if (!schedulerResult.success && schedulerResult.failedSteps.length > 0 && state.plan) {
+        const failedDescs = schedulerResult.failedSteps
+          .map((order) => {
+            const r = state.stepResults.get(order);
+            return r ? `Step ${order}: ${r.implementationSummary.slice(0, 100)}` : `Step ${order}`;
+          })
+          .join('; ');
+
+        const adaptiveReview: ReviewVerdict = {
+          approved: false,
+          requiresReplan: true,
+          issues: schedulerResult.failedSteps.map((order) => ({
+            severity: 'blocker' as const,
+            description: `Step ${order} failed during execution`,
+            location: state.stepResults.get(order)?.step.files.join(', '),
+          })),
+          suggestions: ['Adapt plan to account for failed steps'],
+          summary: `${schedulerResult.failedSteps.length} steps failed: ${failedDescs}`,
+        };
+
+        logger.info(
+          '[ORCHESTRATOR] Adaptive planning: attempting to refine plan after partial failure...',
+        );
+        const refinedPlan = await runPlanRefinement(config, state, adaptiveReview, onEvent);
+        if (refinedPlan) {
+          state.plan = refinedPlan;
+          logger.info('[ORCHESTRATOR] Adaptive planning: plan refined, continuing with next cycle');
+          continue; // Retry with refined plan
+        }
+      }
+
       emit(onEvent, 'agent-start', { agentRole: 'reviewer', data: { stage: 'REVIEWING' } });
       logger.info('[PIPELINE] ⠋ Stage: [REVIEWING]');
       const codeReview = await runReviewer(config, state, 'code', onEvent);
@@ -559,12 +767,24 @@ async function executeFullPipeline(
       emit(onEvent, 'gate-fail', { agentRole: 'reviewer', data: { gate: 'code' } });
 
       if (codeReview.requiresReplan) {
-        logger.warn('↺ Self-Correcting: Reviewer requested a replan due to fundamental flaws.');
-        needsReplan = true;
         addReflection(
           state.reflections,
           reflectionFromReview('planner', currentCycle + 1, codeReview),
         );
+
+        // S4: Try plan refinement if reviewer has specific step feedback
+        if (hasSpecificStepFeedback(codeReview) && state.plan) {
+          logger.info('↺ Self-Correcting: Attempting plan refinement instead of full replan...');
+          const refinedPlan = await runPlanRefinement(config, state, codeReview, onEvent);
+          if (refinedPlan) {
+            state.plan = refinedPlan;
+            // Continue to next code cycle with refined plan (don't break to outer loop)
+            continue;
+          }
+        }
+
+        logger.warn('↺ Self-Correcting: Reviewer requested a replan due to fundamental flaws.');
+        needsReplan = true;
         break;
       }
 
@@ -614,7 +834,7 @@ export async function orchestrate(
 
     // Triage
     const triageResult = await triageTask(config.model, userTask, config.signal);
-    const state = createInitialState(userTask, triageResult);
+    const state = createInitialState(userTask, triageResult, config.maxPipelineCost);
 
     emit(onEvent, 'triage-complete', { data: triageResult });
     emit(onEvent, 'state-update', { data: state });
@@ -665,6 +885,7 @@ export async function orchestrate(
 function createInitialState(
   userTask: string,
   triageResult?: import('./types.js').TriageResult,
+  maxPipelineCost?: number,
 ): SharedState {
   return {
     triageResult: triageResult ?? {
@@ -683,5 +904,6 @@ function createInitialState(
       ['verifier', []],
     ]),
     userTask,
+    tokenBudget: maxPipelineCost ? createTokenBudget(maxPipelineCost) : undefined,
   };
 }

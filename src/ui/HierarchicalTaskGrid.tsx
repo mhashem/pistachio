@@ -8,21 +8,27 @@ import React from 'react';
 import { Box, Text } from 'ink';
 import { theme } from './theme.js';
 import type { StepExecutionResult } from '../core/orchestration/types.js';
+import type { ToolStatusEntry } from './helpers.js';
+import { getArgSummary } from './toolHelpers.js';
 
 interface HierarchicalTaskGridProps {
   stepResults: Map<number, StepExecutionResult>;
   totalSteps: number;
+  toolStatuses: ToolStatusEntry[];
 }
 
 export const HierarchicalTaskGrid: React.FC<HierarchicalTaskGridProps> = ({
   stepResults,
   totalSteps,
+  toolStatuses,
 }) => {
   const results = Array.from(stepResults.values());
   const completed = results.filter((r) => r.status === 'completed');
   const active = results.filter((r) => r.status === 'running');
   const failed = results.filter((r) => r.status === 'failed');
   const pendingCount = totalSteps - results.length;
+
+  const runningTools = toolStatuses.filter((ts) => ts.status === 'running');
 
   return (
     <Box flexDirection="column" marginY={1} paddingX={1}>
@@ -49,25 +55,44 @@ export const HierarchicalTaskGrid: React.FC<HierarchicalTaskGridProps> = ({
       {active.map((r, i) => {
         const isLast = i === active.length - 1 && failed.length === 0 && pendingCount === 0;
         const connector = isLast ? theme.geometric.treeCorner : theme.geometric.treeBranch;
-        
+
+        // Find tools that might belong to this step (heuristic: tool arg matches step file)
+        const stepTools = runningTools.filter((ts) => {
+          const arg = getArgSummary(ts);
+          return r.step.files.some((f) => arg.includes(f)) || ts.name === 'run_shell_command';
+        });
+
         return (
           <Box key={r.step.order} flexDirection="column">
             <Box>
               <Text color="gray">{connector} </Text>
-              <Text color={theme.colors.primary}>Step {r.step.order}: {r.step.description} </Text>
-              <Text dimColor color="gray">· {((Date.now() - r.timestamp) / 1000).toFixed(0)}s</Text>
+              <Text color={theme.colors.primary}>
+                Step {r.step.order}: {r.step.description}{' '}
+              </Text>
+              <Text dimColor color="gray">
+                · {((Date.now() - r.timestamp) / 1000).toFixed(0)}s
+              </Text>
             </Box>
-            {!isLast && (
-              <Box marginLeft={1}>
+
+            {/* Step Metadata (Target Files) */}
+            <Box marginLeft={1}>
+              <Text color="gray">│  </Text>
+              <Text dimColor color="gray">
+                {theme.geometric.treeCorner} target: {r.step.files.join(', ')}
+              </Text>
+            </Box>
+
+            {/* Live Tool Activity for this Step */}
+            {stepTools.map((ts, j) => (
+              <Box key={j} marginLeft={1}>
                 <Text color="gray">│  </Text>
-                <Text dimColor color="gray">{theme.geometric.treeCorner} target: {r.step.files.join(', ')}</Text>
+                <Text color="cyan">{theme.icons.inProgress} </Text>
+                <Text bold>{ts.name}</Text>
+                <Text dimColor color="gray">
+                  {`   ${getArgSummary(ts)}`}
+                </Text>
               </Box>
-            )}
-            {isLast && (
-              <Box marginLeft={3}>
-                <Text dimColor color="gray">{theme.geometric.treeCorner} target: {r.step.files.join(', ')}</Text>
-              </Box>
-            )}
+            ))}
           </Box>
         );
       })}

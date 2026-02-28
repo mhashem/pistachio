@@ -35,6 +35,129 @@ export class TokenManager {
    *
    * The system prompt is always kept.
    */
+  /**
+   * Scores a message group for relevance-weighted pruning.
+   * Higher score = more valuable (kept longer).
+   *
+   * Factors:
+   *   - Recency: newer groups score higher (40% weight)
+   *   - User messages: high value — contain instructions (30% weight)
+   *   - Assistant decisions: moderate value (20% weight)
+   *   - Error content: important for debugging (20% bonus)
+   *   - Length penalty: very long tool outputs penalized (0.5x)
+   */
+  private scoreGroup(group: Message[], groupIndex: number, totalGroups: number): number {
+    let score = 0;
+
+    // Recency: linear scale 0.1..1.0
+    score += (0.1 + 0.9 * (groupIndex / Math.max(totalGroups - 1, 1))) * 0.4;
+
+    // Role bonuses
+    if (group.some((m) => m.role === 'user')) score += 0.3;
+    if (group.some((m) => m.role === 'assistant')) score += 0.2;
+
+    // Error content bonus
+    if (group.some((m) => /\b(error|failed|exception|traceback)\b/i.test(m.content ?? ''))) {
+      score += 0.2;
+    }
+
+    // Length penalty: very large tool outputs are less valuable per-token
+    const totalChars = group.reduce((s, m) => s + (m.content?.length ?? 0), 0);
+    if (totalChars > 10000) score *= 0.5;
+
+    return Math.min(score, 1.0);
+  }
+
+  /**
+   * Relevance-weighted pruning: drops lowest-scored groups first.
+   *
+   * Same atomic grouping as pruneMessages(), but instead of dropping
+   * oldest-first, scores each group by relevance and drops the least
+   * valuable groups until the conversation fits within maxTokens.
+   *
+   * The system message is always kept. The first user message group
+   * is never dropped (contains the original task context).
+   */
+  scoredPruneMessages(messages: Message[], maxTokens: number): Message[] {
+    const systemMessage = messages.find((m) => m.role === 'system');
+    const nonSystem = messages.filter((m) => m.role !== 'system');
+
+    // Build atomic groups (same logic as pruneMessages)
+    const groups: Message[][] = [];
+    let i = 0;
+    while (i < nonSystem.length) {
+      const msg = nonSystem[i];
+      if (msg.role === 'assistant' && msg.tool_calls && msg.tool_calls.length > 0) {
+        const group: Message[] = [msg];
+        i++;
+        while (i < nonSystem.length && nonSystem[i].role === 'tool') {
+          group.push(nonSystem[i]);
+          i++;
+        }
+        groups.push(group);
+      } else {
+        groups.push([msg]);
+        i++;
+      }
+    }
+
+    // Calculate token budgets
+    const systemTokens = systemMessage ? this.countMessagesTokens([systemMessage]) : 0;
+    let availableTokens = maxTokens - systemTokens;
+
+    // Score each group
+    const scored = groups.map((group, idx) => ({
+      group,
+      index: idx,
+      score: this.scoreGroup(group, idx, groups.length),
+      tokens: this.countMessagesTokens(group),
+      // Protect first user message group from dropping
+      protected: idx === 0 && group.some((m) => m.role === 'user'),
+    }));
+
+    // Check if everything fits
+    const totalTokens = scored.reduce((s, g) => s + g.tokens, 0);
+    if (totalTokens <= availableTokens) {
+      // No pruning needed
+      const result = groups.flat();
+      if (systemMessage) result.unshift(systemMessage);
+      return result;
+    }
+
+    // Sort by score ascending (lowest first = first to drop), but keep protected groups
+    const droppable = scored.filter((g) => !g.protected);
+    droppable.sort((a, b) => a.score - b.score);
+
+    // Calculate tokens from protected groups
+    const protectedTokens = scored.filter((g) => g.protected).reduce((s, g) => s + g.tokens, 0);
+    let remainingBudget = availableTokens - protectedTokens;
+
+    // Drop lowest-scored groups until we fit
+    const dropped = new Set<number>();
+    for (const entry of droppable) {
+      if (remainingBudget >= 0) {
+        // Check if all remaining (non-dropped) groups fit
+        const keptTokens = scored
+          .filter((g) => !dropped.has(g.index) && !g.protected)
+          .reduce((s, g) => s + g.tokens, 0);
+        if (keptTokens <= remainingBudget) break;
+      }
+      dropped.add(entry.index);
+      logger.debug(
+        `Relevance pruning: dropping group ${entry.index} (score: ${entry.score.toFixed(2)}, tokens: ${entry.tokens})`,
+      );
+    }
+
+    // Reconstruct in original order, excluding dropped groups
+    const kept = scored
+      .filter((g) => !dropped.has(g.index))
+      .sort((a, b) => a.index - b.index)
+      .flatMap((g) => g.group);
+
+    if (systemMessage) kept.unshift(systemMessage);
+    return kept;
+  }
+
   pruneMessages(messages: Message[], maxTokens: number): Message[] {
     const systemMessage = messages.find((m) => m.role === 'system');
     const nonSystem = messages.filter((m) => m.role !== 'system');

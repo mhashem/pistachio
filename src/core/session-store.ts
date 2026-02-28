@@ -346,6 +346,55 @@ export class SessionStore {
     return cleaned.slice(0, 57) + '...';
   }
 
+  // ─── Cleanup & Stats (S7: P3.14) ───────────────────────────────────────
+
+  /**
+   * Delete completed sessions older than maxAgeDays.
+   * Returns the number of sessions deleted.
+   */
+  cleanupOldSessions(maxAgeDays = 30): number {
+    const stmt = this.db.prepare(`
+      DELETE FROM sessions
+      WHERE status = 'completed'
+        AND updated_at < datetime('now', '-' || ? || ' days')
+    `);
+    const result = stmt.run(maxAgeDays);
+    const deleted = result.changes;
+    if (deleted > 0) {
+      logger.info(`SessionStore: cleaned up ${deleted} sessions older than ${maxAgeDays} days`);
+    }
+    return deleted;
+  }
+
+  /**
+   * Get storage statistics for the database.
+   */
+  getStorageStats(): { sessionCount: number; messageCount: number; dbSizeBytes: number } {
+    const sessionRow = this.db.prepare('SELECT COUNT(*) as count FROM sessions').get() as {
+      count: number;
+    };
+    const messageRow = this.db.prepare('SELECT COUNT(*) as count FROM messages').get() as {
+      count: number;
+    };
+
+    let dbSizeBytes = 0;
+    try {
+      const dbPath = this.db.name;
+      if (dbPath && dbPath !== ':memory:') {
+        const stats = fs.statSync(dbPath);
+        dbSizeBytes = stats.size;
+      }
+    } catch {
+      // Can't stat — leave as 0
+    }
+
+    return {
+      sessionCount: sessionRow.count,
+      messageCount: messageRow.count,
+      dbSizeBytes,
+    };
+  }
+
   /**
    * Close the database connection. Call on process exit.
    */

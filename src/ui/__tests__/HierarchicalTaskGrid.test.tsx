@@ -25,7 +25,7 @@ describe('HierarchicalTaskGrid', () => {
 
   it('renders completed steps in success ribbon', () => {
     const { lastFrame } = render(
-      <HierarchicalTaskGrid stepResults={mockResults} totalSteps={2} />
+      <HierarchicalTaskGrid stepResults={mockResults} totalSteps={2} toolStatuses={[]} />
     );
     const frame = lastFrame() ?? '';
     expect(frame).toContain('Completed');
@@ -44,7 +44,7 @@ describe('HierarchicalTaskGrid', () => {
     });
 
     const { lastFrame } = render(
-      <HierarchicalTaskGrid stepResults={activeResults} totalSteps={2} />
+      <HierarchicalTaskGrid stepResults={activeResults} totalSteps={2} toolStatuses={[]} />
     );
     const frame = lastFrame() ?? '';
     expect(frame).toContain('Step 2: Running task');
@@ -53,7 +53,7 @@ describe('HierarchicalTaskGrid', () => {
 
   it('shows pending count', () => {
     const { lastFrame } = render(
-      <HierarchicalTaskGrid stepResults={new Map()} totalSteps={5} />
+      <HierarchicalTaskGrid stepResults={new Map()} totalSteps={5} toolStatuses={[]} />
     );
     const frame = lastFrame() ?? '';
     expect(frame).toContain('5 steps pending');

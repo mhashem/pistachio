@@ -17,6 +17,18 @@ interface ConfigSchema {
   maxSteps: number;
   /** Maximum allowed cost (USD) for the current session. 0 means no limit. */
   maxSessionCost: number;
+  /** Model ID to use for compaction (summarization). Auto-selected if omitted. */
+  compactionModel?: string;
+  /** Max tokens for tool output truncation. Default: 5000. */
+  toolOutputMaxTokens: number;
+  /** Per-role model overrides for orchestration pipeline. */
+  orchestrationModels: Record<string, string>;
+  /** Maximum cost (USD) for a single pipeline execution. 0 = unlimited. */
+  maxPipelineCost: number;
+  /** Days to keep completed sessions. Default: 30. */
+  sessionRetentionDays: number;
+  /** Per-role budget limits for orchestration agents. */
+  orchestrationBudgets: Record<string, { maxTokens?: number; maxCost?: number }>;
   /** Per-model LLM option overrides keyed by sanitized model ID (dashes → underscores). */
   modelOverrides: Record<
     string,
@@ -87,6 +99,29 @@ const schema: any = {
   maxSessionCost: {
     type: 'number',
     default: 0,
+  },
+  compactionModel: {
+    type: 'string',
+  },
+  toolOutputMaxTokens: {
+    type: 'number',
+    default: 5000,
+  },
+  orchestrationModels: {
+    type: 'object',
+    default: {},
+  },
+  maxPipelineCost: {
+    type: 'number',
+    default: 0,
+  },
+  sessionRetentionDays: {
+    type: 'number',
+    default: 30,
+  },
+  orchestrationBudgets: {
+    type: 'object',
+    default: {},
   },
   modelOverrides: {
     type: 'object',

@@ -52,6 +52,10 @@ export interface PlanStep {
   outcome: string;
   /** Orders of steps that MUST be completed before this one starts. */
   dependencies: number[];
+  /** S6: Hierarchical sub-steps for complex tasks. */
+  subSteps?: PlanStep[];
+  /** S6: Conditional execution — only run if referenced step passed/failed. */
+  condition?: { type: 'if-step-passed' | 'if-step-failed'; stepOrder: number };
 }
 
 export interface StructuredPlan {
@@ -85,6 +89,22 @@ export interface VerifierVerdict {
   summary: string;
 }
 
+/** S4: Plan refinement — partial plan updates instead of full replan. */
+export interface PlanRefinement {
+  changedSteps: PlanStep[];
+  removedStepOrders: number[];
+  reason: string;
+}
+
+/** S5: Cross-pipeline token budget tracking. */
+export interface PipelineTokenBudget {
+  entries: { role: AgentRole; inputTokens: number; outputTokens: number; estimatedCost: number }[];
+  totalInputTokens: number;
+  totalOutputTokens: number;
+  totalEstimatedCost: number;
+  budgetLimit: number;
+}
+
 // ── Step Execution ──────────────────────────────────────────────────────────
 
 export type StepStatus = 'pending' | 'running' | 'completed' | 'failed' | 'skipped';
@@ -114,6 +134,8 @@ export interface SharedState {
   reasoningTraces: Map<AgentRole, string[]>;
   userTask: string;
   finalResult?: string;
+  /** S5: Cross-pipeline token budget tracking. */
+  tokenBudget?: PipelineTokenBudget;
 }
 
 // ── Agent Definition ──────────────────────────────────────────────────────────
@@ -136,6 +158,12 @@ export interface OrchestratorConfig {
   parentSessionId?: string;
   signal?: AbortSignal;
   maxPipelineRetries?: number;
+  /** S4: Per-role model overrides (e.g. verifier gets cheaper model). */
+  roleModels?: Partial<Record<AgentRole, LanguageModel>>;
+  /** S5: Maximum cost (USD) for the entire pipeline execution. */
+  maxPipelineCost?: number;
+  /** S6: Whether to rollback filesystem changes on step failure. */
+  rollbackOnFailure?: boolean;
 }
 
 // ── Observability ─────────────────────────────────────────────────────────────

@@ -46,7 +46,7 @@ describe('adaptTool', () => {
     expect(result).toBe('tool result');
   });
 
-  it('should truncate large tool output', async () => {
+  it('should truncate large tool output with head+tail strategy', async () => {
     const bigOutput = 'The quick brown fox jumped over the lazy dog.\n'.repeat(460);
     const mockTool = createMockTool({
       execute: vi.fn().mockResolvedValue(bigOutput),
@@ -55,7 +55,10 @@ describe('adaptTool', () => {
 
     const result = await (adapted as any).execute({ path: '/test' });
     expect(result.length).toBeLessThan(bigOutput.length);
-    expect(result).toContain('[Output truncated');
+    expect(result).toContain('truncated');
+    // Head+tail: should contain both start and end of output
+    expect(result).toContain('The quick brown fox');
+    expect(result).toContain('lazy dog');
   });
 
   it('should catch tool execution errors', async () => {

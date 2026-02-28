@@ -32,6 +32,9 @@ import type { LLMHooks } from '../hooks/llm-hooks.js';
 import { ConfigPipeline } from './config-pipeline.js';
 import { session } from './session.js';
 import { formatGeminiError, parseGeminiError } from '../providers/ai-sdk/index.js';
+import { getModelCapabilities } from './model-registry.js';
+import { ContextOverflowError, categorizeError } from './errors.js';
+import { TokenManager } from './token-manager.js';
 
 // ── Types ─────────────────────────────────────────────────────────────────────
 
@@ -147,7 +150,8 @@ export function isRetryable(error: any, providerId?: string): boolean {
 
 /**
  * Wraps an async function with exponential backoff retry logic.
- * Non-retryable errors are rethrown immediately.
+ * Uses categorizeError() for structured error classification.
+ * Non-retryable errors (auth, refusal, budget) are rethrown immediately.
  * Exported for unit testing.
  */
 export async function withRetry<T>(
@@ -160,8 +164,13 @@ export async function withRetry<T>(
     try {
       return await fn();
     } catch (error: any) {
-      if (!isRetryable(error, providerId)) {
-        // Log Gemini-specific error details for non-retryable errors
+      const classified = categorizeError(error, providerId);
+
+      if (!classified.retryable) {
+        // Log details for non-retryable errors
+        logger.error(
+          `LLM call failed (${classified.category}): ${classified.message}${classified.suggestion ? ` — ${classified.suggestion}` : ''}`,
+        );
         if (providerId === 'gemini') {
           const geminiErr = parseGeminiError(error);
           if (geminiErr) {
@@ -170,13 +179,16 @@ export async function withRetry<T>(
         }
         throw error;
       }
+
       lastError = error;
-      const delay = Math.min(1000 * 2 ** attempt, 10_000);
+      // Rate limits get longer backoff
+      const baseDelay = classified.category === 'rate-limit' ? 2000 : 1000;
+      const delay = Math.min(baseDelay * 2 ** attempt, 30_000);
       const detail =
         (providerId === 'gemini' ? formatGeminiError(error) : undefined) ||
-        (error?.status ?? error?.code);
+        `${classified.category}: ${error?.status ?? error?.code ?? 'unknown'}`;
       logger.warn(
-        `LLM call failed (attempt ${attempt + 1}/${maxRetries}), retrying in ${delay}ms — ${detail}`,
+        `LLM call failed (attempt ${attempt + 1}/${maxRetries}, ${classified.category}), retrying in ${delay}ms — ${detail}`,
       );
       await sleep(delay);
     }
@@ -518,6 +530,31 @@ async function prepareCall(input: CallInput | ObjectInput) {
     }
   }
 
+  // Pre-call overflow guard: estimate payload size vs model context window
+  const caps = getModelCapabilities(modelId, providerId);
+  const outputReserve = Math.min(caps.maxOutputTokens, Math.floor(caps.contextWindow * 0.15));
+  const availableForInput = caps.contextWindow - outputReserve;
+
+  const tokenManager = new TokenManager();
+  const systemTokens = tokenManager.countTokens(system);
+  // Rough estimate: 4 chars per token for messages
+  const messagesChars = input.messages.reduce((sum, m) => {
+    const content =
+      typeof (m as any).content === 'string'
+        ? (m as any).content
+        : JSON.stringify((m as any).content ?? '');
+    return sum + content.length;
+  }, 0);
+  const estimatedMessageTokens = Math.ceil(messagesChars / 4);
+  const estimatedInputTokens = systemTokens + estimatedMessageTokens;
+
+  if (estimatedInputTokens > availableForInput) {
+    logger.warn(
+      `Pre-call overflow guard: estimated ${estimatedInputTokens} tokens > available ${availableForInput} for ${modelId}`,
+    );
+    throw new ContextOverflowError(estimatedInputTokens, availableForInput, modelId);
+  }
+
   return {
     model,
     system,
@@ -526,6 +563,7 @@ async function prepareCall(input: CallInput | ObjectInput) {
     modelId,
     providerOptions,
     requestUrl: extractRequestUrl(model),
+    estimatedInputTokens,
   };
 }
 
@@ -582,7 +620,13 @@ export const LLMStream = {
     );
 
     const usage = result.usage;
-    session.recordUsage(usage?.inputTokens ?? 0, usage?.outputTokens ?? 0, providerId, modelId);
+    session.recordUsage(
+      usage?.inputTokens ?? 0,
+      usage?.outputTokens ?? 0,
+      providerId,
+      modelId,
+      (usage as any)?.cachedInputTokens,
+    );
     session.checkBudget();
 
     return {
@@ -675,7 +719,13 @@ export const LLMStream = {
 
     // Sprint 28: Record token usage for session cost tracking
     const usage = result.usage;
-    session.recordUsage(usage?.inputTokens ?? 0, usage?.outputTokens ?? 0, providerId, modelId);
+    session.recordUsage(
+      usage?.inputTokens ?? 0,
+      usage?.outputTokens ?? 0,
+      providerId,
+      modelId,
+      (usage as any)?.cachedInputTokens,
+    );
     session.checkBudget();
 
     logger.info(
@@ -832,6 +882,7 @@ export const LLMStream = {
       streamUsage?.outputTokens ?? 0,
       providerId,
       modelId,
+      (streamUsage as any)?.cachedInputTokens,
     );
     session.checkBudget();
 
