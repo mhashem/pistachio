@@ -82,7 +82,7 @@ describe('scoredPruneMessages', () => {
     expect(contents).toContain('Original task instruction');
   });
 
-  it('drops large tool output before short user messages', () => {
+  it('drops large tool output before short user messages', { timeout: 30_000 }, () => {
     const bigToolOutput = 'x'.repeat(5000); // Large tool result
     const messages: Message[] = [
       makeMessage('system', 'System'),

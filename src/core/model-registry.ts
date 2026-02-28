@@ -19,6 +19,8 @@ export interface ModelCapabilities {
   cachedInputPrice?: number;
   supportsCaching: boolean;
   tokenizer: 'cl100k_base' | 'o200k_base' | 'gemini';
+  /** Phase 6: Whether this model supports multimodal image input. */
+  supportsVision?: boolean;
 }
 
 export const MODEL_REGISTRY: Record<string, ModelCapabilities> = {

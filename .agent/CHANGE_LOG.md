@@ -2,6 +2,182 @@
 
 ---
 
+## v0.3.0 — Sprint 55: State-of-the-Art Feature Suite (6 Phases)
+
+**Date:** 2026-02-28
+
+### Summary
+
+Implements **six independent feature phases** from the State-of-the-Art architecture blueprint, adding RAG-powered semantic search, Docker execution sandboxing, dynamic plan adaptation, human-agent co-editing, OpenTelemetry tracing, and vision-driven UI verification. Adds 15 new source files, modifies 18 existing files, and introduces 154 new tests (total: 1142 tests across 88 test files). All features use optional/lazy dependency patterns — heavy dependencies (`@opentelemetry/*`, `playwright`) are dynamically imported with graceful fallback when not installed.
+
+### Phase 1 — Persistent Semantic Index (RAG)
+
+Enables semantic search ("find where we parse auth headers") via embeddings + cosine similarity, replacing regex-only `search_files` for natural language queries.
+
+| Area | Change |
+|------|--------|
+| **`src/core/indexer/chunker.ts`** | NEW — `FileChunker` class: hybrid symbol-aware + fixed-size chunking. Uses `CodebaseIndexer.getFileMaps()` for function/class boundaries; files without symbols fall back to ~1500-char chunks with 3-line overlap. Deterministic chunk IDs via `sha256(filePath + startLine + endLine)` |
+| **`src/core/indexer/embeddings.ts`** | NEW — `EmbeddingService` wrapping AI SDK `embedMany()` / `embed()`. Provider-agnostic via `any` model type (AI SDK v6 changed `EmbeddingModel` generics) |
+| **`src/core/indexer/vector-store.ts`** | NEW — SQLite-backed `VectorStore` with `chunks` table + `index_meta`. Embeddings stored as `Float32Array` → BLOB. `upsert()`, `upsertMany()`, `search()` (cosine similarity), `deleteByFile()`, `getFileHashes()` for incremental updates |
+| **`src/core/indexer/semantic-index.ts`** | NEW — `SemanticIndex` orchestrates chunker → embedder → store pipeline. `index(workspaceRoot, files, options?)` with hash-based incremental diffing. `search(query, topK?, filePattern?)` returns ranked `SemanticSearchResult[]` |
+| **`src/tools/semantic-search.ts`** | NEW — `SemanticSearchTool` implementing `Tool` interface. Parameters: `query`, `max_results` (default 10), `file_pattern`. Falls back to text note if index not ready. `isSafe = true` |
+| **`src/providers/ai-sdk/index.ts`** | Added `createEmbeddingModel()` factory — auto-detects `OPENAI_API_KEY` → `text-embedding-3-small` |
+| **`src/core/context-manager.ts`** | Added `semanticIndex` member, `getSemanticIndex()` / `setSemanticIndex()` getters/setters, `snapshotMtimes()` for file change tracking |
+| **`src/core/config.ts`** | Added `embedding` config section with `enabled` (default true) and `provider` (default 'auto') |
+| **`src/cli.ts`** | Registers `SemanticSearchTool`, triggers background indexing after file tree is built (fire-and-forget async IIFE), wires semantic index cleanup on exit |
+
+### Phase 2 — Docker Execution Sandboxing
+
+Adds Docker as a third sandbox backend alongside `seatbelt` (macOS) and `bwrap` (Linux). One container per session (lazy-created on first shell command) to avoid 1-2s startup overhead per command.
+
+| Area | Change |
+|------|--------|
+| **`src/sandbox/docker-runtime.ts`** | NEW — `DockerRuntime` class: container lifecycle (create, exec, cleanup). `ensureContainer()` lazy creation, `exec()` with cwd tracking via `__PISTACHIO_CWD_` marker, `cleanup()` best-effort `docker rm -f`, `static isAvailable()`, `static cleanupOrphans()`. Container name: `pistachio-{sessionId}`. Config: image, memoryLimit, cpuLimit, allowNetwork |
+| **`src/sandbox/sandbox.ts`** | Extended `SandboxConfig` with `type?: 'auto' \| 'local' \| 'docker' \| 'none'` and `docker?` config. Added `SandboxBackend` type and `resolveSandboxBackend()` function |
+| **`src/tools/shell-session.ts`** | Added `dockerRuntime` member, `setDockerRuntime()`, `cleanup()`. Docker dispatch in `execute()`: delegates to `DockerRuntime.exec()` when set |
+| **`src/core/config.ts`** | Added `sandboxType` and `docker` config sections (image, memoryLimit, cpuLimit defaults) |
+| **`src/cli.ts`** | Docker sandbox setup block: detects sandbox backend, lazy-creates `DockerRuntime`, wires `ShellSession.cleanup()` into exit handler |
+
+### Phase 3 — Dynamic Plan Adaptation
+
+Allows the implementer agent to mutate the execution DAG mid-flight when it discovers unexpected requirements (e.g., add a missing dependency installation step).
+
+| Area | Change |
+|------|--------|
+| **`src/tools/plan-modify.ts`** | NEW — `ModifyPlanTool` implementing `Tool`. Actions: `add_step`, `remove_step`, `modify_step`. DAG validation via DFS cycle detection. `isSafe = false` (requires HITL approval). Constructor takes `stateRef: { current: SharedState \| null }` |
+| **`src/core/orchestration/types.ts`** | Added `'modify-plan'` to `PipelineEventType`. Added `PlanMutation` interface |
+| **`src/core/orchestration/prompts.ts`** | Updated `buildImplementerPrompt()`: informs agent about `modify_plan` tool availability |
+| **`src/core/orchestration/agent-factory.ts`** | `filterToolSet()` always includes `modify_plan` for implementer and planner profiles |
+| **`src/core/orchestration/scheduler.ts`** | Changed `allSteps` / `totalSteps` from `const` to `let`. Added dynamic recomputation from `state.plan.steps` at top of while loop to pick up mid-flight plan mutations |
+
+### Phase 4 — Human-Agent Co-Editing (Live Intervention)
+
+Pause the agent mid-execution, edit files manually, resume with updated context. Cooperative pause — the current tool call finishes; the next tool call blocks on the gate.
+
+| Area | Change |
+|------|--------|
+| **`src/core/pause-gate.ts`** | NEW — `PauseGate` class: promise-based barrier. `pause()`, `resume()`, `waitIfPaused()`, `isPaused` getter. Zero overhead when not paused |
+| **`src/ui/PauseMenu.tsx`** | NEW — Ink component: "PAUSED" header, elapsed timer, `useInput` for R (resume) / Q (cancel). Follows `HitlConfirm.tsx` pattern |
+| **`src/ui/helpers.ts`** | Added `PauseFns` interface: `pause()`, `resume()`, `cancel()`, `isPaused()` |
+| **`src/tools/ai-sdk-adapter.ts`** | Added `pauseGate` parameter to `adaptTool()` / `adaptTools()`. Injects `pauseGate.waitIfPaused()` before each tool execution |
+| **`src/ui/App.tsx`** | Added `paused` phase type, `PAUSE_RUN` / `RESUME_RUN` actions, `pauseFns` prop, Ctrl+P handler during running phase, `<PauseMenu>` rendering |
+| **`src/core/context-manager.ts`** | Added `diffWorkspaceFiles()` (compares file mtimes since last scan) and `fileMtimes` member for pause/resume change detection |
+| **`src/cli.ts`** | Creates `PauseGate`, wires `pauseFns` bridge object, passes to `adaptTools()` and App |
+
+### Phase 5 — OpenTelemetry Tracing
+
+Structured distributed tracing for debugging multi-agent flows. Export to Langfuse, Honeycomb, Jaeger, etc. All `@opentelemetry/*` packages are optional — `withSpan()` is a zero-cost passthrough when disabled.
+
+| Area | Change |
+|------|--------|
+| **`src/core/telemetry/tracer.ts`** | NEW — `initTracer(config)` lazy OTEL SDK init with dynamic `// @ts-ignore` imports. `getTracer()`, `withSpan(name, attributes, fn)` no-op when disabled. `TracingConfig` interface |
+| **`src/core/telemetry/attributes.ts`** | NEW — Semantic attribute constants following GenAI conventions: `GEN_AI_SYSTEM`, `GEN_AI_REQUEST_MODEL`, `GEN_AI_USAGE_*`, `PISTACHIO_TOOL_NAME`, `PISTACHIO_PIPELINE_STAGE`, etc. |
+| **`src/core/telemetry/spans.ts`** | NEW — Higher-level span wrappers: `traceAgentTurn()`, `traceLLMCall()`, `traceToolExecution()`, `tracePipelineStage()`. Enrich spans with domain-specific attributes |
+| **`src/core/telemetry/index.ts`** | NEW — Barrel export |
+| **`src/core/llm-stream.ts`** | Added `traceLLMCall` import for LLM call instrumentation |
+| **`src/core/agent.ts`** | Added `traceAgentTurn` wrapper around `LLMStream.generate()` calls |
+| **`src/core/config.ts`** | Added `tracing` config section: `{ enabled, endpoint?, serviceName?, headers? }` |
+| **`src/cli.ts`** | Calls `initTracer()` at startup. Supports `PISTACHIO_TRACE_ENABLED`, `PISTACHIO_TRACE_URL` env vars |
+| **`package.json`** | Added `@opentelemetry/api`, `@opentelemetry/sdk-trace-node`, `@opentelemetry/sdk-trace-base`, `@opentelemetry/exporter-trace-otlp-http` to `optionalDependencies` |
+
+### Phase 6 — Vision-Driven UI Verification
+
+Agent can "see" web UIs it builds via Playwright screenshots. Image buffer bridge pattern: tool returns structured data → adapter buffers → agent injects as multimodal message part before next LLM call.
+
+| Area | Change |
+|------|--------|
+| **`src/tools/browser.ts`** | NEW — `BrowserScreenshotTool`. Parameters: `url` (required), `selector?`, `fullPage?`, `viewport?`. Dynamic `import('playwright')` with error guidance. Lazy Chromium launch, page-per-screenshot. Returns `{ __pistachio_image: true, base64, mimeType, description }`. `dispose()` for cleanup. `isSafe = true` |
+| **`src/core/vision.ts`** | NEW — `supportsVision(modelId, providerId)` capability detection. `estimateImageTokens(width, height, providerId)` — Anthropic: pixels/750, OpenAI: tile-based, Gemini: fixed 258 |
+| **`src/core/model-registry.ts`** | Added `supportsVision?: boolean` to `ModelCapabilities` |
+| **`src/core/agent.ts`** | Added `BufferedImage` interface, `imageBuffer` member, image injection logic before LLM calls (creates multimodal user message with `{ type: 'image' }` part). Vision capability check via `supportsVision` |
+| **`src/tools/ai-sdk-adapter.ts`** | Added `imageBufferRef` parameter. Detects `__pistachio_image` tool results, stores in image buffer, returns text description to tool output |
+| **`src/core/token-manager.ts`** | Updated `countMessagesTokens()` to accept optional `providerId` and estimate image tokens via `estimateImageTokens()` |
+| **`src/cli.ts`** | Registers `BrowserScreenshotTool`, wires `imageBufferRef`, `dispose()` into cleanup |
+| **`package.json`** | Added `playwright` to `optionalDependencies` |
+
+### Design decisions
+
+| Decision | Reasoning |
+|----------|-----------|
+| Hybrid chunking (symbol-aware + fixed-size) | Leverages existing `CodebaseIndexer.getFileMaps()` TreeSitter/Regex parser investment. Symbol boundaries produce semantically meaningful chunks; fixed-size fallback handles JSON/Markdown/config |
+| Separate SQLite DB for vectors | Different lifecycle (per-project vs per-session). Avoids bloating session backups. Lives in `{workspaceRoot}/.agent/vectors.db` |
+| Incremental indexing via content hashes | `sha256` hash per file. Re-index only re-embeds changed/new files. Typical edit cycle: 1-3 files, <1s, <$0.001 |
+| One Docker container per session | Avoids 1-2s startup per command, preserves cwd and env state. Container reuse via lazy creation on first shell command |
+| `sandbox.type: 'auto'` prefers OS-level sandbox | Lower overhead than Docker. Falls back to Docker if neither seatbelt nor bwrap available. Explicit `'docker'` forces Docker |
+| Cooperative pause (not preemptive) | Current tool call finishes; next tool call blocks on gate. Avoids unsafe mid-tool interruption (e.g., halfway through a file write) |
+| File mtime diffing for change detection on resume | Simple and reliable. Compare mtimes since last scan to detect manual edits during pause |
+| Optional OTEL dependencies with dynamic import | Zero cost when not installed. One null check per span site. `SimpleSpanProcessor` exports on background queue when enabled |
+| Image buffer bridge pattern | Tool returns structured image data → adapter stores → agent injects as image message part. Avoids changing the AI SDK tool result type |
+| Provider-specific image token estimation | Anthropic (pixels/750), OpenAI (tile-based 170+tilesX*tilesY*85), Gemini (fixed 258). Conservative fallback (pixels/750) for unknown providers |
+
+### New tests
+
+| File | Tests |
+|------|-------|
+| `src/core/indexer/__tests__/chunker.test.ts` | 9 tests — symbol-based chunking, fixed-size fallback (large/small), empty/whitespace content, chunk ID determinism, mixed files, empty symbols array |
+| `src/core/indexer/__tests__/vector-store.test.ts` | 13 tests — upsert+search, search ordering (cosine similarity), topK limit, deleteByFile, getFileHashes, upsertMany, setMeta/getMeta, close() safety, filePattern filter, hashContent consistency/uniqueness |
+| `src/tools/__tests__/semantic-search.test.ts` | 9 tests — metadata, parameter schema, null index ref fallback, index building message, successful search formatting, empty results, content truncation, default max_results |
+| `src/sandbox/__tests__/docker-runtime.test.ts` | 18 tests — isAvailable, container lifecycle (create/start/reuse), memory/CPU limits, network isolation, stdout/stderr capture, exit codes, cwd tracking, timeout/kill, cleanup, cleanupOrphans, container naming |
+| `src/tools/__tests__/plan-modify.test.ts` | 32 tests — add/remove/modify steps, no active orchestration rejection, DAG validation (circular deps, missing deps, diamond deps, linear chains), field validation, unknown action |
+| `src/core/__tests__/pause-gate.test.ts` | 11 tests — initial state, immediate resolve, pause/resume, blocking behavior, multiple waiters, idempotent pause/resume, multi-cycle |
+| `src/core/telemetry/__tests__/tracer.test.ts` | 8 tests — getTracer null before init, disabled config, idempotent init, withSpan passthrough, result return, error propagation, no OTEL packages fallback |
+| `src/core/telemetry/__tests__/spans.test.ts` | 9 tests — all 4 span wrappers (traceAgentTurn, traceLLMCall, traceToolExecution, tracePipelineStage) as no-op passthroughs, error propagation, undefined return |
+| `src/tools/__tests__/browser.test.ts` | 8 tests — metadata, isSafe, parameter schema, playwright not installed error, dispose() safety |
+| `src/core/__tests__/vision.test.ts` | 38 tests — supportsVision for 16 vision models, non-vision models, provider-based detection (anthropic/openai/google/gemini), estimateImageTokens per provider formula, unknown/default fallback |
+
+**Test count: 1142 total (88 test files passing, 1 skipped)**
+
+### Files created
+
+- `src/core/indexer/chunker.ts`
+- `src/core/indexer/embeddings.ts`
+- `src/core/indexer/vector-store.ts`
+- `src/core/indexer/semantic-index.ts`
+- `src/tools/semantic-search.ts`
+- `src/sandbox/docker-runtime.ts`
+- `src/tools/plan-modify.ts`
+- `src/core/pause-gate.ts`
+- `src/ui/PauseMenu.tsx`
+- `src/core/telemetry/tracer.ts`
+- `src/core/telemetry/attributes.ts`
+- `src/core/telemetry/spans.ts`
+- `src/core/telemetry/index.ts`
+- `src/tools/browser.ts`
+- `src/core/vision.ts`
+
+### Files modified
+
+- `src/providers/ai-sdk/index.ts`
+- `src/core/config.ts`
+- `src/core/context-manager.ts`
+- `src/cli.ts`
+- `src/sandbox/sandbox.ts`
+- `src/tools/shell-session.ts`
+- `src/core/orchestration/types.ts`
+- `src/core/orchestration/prompts.ts`
+- `src/core/orchestration/agent-factory.ts`
+- `src/core/orchestration/scheduler.ts`
+- `src/ui/helpers.ts`
+- `src/tools/ai-sdk-adapter.ts`
+- `src/ui/App.tsx`
+- `src/core/agent.ts`
+- `src/core/llm-stream.ts`
+- `src/core/model-registry.ts`
+- `src/core/token-manager.ts`
+- `package.json`
+
+### Bugs fixed
+
+| Bug | Root cause | Fix |
+|-----|-----------|-----|
+| `sessionId` used before declaration (TS2448/TS2454) | Docker sandbox setup block at line ~462 referenced `sessionId` which was declared at line ~685 | Moved `const sessionId = \`sess-${Date.now()}\`` and `setLoggerSession(sessionId)` before the Docker setup block, removed duplicate declaration |
+| `EmbeddingModel<string>` not generic (TS2315) | AI SDK v6 changed `EmbeddingModel` type — no longer generic | Changed to `any` type in embeddings.ts, semantic-index.ts, and provider index.ts |
+| `@opentelemetry/*` modules not found (TS2307) | Optional dependencies not installed in dev environment | Added `// @ts-ignore` comments before each dynamic import in tracer.ts |
+| `playwright` module not found (TS2307) | Optional dependency not installed in dev environment | Added `// @ts-ignore` before dynamic import in browser.ts |
+| `props.pauseFns` not in scope in App.tsx (TS2304) | App component uses destructured parameters, not `props` variable | Added `pauseFns` to destructured parameters, replaced all `props.pauseFns` references |
+
+---
+
 ## v0.2.17 — Sprint 54: Multi-Agent Orchestration + Code Quality Hardening
 
 **Date:** 2026-02-26

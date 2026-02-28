@@ -14,6 +14,14 @@ export interface SandboxConfig {
   additionalReadPaths: string[];
   additionalWritePaths: string[];
   destructivePatterns: string[];
+  /** Sandbox execution mode: 'auto' prefers OS-level, 'docker' forces Docker, 'none' disables. */
+  type?: 'auto' | 'local' | 'docker' | 'none';
+  /** Docker-specific configuration. */
+  docker?: {
+    image?: string;
+    memoryLimit?: string;
+    cpuLimit?: string;
+  };
 }
 
 export const DEFAULT_SANDBOX_CONFIG: SandboxConfig = {
@@ -244,4 +252,32 @@ export function buildSandboxArgs(
 
   // No sandbox available — fall back to unsandboxed with a warning
   return { cmd: 'bash', args: ['-c', command], env };
+}
+
+export type SandboxBackend = 'seatbelt' | 'bwrap' | 'docker' | null;
+
+/**
+ * Resolve which sandbox backend to use based on config and system availability.
+ */
+export function resolveSandboxBackend(config: SandboxConfig): SandboxBackend {
+  const type = config.type ?? 'auto';
+
+  if (type === 'none' || !config.enabled) return null;
+
+  if (type === 'docker') {
+    // Dynamic import check — caller must verify Docker availability
+    return 'docker';
+  }
+
+  if (type === 'local' || type === 'auto') {
+    const platform = isSandboxAvailable();
+    if (platform) return platform;
+
+    // auto mode: fall back to Docker if OS sandbox unavailable
+    if (type === 'auto') {
+      return null; // Docker check must be done by caller with DockerRuntime.isAvailable()
+    }
+  }
+
+  return null;
 }

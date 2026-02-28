@@ -78,6 +78,9 @@ import type { McpClient } from './mcp/client.js';
 import { WorktreeManager, isGitRepo, getGitRoot } from './core/worktree.js';
 import { PermissionManager } from './core/permissions.js';
 import { loadCustomCommands } from './core/command-loader.js';
+import { SemanticSearchTool } from './tools/semantic-search.js';
+import { createEmbeddingModel } from './providers/ai-sdk/index.js';
+import { BrowserScreenshotTool } from './tools/browser.js';
 import * as fs from 'fs/promises';
 import * as path from 'path';
 
@@ -158,6 +161,24 @@ const startChat = async (options: ChatOptions) => {
       process.chdir(workingDir);
       console.log(chalk.green(`${figures.tick} Working in isolated worktree: ${workingDir}`));
       console.log(chalk.dim(`  Branch: ${worktreeManager.getBranch()}`));
+    }
+
+    // Phase 5: OpenTelemetry tracing initialization
+    const tracingConf = config.get('tracing');
+    const tracingEnabled = process.env.PISTACHIO_TRACE_ENABLED === '1' || tracingConf?.enabled;
+    if (tracingEnabled) {
+      try {
+        const { initTracer } = await import('./core/telemetry/index.js');
+        await initTracer({
+          enabled: true,
+          endpoint: process.env.PISTACHIO_TRACE_URL || tracingConf?.endpoint || '',
+          serviceName: tracingConf?.serviceName || 'pistachio',
+          headers: tracingConf?.headers || {},
+        });
+      } catch (err: unknown) {
+        const msg = err instanceof Error ? err.message : String(err);
+        logger.debug(`Tracing init skipped: ${msg}`);
+      }
     }
 
     // S52: Config validation at startup
@@ -437,10 +458,52 @@ const startChat = async (options: ChatOptions) => {
       }
     }
 
+    // Session ID — needed early for Docker container naming
+    const sessionId = `sess-${Date.now()}`;
+    setLoggerSession(sessionId);
+
+    // Phase 2: Docker sandbox setup
+    const shellSession = new ShellSession(process.cwd(), sandboxConfig);
+    const sandboxType = config.get('sandboxType') ?? 'auto';
+    if (
+      sandboxType === 'docker' ||
+      (sandboxType === 'auto' && sandboxConfig.enabled && !isSandboxAvailable())
+    ) {
+      try {
+        const { DockerRuntime } = await import('./sandbox/docker-runtime.js');
+        if (DockerRuntime.isAvailable()) {
+          const dockerConf = config.get('docker');
+          const dockerRuntime = new DockerRuntime(sessionId, process.cwd(), {
+            image: dockerConf?.image ?? 'node:20-slim',
+            memoryLimit: dockerConf?.memoryLimit ?? '512m',
+            cpuLimit: dockerConf?.cpuLimit ?? '1',
+            allowNetwork: sandboxConfig.allowNetwork,
+          });
+          shellSession.setDockerRuntime(dockerRuntime);
+          logger.info('Docker sandbox enabled');
+          console.log(chalk.green(`${figures.tick} Docker sandbox enabled`));
+        } else if (sandboxType === 'docker') {
+          console.error(chalk.red(`${figures.cross} Docker not available but sandbox.type=docker`));
+          process.exit(1);
+        }
+      } catch (err: unknown) {
+        const msg = err instanceof Error ? err.message : String(err);
+        logger.warn(`Docker sandbox init failed: ${msg}`);
+      }
+    }
+
     const todoStore = new TodoStore();
 
     // S51: LSP client ref — lazily initialized when a language server is detected
     const lspClientRef: LspClientRef = { current: null };
+
+    // Phase 1: Semantic Index ref — lazily populated after background indexing
+    const semanticIndexRef: {
+      current: import('./core/indexer/semantic-index.js').SemanticIndex | null;
+    } = { current: null };
+
+    // Phase 6: Browser screenshot tool ref
+    const browserToolRef: { current: BrowserScreenshotTool | null } = { current: null };
 
     // Lazy ref for the root agent — populated after construction
     const rootAgentRef: { current: AgentCoreV2 | null } = { current: null };
@@ -450,7 +513,7 @@ const startChat = async (options: ChatOptions) => {
       new ReadFileWindowTool(),
       new WriteFileTool(),
       new ListDirectoryTool(),
-      new RunShellCommandTool(new ShellSession(process.cwd(), sandboxConfig)),
+      new RunShellCommandTool(shellSession),
       new WebFetchTool(),
       new WebSearchTool(),
       new SearchFilesTool(),
@@ -517,6 +580,14 @@ const startChat = async (options: ChatOptions) => {
       new LspHoverTool(process.cwd(), lspClientRef),
       new LspDefinitionTool(process.cwd(), lspClientRef),
       new LspReferencesTool(process.cwd(), lspClientRef),
+      // Phase 1: Semantic search (RAG)
+      new SemanticSearchTool(semanticIndexRef),
+      // Phase 6: Browser screenshots
+      (() => {
+        const bt = new BrowserScreenshotTool();
+        browserToolRef.current = bt;
+        return bt;
+      })(),
     ];
 
     // -------------------------------------------------------------------
@@ -560,6 +631,29 @@ const startChat = async (options: ChatOptions) => {
         logger.debug(`LSP detection skipped: ${msg}`);
       });
 
+    // Phase 1: Background semantic indexing (fire-and-forget)
+    const embeddingConf = config.get('embedding');
+    if (embeddingConf?.enabled !== false) {
+      const embModel = createEmbeddingModel();
+      if (embModel) {
+        (async () => {
+          try {
+            const { SemanticIndex } = await import('./core/indexer/semantic-index.js');
+            const dbPath = path.join(process.cwd(), '.agent', 'vectors.db');
+            await fs.mkdir(path.join(process.cwd(), '.agent'), { recursive: true });
+            const semIndex = new SemanticIndex(embModel, dbPath, contextManager.getIndexer());
+            semanticIndexRef.current = semIndex;
+            contextManager.setSemanticIndex(semIndex);
+            await semIndex.index(process.cwd(), contextManager.getWorkspaceFiles());
+            logger.info('Semantic index ready');
+          } catch (err: unknown) {
+            const msg = err instanceof Error ? err.message : String(err);
+            logger.debug(`Semantic indexing skipped: ${msg}`);
+          }
+        })();
+      }
+    }
+
     const allTools: Tool[] = coreTools.map(wrapWithToolStatus);
 
     const spinnerFns: SpinnerFns = {
@@ -569,6 +663,10 @@ const startChat = async (options: ChatOptions) => {
 
     // Sprint 42: Plan mode ref — shared with adaptTools to block mutating tools
     const planModeRef = { current: false };
+
+    // Phase 4: Pause gate for cooperative pause/resume
+    const { PauseGate } = await import('./core/pause-gate.js');
+    const pauseGate = new PauseGate();
 
     // -------------------------------------------------------------------
     // S44: Agent profile system — registry + active profile ref
@@ -593,8 +691,6 @@ const startChat = async (options: ChatOptions) => {
     // -------------------------------------------------------------------
     // Hook runner — lifecycle hooks for tool execution
     // -------------------------------------------------------------------
-    const sessionId = `sess-${Date.now()}`;
-    setLoggerSession(sessionId);
     const hookRunner = new HookRunner(sessionId);
 
     // Fire SessionStart hooks (non-blocking)
@@ -602,6 +698,11 @@ const startChat = async (options: ChatOptions) => {
       const msg = err instanceof Error ? err.message : String(err);
       logger.error(`SessionStart hook error: ${msg}`);
     });
+
+    // Phase 6: Image buffer ref — populated after agent is created
+    const imageBufferRef: { current: import('./core/agent.js').BufferedImage[] | null } = {
+      current: null,
+    };
 
     const aiTools = adaptTools(
       allTools,
@@ -613,6 +714,8 @@ const startChat = async (options: ChatOptions) => {
       planModeRef,
       sandboxConfig.destructivePatterns,
       profileRef,
+      pauseGate,
+      imageBufferRef,
     );
 
     // Sprint 29: Populate lazy ref so SubagentTool can access the full ToolSet at execute() time
@@ -663,6 +766,8 @@ const startChat = async (options: ChatOptions) => {
       },
     );
     rootAgentRef.current = agent;
+    // Phase 6: Wire image buffer to agent
+    imageBufferRef.current = agent.imageBuffer;
 
     // -------------------------------------------------------------------
     // Session continue — restore last session if -c flag used
@@ -803,12 +908,46 @@ const startChat = async (options: ChatOptions) => {
         sessionStore.updateStatus(sessionId, 'idle');
         sessionStore.close();
       }
+      // Phase 2: Cleanup Docker container
+      shellSession.cleanup().catch(() => {});
+      // Phase 1: Close semantic index DB
+      if (semanticIndexRef.current) {
+        semanticIndexRef.current.close();
+        semanticIndexRef.current = null;
+      }
+      // Phase 6: Close browser
+      if (browserToolRef.current) {
+        browserToolRef.current.dispose().catch(() => {});
+        browserToolRef.current = null;
+      }
     };
     process.on('exit', cleanup);
     process.on('SIGINT', () => {
       cleanup();
       process.exit(0);
     });
+
+    // Phase 4: Pause/resume callback bridge
+    const pauseFns = {
+      pause: () => {
+        pauseGate.pause();
+        contextManager.snapshotMtimes().catch(() => {});
+      },
+      resume: async () => {
+        const changedFiles = await contextManager.diffWorkspaceFiles();
+        if (changedFiles.length > 0) {
+          agent.injectSyntheticContext(
+            `[SYSTEM] Files changed while paused: ${changedFiles.join(', ')}. Review these changes.`,
+          );
+        }
+        pauseGate.resume();
+        return changedFiles;
+      },
+      cancel: () => {
+        pauseGate.resume(); // Unblock any waiting tools
+      },
+      isPaused: () => pauseGate.isPaused,
+    };
 
     render(
       React.createElement(App, {
@@ -827,6 +966,7 @@ const startChat = async (options: ChatOptions) => {
         profileRef,
         sessionStore,
         planSessionRef,
+        pauseFns,
       }),
     );
   } catch (error: unknown) {

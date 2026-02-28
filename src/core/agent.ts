@@ -12,6 +12,17 @@ import type { AgentProfile } from './agent-profiles.js';
 import { SessionStore } from './session-store.js';
 import { getModelCapabilities, selectCompactionModel } from './model-registry.js';
 import { ConversationWindow } from './conversation-window.js';
+import { traceAgentTurn } from './telemetry/spans.js';
+import { supportsVision } from './vision.js';
+
+/** Phase 6: Image data from browser_screenshot tool, buffered for next LLM call. */
+export interface BufferedImage {
+  base64: string;
+  mimeType: string;
+  description: string;
+  width: number;
+  height: number;
+}
 
 /** Warn the user when token usage passes this fraction. */
 export const COMPACTION_WARN_PCT = 0.7;
@@ -86,6 +97,8 @@ export class AgentCoreV2 {
   private sessionStore?: SessionStore;
   /** S45: Session ID for persistence. */
   public readonly sessionId?: string;
+  /** Phase 6: Buffered images from browser_screenshot, drained before next LLM call. */
+  public imageBuffer: BufferedImage[] = [];
 
   constructor(
     private model: LanguageModel,
@@ -163,22 +176,47 @@ export class AgentCoreV2 {
     }
 
     const pruned = this.pruneForAISDK();
+
+    // Phase 6: Inject buffered images as multimodal user message parts
+    if (this.imageBuffer.length > 0 && supportsVision(this.modelId, this.providerId)) {
+      const imageParts: any[] = this.imageBuffer.map((img) => ({
+        type: 'image',
+        image: Buffer.from(img.base64, 'base64'),
+        mimeType: img.mimeType,
+      }));
+      // Add description text
+      const descriptions = this.imageBuffer.map((img) => img.description).join('\n');
+      const multimodalMsg: ModelMessage = {
+        role: 'user',
+        content: [
+          { type: 'text', text: `[Screenshots attached]\n${descriptions}` },
+          ...imageParts,
+        ] as any,
+      };
+      pruned.push(multimodalMsg);
+      this.messages.push(multimodalMsg);
+      logger.info(`[Turn ${turn}] Injected ${this.imageBuffer.length} image(s) into LLM context`);
+      this.imageBuffer = [];
+    }
+
     logger.debug(
       `[Turn ${turn}] Sending ${pruned.length} msgs to LLM (pruned from ${this.messages.length})`,
     );
 
-    const result = await LLMStream.generate({
-      model: this.model,
-      system: this.systemPrompt,
-      messages: pruned,
-      tools: this.tools,
-      maxSteps: this.maxSteps,
-      turn,
-      agentRole: this.profile?.name,
-      onReasoning: this.onReasoning,
-      onMaxStepsReached: this.onMaxStepsReached,
-      hooks: this.llmHooks,
-    });
+    const result = await traceAgentTurn(this.profile?.name ?? 'build', turn, () =>
+      LLMStream.generate({
+        model: this.model,
+        system: this.systemPrompt,
+        messages: pruned,
+        tools: this.tools,
+        maxSteps: this.maxSteps,
+        turn,
+        agentRole: this.profile?.name,
+        onReasoning: this.onReasoning,
+        onMaxStepsReached: this.onMaxStepsReached,
+        hooks: this.llmHooks,
+      }),
+    );
 
     this.lastTurnInterrupted = result.interrupted;
 

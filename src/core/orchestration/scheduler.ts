@@ -13,10 +13,9 @@ import { logger } from '../logger.js';
 import type {
   OrchestratorConfig,
   PipelineEventHandler,
+  PlanStep,
   SharedState,
   StepExecutionResult,
-  PlanStep,
-  StepStatus,
   VerifierVerdict,
 } from './types.js';
 
@@ -114,8 +113,9 @@ export class PipelineScheduler {
     runVerifier: (step: PlanStep, implSummary: string) => Promise<VerifierVerdict>,
   ): Promise<SchedulerResult> {
     // S6/P3.16: Flatten sub-steps
-    const allSteps = this.flattenSteps(steps);
-    const totalSteps = allSteps.length;
+    // Phase 3: Re-read steps from live plan on each iteration (supports dynamic plan adaptation)
+    let allSteps = this.flattenSteps(steps);
+    let totalSteps = allSteps.length;
     const failFast = !this.config.rollbackOnFailure; // In rollback mode, we continue
 
     logger.info(
@@ -123,6 +123,11 @@ export class PipelineScheduler {
     );
 
     while (this.completed.size + this.failed.size + this.skipped.size < totalSteps) {
+      // Phase 3: Recompute from live plan steps (may have been mutated by modify_plan)
+      if (this.state.plan) {
+        allSteps = this.flattenSteps(this.state.plan.steps);
+        totalSteps = allSteps.length;
+      }
       this.config.signal?.throwIfAborted();
 
       // 1. Identify ready steps (not started, all dependencies met, conditions evaluated)

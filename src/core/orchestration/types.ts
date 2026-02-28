@@ -177,7 +177,14 @@ export type PipelineEventType =
   | 'gate-fail'
   | 'state-update'
   | 'pipeline-complete'
-  | 'pipeline-error';
+  | 'pipeline-error'
+  | 'modify-plan';
+
+/** Phase 3: Plan mutation request from implementer mid-execution. */
+export interface PlanMutation {
+  action: 'add_step' | 'remove_step' | 'modify_step';
+  step: Partial<PlanStep> & { order: number };
+}
 
 export interface PipelineEvent {
   type: PipelineEventType;

@@ -65,6 +65,27 @@ interface ConfigSchema {
     clientId: string;
     clientSecret: string;
   };
+  /** Embedding / RAG configuration. */
+  embedding: {
+    enabled: boolean;
+    provider: 'auto' | 'openai';
+    model: string;
+  };
+  /** Sandbox execution mode. */
+  sandboxType: 'auto' | 'local' | 'docker' | 'none';
+  /** Docker sandbox configuration. */
+  docker: {
+    image: string;
+    memoryLimit: string;
+    cpuLimit: string;
+  };
+  /** OpenTelemetry tracing configuration. */
+  tracing: {
+    enabled: boolean;
+    endpoint: string;
+    serviceName: string;
+    headers: Record<string, string>;
+  };
   /** Custom base URL for the Vertex AI endpoint (e.g. enterprise proxy). */
   geminiBaseURL?: string;
   /** Google Cloud Project ID for Vertex AI. */
@@ -178,6 +199,38 @@ const schema: any = {
       tokenUrl: { type: 'string' },
       clientId: { type: 'string' },
       clientSecret: { type: 'string' },
+    },
+  },
+  embedding: {
+    type: 'object',
+    default: { enabled: true, provider: 'auto', model: '' },
+    properties: {
+      enabled: { type: 'boolean', default: true },
+      provider: { type: 'string', default: 'auto' },
+      model: { type: 'string', default: '' },
+    },
+  },
+  sandboxType: {
+    type: 'string',
+    default: 'auto',
+  },
+  docker: {
+    type: 'object',
+    default: { image: 'node:20-slim', memoryLimit: '512m', cpuLimit: '1' },
+    properties: {
+      image: { type: 'string', default: 'node:20-slim' },
+      memoryLimit: { type: 'string', default: '512m' },
+      cpuLimit: { type: 'string', default: '1' },
+    },
+  },
+  tracing: {
+    type: 'object',
+    default: { enabled: false, endpoint: '', serviceName: 'pistachio', headers: {} },
+    properties: {
+      enabled: { type: 'boolean', default: false },
+      endpoint: { type: 'string', default: '' },
+      serviceName: { type: 'string', default: 'pistachio' },
+      headers: { type: 'object', default: {} },
     },
   },
   geminiBaseURL: {

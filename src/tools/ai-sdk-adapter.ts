@@ -82,12 +82,28 @@ export function adaptTool(
   planModeRef?: { current: boolean },
   destructivePatterns?: string[],
   profileRef?: { current: AgentProfile | undefined },
+  pauseGate?: { waitIfPaused: () => Promise<void> },
+  imageBufferRef?: {
+    current: Array<{
+      base64: string;
+      mimeType: string;
+      description: string;
+      width: number;
+      height: number;
+    }> | null;
+  },
 ) {
   return tool({
     description: t.description,
     inputSchema: jsonSchema(t.parameters) as any,
     execute: async (_args: any) => {
       let args = _args;
+
+      // Phase 4: Cooperative pause — block until resumed
+      if (pauseGate) {
+        await pauseGate.waitIfPaused();
+      }
+
       // 1. Stop global spinner for tool feedback
       spinnerFns?.stop();
 
@@ -264,6 +280,23 @@ export function adaptTool(
           }
         }
 
+        // Phase 6: Detect image results from browser_screenshot
+        if (result && typeof result === 'object' && (result as any).__pistachio_image) {
+          const imgData = result as any;
+          if (imageBufferRef?.current) {
+            imageBufferRef.current.push({
+              base64: imgData.base64,
+              mimeType: imgData.mimeType,
+              description: imgData.description ?? 'Screenshot',
+              width: imgData.width ?? 1280,
+              height: imgData.height ?? 720,
+            });
+            logger.info(`[Tool] ${t.name} — image buffered for next LLM call`);
+          }
+          spinnerFns?.start('Thinking...');
+          return `Screenshot captured: ${imgData.description ?? 'Screenshot'}. The image will be included in the next message.`;
+        }
+
         // 5. Resume global spinner
         spinnerFns?.start('Thinking...');
 
@@ -309,6 +342,16 @@ export function adaptTools(
   planModeRef?: { current: boolean },
   destructivePatterns?: string[],
   profileRef?: { current: AgentProfile | undefined },
+  pauseGate?: { waitIfPaused: () => Promise<void> },
+  imageBufferRef?: {
+    current: Array<{
+      base64: string;
+      mimeType: string;
+      description: string;
+      width: number;
+      height: number;
+    }> | null;
+  },
 ): ToolSet {
   const result: ToolSet = {};
   for (const t of tools) {
@@ -321,6 +364,8 @@ export function adaptTools(
       planModeRef,
       destructivePatterns,
       profileRef,
+      pauseGate,
+      imageBufferRef,
     ) as any;
   }
 
