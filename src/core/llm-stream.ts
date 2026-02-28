@@ -35,6 +35,7 @@ import { formatGeminiError, parseGeminiError } from '../providers/ai-sdk/index.j
 import { getModelCapabilities } from './model-registry.js';
 import { ContextOverflowError, categorizeError } from './errors.js';
 import { TokenManager } from './token-manager.js';
+import { traceLLMCall } from './telemetry/spans.js';
 
 // ── Types ─────────────────────────────────────────────────────────────────────
 

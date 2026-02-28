@@ -5,6 +5,8 @@ import { promisify } from 'util';
 import { ProjectContext, Skill } from '../types/agent.js';
 import ignore from 'ignore';
 import { CodebaseIndexer } from './indexer/index.js';
+import type { SemanticIndex } from './indexer/semantic-index.js';
+import { logger } from './logger.js';
 
 const execAsync = promisify(exec);
 
@@ -14,6 +16,9 @@ export class ContextManager {
   private indexer = new CodebaseIndexer();
   private workspaceFiles: string[] = [];
   private workspaceRoot: string = '';
+  private semanticIndex: SemanticIndex | null = null;
+  /** Tracks file mtimes at last scan — used by diffWorkspaceFiles(). */
+  private fileMtimes = new Map<string, number>();
 
   /**
    * S7/P3.15: Load a shallow repo map (depth 1) initially.
@@ -131,6 +136,55 @@ export class ContextManager {
 
   getWorkspaceFiles(): string[] {
     return this.workspaceFiles;
+  }
+
+  getSemanticIndex(): SemanticIndex | null {
+    return this.semanticIndex;
+  }
+
+  setSemanticIndex(index: SemanticIndex): void {
+    this.semanticIndex = index;
+  }
+
+  /**
+   * Phase 4: Detect files changed since the last scan.
+   * Compares mtimes to find externally-modified files (e.g., user edits during pause).
+   */
+  async diffWorkspaceFiles(): Promise<string[]> {
+    if (!this.workspaceRoot) return [];
+    const changed: string[] = [];
+
+    for (const file of this.workspaceFiles) {
+      try {
+        const stat = await fs.stat(path.join(this.workspaceRoot, file));
+        const prevMtime = this.fileMtimes.get(file);
+        const currentMtime = stat.mtimeMs;
+
+        if (prevMtime !== undefined && currentMtime > prevMtime) {
+          changed.push(file);
+        }
+        this.fileMtimes.set(file, currentMtime);
+      } catch {
+        // File deleted or unreadable
+      }
+    }
+
+    return changed;
+  }
+
+  /**
+   * Snapshot current file mtimes (call before a pause to establish baseline).
+   */
+  async snapshotMtimes(): Promise<void> {
+    if (!this.workspaceRoot) return;
+    for (const file of this.workspaceFiles) {
+      try {
+        const stat = await fs.stat(path.join(this.workspaceRoot, file));
+        this.fileMtimes.set(file, stat.mtimeMs);
+      } catch {
+        // Skip
+      }
+    }
   }
 
   private async getFileTreeAndList(dir: string): Promise<{ tree: string; files: string[] }> {

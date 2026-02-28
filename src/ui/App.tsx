@@ -40,6 +40,7 @@ import {
 import { InputPrompt } from './InputPrompt.js';
 import { HitlConfirm } from './HitlConfirm.js';
 import { ClarificationPrompt } from './ClarificationPrompt.js';
+import { PauseMenu } from './PauseMenu.js';
 import { ContinuationGate } from './ContinuationGate.js';
 import { Onboarding } from './Onboarding.js';
 import { AgentCoreV2, COMPACTION_WARN_PCT } from '../core/agent.js';
@@ -118,7 +119,8 @@ type AppPhase =
   | { type: 'interrupted'; lastResponse: string }
   | { type: 'hitl'; toolName: string; message?: string; diffPreview?: string; resolve: (ok: boolean) => void }
   | { type: 'asking'; question: string; resolve: (answer: string) => void }
-  | { type: 'error'; message: string; isAuth: boolean };
+  | { type: 'error'; message: string; isAuth: boolean }
+  | { type: 'paused' };
 
 interface AppState {
   phase: AppPhase;
@@ -175,7 +177,9 @@ type Action =
   | { type: 'TOGGLE_PLAN_MODE' }
   | { type: 'SET_TOKENS'; inputTokens: number; outputTokens: number }
   | { type: 'SET_READ_PROGRESS'; count: number; file: string }
-  | { type: 'PIPELINE_EVENT'; event: import('../core/orchestration/types.js').PipelineEvent };
+  | { type: 'PIPELINE_EVENT'; event: import('../core/orchestration/types.js').PipelineEvent }
+  | { type: 'PAUSE_RUN' }
+  | { type: 'RESUME_RUN' };
 
 function reducer(state: AppState, action: Action): AppState {
   switch (action.type) {
@@ -238,6 +242,14 @@ function reducer(state: AppState, action: Action): AppState {
         liveReasoningExpanded: false,
         pipelineStage: null,
         activeAgent: null,
+      };
+    case 'PAUSE_RUN':
+      return { ...state, phase: { type: 'paused' }, spinnerText: null };
+    case 'RESUME_RUN':
+      return {
+        ...state,
+        phase: { type: 'running', startTime: Date.now(), cancelled: false },
+        spinnerText: 'Thinking...',
       };
     case 'ADD_USER_MESSAGE':
       return {
@@ -386,6 +398,8 @@ interface AppProps {
   sessionStore?: SessionStore;
   /** S48: Mutable ref to active plan session — shared with plan tools. */
   planSessionRef?: { current: import('../core/plan-session.js').PlanSession | null };
+  /** Phase 4: Pause/resume callbacks for co-editing. */
+  pauseFns?: import('./helpers.js').PauseFns;
 }
 
 // ---------------------------------------------------------------------------
@@ -442,6 +456,7 @@ export const App: React.FC<AppProps> = ({
   profileRef,
   sessionStore,
   planSessionRef,
+  pauseFns,
 }) => {
   const { exit } = useApp();
   const [state, dispatch] = useReducer(reducer, initialState);
@@ -1294,6 +1309,19 @@ export const App: React.FC<AppProps> = ({
     { isActive: state.phase.type === 'running' },
   );
 
+  // Phase 4: Ctrl+P pause during running phase
+  useInput(
+    (input, key) => {
+      if (key.ctrl && input === 'p') {
+        if (pauseFns) {
+          pauseFns.pause();
+          dispatch({ type: 'PAUSE_RUN' });
+        }
+      }
+    },
+    { isActive: state.phase.type === 'running' },
+  );
+
   // Ctrl+C handling
   useInput(
     (input, key) => {
@@ -1476,6 +1504,19 @@ export const App: React.FC<AppProps> = ({
 
       {state.phase.type === 'onboarding' && (
         <Onboarding onComplete={() => dispatch({ type: 'FINISH_ONBOARDING' })} />
+      )}
+
+      {state.phase.type === 'paused' && pauseFns && (
+        <PauseMenu
+          onResume={async () => {
+            const changedFiles = await pauseFns!.resume();
+            dispatch({ type: 'RESUME_RUN' });
+          }}
+          onCancel={() => {
+            pauseFns!.cancel();
+            dispatch({ type: 'CANCEL_RUN' });
+          }}
+        />
       )}
 
       {state.phase.type === 'hitl' && (

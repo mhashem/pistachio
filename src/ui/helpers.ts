@@ -202,3 +202,14 @@ export interface HitlFns {
 export interface ClarificationFns {
   request: (question: string) => Promise<string>;
 }
+
+/**
+ * Phase 4: Callback interface for pause/resume functionality.
+ * Wired from cli.ts → App.tsx (PauseMenu component).
+ */
+export interface PauseFns {
+  pause: () => void;
+  resume: () => Promise<string[]>;
+  cancel: () => void;
+  isPaused: () => boolean;
+}

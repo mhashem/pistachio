@@ -61,5 +61,12 @@
     "winston": "^3.19.0",
     "zod": "^4.3.6",
     "google-auth-library": "^10.5.0"
+  },
+  "optionalDependencies": {
+    "@opentelemetry/api": "^1.9.0",
+    "@opentelemetry/sdk-trace-node": "^1.30.0",
+    "@opentelemetry/sdk-trace-base": "^1.30.0",
+    "@opentelemetry/exporter-trace-otlp-http": "^0.57.0",
+    "playwright": "^1.49.0"
   }
 }

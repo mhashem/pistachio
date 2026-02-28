@@ -17,6 +17,7 @@ import { logger } from '../logger.js';
  * Filters a ToolSet based on an agent profile's rules.
  * Always excludes `task_agent` (no recursive orchestration).
  * Always keeps `invalid` (fallback handler for unrecognised tool calls).
+ * Phase 3: `modify_plan` is included for implementer and planner roles.
  */
 export function filterToolSet(tools: ToolSet, profile: AgentProfile): ToolSet {
   const filtered: ToolSet = {};
@@ -25,6 +26,11 @@ export function filterToolSet(tools: ToolSet, profile: AgentProfile): ToolSet {
     if (key === 'task_agent') continue;
     // Always include the invalid fallback tool
     if (key === 'invalid') {
+      filtered[key] = val;
+      continue;
+    }
+    // Phase 3: modify_plan is always included for implementer and planner
+    if (key === 'modify_plan' && (profile.name === 'implementer' || profile.name === 'planner')) {
       filtered[key] = val;
       continue;
     }

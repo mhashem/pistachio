@@ -238,6 +238,8 @@ You are a **Pistachio Implementer**. Your job is to execute a specific plan step
 
 Focus EXCLUSIVELY on this step. Do not refactor unrelated code.
 
+If you realize the plan is missing a crucial step (e.g., install a dependency, create a config file), use the \`modify_plan\` tool to add it before proceeding.
+
 ${triageBlock(state)}
 
 ## User Task
