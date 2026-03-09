@@ -134,6 +134,19 @@ export class SessionStore {
 
       CREATE INDEX IF NOT EXISTS idx_sessions_updated
         ON sessions(updated_at DESC);
+
+      -- T2-6: Snapshot persistence table
+      CREATE TABLE IF NOT EXISTS snapshots (
+        id          TEXT PRIMARY KEY,
+        session_id  TEXT NOT NULL,
+        turn_index  INTEGER NOT NULL,
+        entries     TEXT NOT NULL DEFAULT '[]',
+        timestamp   INTEGER NOT NULL,
+        FOREIGN KEY (session_id) REFERENCES sessions(id) ON DELETE CASCADE
+      );
+
+      CREATE INDEX IF NOT EXISTS idx_snapshots_session
+        ON snapshots(session_id, turn_index);
     `);
   }
 
@@ -393,6 +406,60 @@ export class SessionStore {
       messageCount: messageRow.count,
       dbSizeBytes,
     };
+  }
+
+  // ─── T2-6: Snapshot Persistence ───────────────────────────────────────
+
+  /**
+   * Persist snapshot entries to SQLite. Prunes to max 20 per session.
+   */
+  persistSnapshots(
+    sessionId: string,
+    snapshots: Array<{ id: string; turnIndex: number; entries: Array<{ path: string; content: string | null }>; timestamp: number }>,
+  ): void {
+    try {
+      const insert = this.db.prepare(
+        'INSERT OR REPLACE INTO snapshots (id, session_id, turn_index, entries, timestamp) VALUES (?, ?, ?, ?, ?)',
+      );
+      const deleteOld = this.db.prepare(
+        'DELETE FROM snapshots WHERE session_id = ? AND id NOT IN (SELECT id FROM snapshots WHERE session_id = ? ORDER BY timestamp DESC LIMIT 20)',
+      );
+
+      const tx = this.db.transaction(() => {
+        for (const snap of snapshots) {
+          insert.run(snap.id, sessionId, snap.turnIndex, JSON.stringify(snap.entries), snap.timestamp);
+        }
+        deleteOld.run(sessionId, sessionId);
+      });
+      tx();
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : String(err);
+      logger.warn(`Failed to persist snapshots: ${msg}`);
+    }
+  }
+
+  /**
+   * Restore snapshots from SQLite for a session.
+   */
+  restoreSnapshots(
+    sessionId: string,
+  ): Array<{ id: string; turnIndex: number; entries: Array<{ path: string; content: string | null }>; timestamp: number }> {
+    try {
+      const rows = this.db.prepare(
+        'SELECT id, turn_index, entries, timestamp FROM snapshots WHERE session_id = ? ORDER BY timestamp ASC',
+      ).all(sessionId) as any[];
+
+      return rows.map((r: any) => ({
+        id: r.id,
+        turnIndex: r.turn_index,
+        entries: JSON.parse(r.entries),
+        timestamp: r.timestamp,
+      }));
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : String(err);
+      logger.warn(`Failed to restore snapshots: ${msg}`);
+      return [];
+    }
   }
 
   /**

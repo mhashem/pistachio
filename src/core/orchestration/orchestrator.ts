@@ -47,7 +47,7 @@ import { logger } from '../logger.js';
 import { session } from '../session.js';
 import { config as appConfig } from '../config.js';
 import { getModelCapabilities } from '../model-registry.js';
-import { PipelineScheduler } from './scheduler.js';
+import { PipelineScheduler, PipelineStallError } from './scheduler.js';
 import type { PipelineTokenBudget } from './types.js';
 
 // ── Schemas ──────────────────────────────────────────────────────────────────
@@ -561,6 +561,24 @@ async function runPlanRefinement(
   }
 }
 
+// ── Budget Guard Helper (T1-2) ───────────────────────────────────────────────
+
+/**
+ * Records agent usage and returns a budget-exceeded message if the limit is hit.
+ * Returns null if within budget (or no budget configured).
+ */
+function checkBudgetOrAbort(
+  state: SharedState,
+  role: AgentRole,
+  config: OrchestratorConfig,
+): string | null {
+  if (state.tokenBudget && recordAgentUsage(state.tokenBudget, role, config)) {
+    logger.warn(`[ORCHESTRATOR] Budget exceeded after ${role}`);
+    return `Pipeline budget exceeded after ${role} ($${state.tokenBudget.totalEstimatedCost.toFixed(4)}).`;
+  }
+  return null;
+}
+
 // ── Strategy Executors ───────────────────────────────────────────────────────
 
 async function executeDirect(
@@ -580,6 +598,11 @@ async function executeDirect(
   logger.info('[PIPELINE] ⠋ Stage: [CODING]');
   const result = await runImplementer(config, state, syntheticStep, onEvent);
   state.implementationSummary = result;
+
+  // T1-2: Budget check after implementer
+  const budgetMsg = checkBudgetOrAbort(state, 'implementer', config);
+  if (budgetMsg) return `${result}\n\n${budgetMsg}`;
+
   return result;
 }
 
@@ -609,12 +632,20 @@ async function executePlanImplementReview(
     state.stepResults.clear(); // Reset Map for each global retry cycle
 
     // ── Parallel Execution via Scheduler ─────────────────────────────────────
-    const scheduler = new PipelineScheduler(config, state, onEvent);
-    const schedulerResult = await scheduler.execute(
-      state.plan.steps,
-      (step) => runImplementer(config, state, step, onEvent),
-      (step, implSummary) => runVerifier(config, state, step, implSummary, onEvent),
-    );
+    let schedulerResult;
+    try {
+      const scheduler = new PipelineScheduler(config, state, onEvent);
+      schedulerResult = await scheduler.execute(
+        state.plan.steps,
+        (step) => runImplementer(config, state, step, onEvent),
+        (step, implSummary) => runVerifier(config, state, step, implSummary, onEvent),
+      );
+    } catch (error: unknown) {
+      if (error instanceof PipelineStallError) {
+        return `Error: ${error.message}`;
+      }
+      throw error;
+    }
 
     // Accumulate summaries for reviewer from the Map
     const resultsArray = Array.from(state.stepResults.values()).sort(
@@ -674,10 +705,18 @@ async function executeFullPipeline(
       }
       state.plan = plan;
 
+      // T1-2: Budget check after planner
+      const plannerBudget = checkBudgetOrAbort(state, 'planner', config);
+      if (plannerBudget) return plannerBudget;
+
       emit(onEvent, 'agent-start', { agentRole: 'reviewer', data: { stage: 'REVIEWING PLAN' } });
       logger.info('[PIPELINE] ⠋ Stage: [REVIEWING PLAN]');
       const planReview = await runReviewer(config, state, 'plan', onEvent);
       state.planReview = planReview;
+
+      // T1-2: Budget check after plan reviewer
+      const planReviewBudget = checkBudgetOrAbort(state, 'reviewer', config);
+      if (planReviewBudget) return planReviewBudget;
 
       if (planReview.approved) {
         emit(onEvent, 'gate-pass', { agentRole: 'reviewer', data: { gate: 'plan' } });
@@ -707,12 +746,20 @@ async function executeFullPipeline(
       state.stepResults.clear(); // Reset Map for each implementation retry cycle
 
       // ── Parallel Execution via Scheduler ───────────────────────────────────
-      const scheduler = new PipelineScheduler(config, state, onEvent);
-      const schedulerResult = await scheduler.execute(
-        state.plan!.steps,
-        (step) => runImplementer(config, state, step, onEvent),
-        (step, implSummary) => runVerifier(config, state, step, implSummary, onEvent),
-      );
+      let schedulerResult;
+      try {
+        const scheduler = new PipelineScheduler(config, state, onEvent);
+        schedulerResult = await scheduler.execute(
+          state.plan!.steps,
+          (step) => runImplementer(config, state, step, onEvent),
+          (step, implSummary) => runVerifier(config, state, step, implSummary, onEvent),
+        );
+      } catch (error: unknown) {
+        if (error instanceof PipelineStallError) {
+          return `Error: ${error.message}`;
+        }
+        throw error;
+      }
 
       // Accumulate summaries for reviewer from the Map
       const resultsArray = Array.from(state.stepResults.values()).sort(
@@ -757,6 +804,14 @@ async function executeFullPipeline(
       logger.info('[PIPELINE] ⠋ Stage: [REVIEWING]');
       const codeReview = await runReviewer(config, state, 'code', onEvent);
       state.codeReview = codeReview;
+
+      // T1-2: Budget check after code reviewer
+      const codeReviewBudget = checkBudgetOrAbort(state, 'reviewer', config);
+      if (codeReviewBudget) {
+        return state.implementationSummary
+          ? `${state.implementationSummary}\n\n${codeReviewBudget}`
+          : codeReviewBudget;
+      }
 
       if (codeReview.approved && schedulerResult.success) {
         emit(onEvent, 'gate-pass', { agentRole: 'reviewer', data: { gate: 'code' } });

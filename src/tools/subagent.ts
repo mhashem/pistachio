@@ -33,6 +33,14 @@ const MAX_CONCURRENT = 3;
 /** Active sub-agent count for concurrency control. */
 let activeSubagents = 0;
 
+/** HITL confirmation function signature (matches cli.ts hitlConfirm). */
+export type HitlFn = (
+  toolName: string,
+  args: Record<string, unknown>,
+  message?: string,
+  diffPreview?: string,
+) => Promise<boolean>;
+
 export interface SubagentToolOptions {
   /** Lazy getter — called at execute() time to access the fully-built ToolSet. */
   getTools: () => ToolSet;
@@ -48,6 +56,10 @@ export interface SubagentToolOptions {
   parentContext?: ProjectContext;
   /** Repository root path — enables worktree isolation for general subagents. */
   repoRoot?: string;
+  /** T1-4: HITL function for subagent tool approval. */
+  hitlFn?: HitlFn;
+  /** T1-4: Reference to current permission mode (allows runtime checking). */
+  permissionModeRef?: { current: string };
 }
 
 export class SubagentTool implements Tool {
@@ -99,6 +111,10 @@ export class SubagentTool implements Tool {
   private parentContext?: ProjectContext;
   /** Repository root path for worktree isolation. */
   private repoRoot?: string;
+  /** T1-4: HITL function inherited from parent. */
+  private hitlFn?: HitlFn;
+  /** T1-4: Reference to current permission mode. */
+  private permissionModeRef?: { current: string };
 
   constructor(model: LanguageModel, options: SubagentToolOptions) {
     this.model = model;
@@ -109,6 +125,8 @@ export class SubagentTool implements Tool {
     this.onOrchestratorEvent = options.onOrchestratorEvent;
     this.parentContext = options.parentContext;
     this.repoRoot = options.repoRoot;
+    this.hitlFn = options.hitlFn;
+    this.permissionModeRef = options.permissionModeRef;
   }
 
   async execute({
@@ -179,7 +197,38 @@ export class SubagentTool implements Tool {
       }
     }
 
-    const subContext: ProjectContext = this.parentContext ? { ...this.parentContext } : {};
+    // T1-5: Enrich subagent context — explicitly propagate all fields
+    const subContext: ProjectContext = this.parentContext
+      ? {
+          ...this.parentContext,
+          instructions: this.parentContext.instructions,
+          fileTree: this.parentContext.fileTree,
+          gitContext: this.parentContext.gitContext,
+          repoMap: this.parentContext.repoMap,
+        }
+      : {};
+
+    // T1-5: Load unconditional rules from .agent/rules/*.md
+    if (this.repoRoot) {
+      try {
+        const { readdirSync, readFileSync } = await import('fs');
+        const rulesDir = path.join(this.repoRoot, '.agent', 'rules');
+        const ruleFiles = readdirSync(rulesDir).filter(
+          (f: string) => f.endsWith('.md') && !f.startsWith('_'),
+        );
+        const ruleContent = ruleFiles
+          .map((f: string) => readFileSync(path.join(rulesDir, f), 'utf-8').trim())
+          .filter(Boolean)
+          .join('\n\n');
+        if (ruleContent) {
+          subContext.instructions = subContext.instructions
+            ? `${subContext.instructions}\n\n${ruleContent}`
+            : ruleContent;
+        }
+      } catch {
+        // No rules directory — that's fine
+      }
+    }
 
     // N4: Load subagent persistent memory from .agent/memory/{profile}/MEMORY.md
     if (this.repoRoot) {
@@ -238,7 +287,24 @@ export class SubagentTool implements Tool {
 
     activeSubagents++;
     try {
-      let result = await subAgent.chat(prompt);
+      // T3-7: Enforce timeout per profile (default 5 minutes)
+      const timeoutMs = profile.timeout ?? 300_000;
+      const abortController = new AbortController();
+      const timeoutId = setTimeout(() => abortController.abort(), timeoutMs);
+
+      let result: string;
+      try {
+        result = await Promise.race([
+          subAgent.chat(prompt),
+          new Promise<never>((_, reject) => {
+            abortController.signal.addEventListener('abort', () =>
+              reject(new Error(`Subagent "${description}" timed out after ${timeoutMs / 1000}s`)),
+            );
+          }),
+        ]);
+      } finally {
+        clearTimeout(timeoutId);
+      }
 
       // Mark child session as completed
       if (this.sessionStore) {

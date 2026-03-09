@@ -3,9 +3,48 @@ import * as path from 'path';
 import { Tool } from '../types/tools.js';
 
 const MEMORY_FILE = path.join('.agent', 'memory.md');
+const MEMORY_DIR = path.join('.agent', 'memory');
+const ARCHIVE_DIR = path.join('.agent', 'memory', 'archive');
+const MAX_MEMORY_LINES = 200;
 
 function resolveMemoryPath(): string {
   return path.resolve(process.cwd(), MEMORY_FILE);
+}
+
+function resolveTopicPath(topic: string): string {
+  return path.resolve(process.cwd(), MEMORY_DIR, `${topic}.md`);
+}
+
+/**
+ * T2-5: Archive excess lines when memory.md exceeds MAX_MEMORY_LINES.
+ */
+async function enforceLineCap(memPath: string): Promise<void> {
+  try {
+    const content = await fs.readFile(memPath, 'utf-8');
+    const lines = content.split('\n');
+    if (lines.length <= MAX_MEMORY_LINES) return;
+
+    const archiveDir = path.resolve(process.cwd(), ARCHIVE_DIR);
+    await fs.mkdir(archiveDir, { recursive: true });
+
+    const excess = lines.slice(0, lines.length - MAX_MEMORY_LINES);
+    const kept = lines.slice(lines.length - MAX_MEMORY_LINES);
+
+    const date = new Date().toISOString().slice(0, 10);
+    const archivePath = path.join(archiveDir, `${date}.md`);
+
+    // Append to archive file for today
+    let existing = '';
+    try {
+      existing = await fs.readFile(archivePath, 'utf-8');
+    } catch { /* first archive today */ }
+    await fs.writeFile(archivePath, existing + excess.join('\n') + '\n', 'utf-8');
+
+    // Rewrite memory.md with kept lines
+    await fs.writeFile(memPath, kept.join('\n'), 'utf-8');
+  } catch {
+    // Archive enforcement is best-effort
+  }
 }
 
 export class MemoryReadTool implements Tool {
@@ -13,20 +52,29 @@ export class MemoryReadTool implements Tool {
   description =
     'Read project memory — persistent notes that survive across sessions. ' +
     'Contains project-specific commands, environment quirks, architecture decisions, ' +
-    'and other facts accumulated over time. Call this at the start of complex tasks.';
+    'and other facts accumulated over time. Call this at the start of complex tasks. ' +
+    'Use the optional "topic" param to read a specific topic file.';
   isSafe = true;
   parameters = {
     type: 'object',
-    properties: {},
+    properties: {
+      topic: {
+        type: 'string',
+        description: 'Optional topic name to read from .agent/memory/{topic}.md instead of main memory.',
+      },
+    },
     required: [],
   };
 
-  async execute(): Promise<string> {
+  async execute({ topic }: { topic?: string } = {}): Promise<string> {
     try {
-      const content = await fs.readFile(resolveMemoryPath(), 'utf-8');
-      return content.trim() || '(project memory is empty)';
+      const filePath = topic ? resolveTopicPath(topic) : resolveMemoryPath();
+      const content = await fs.readFile(filePath, 'utf-8');
+      return content.trim() || (topic ? `(topic "${topic}" is empty)` : '(project memory is empty)');
     } catch {
-      return '(no project memory yet — use memory_write to add notes)';
+      return topic
+        ? `(no topic memory for "${topic}" — use memory_write with topic to create)`
+        : '(no project memory yet — use memory_write to add notes)';
     }
   }
 }
@@ -37,7 +85,8 @@ export class MemoryWriteTool implements Tool {
     'Append a note to project memory — persistent across all sessions. ' +
     'Use this to record: local dev commands, environment variables, architecture decisions, ' +
     'recurring patterns, or any fact the agent should remember next time. ' +
-    'Content is APPENDED with a date header; existing memory is never overwritten.';
+    'Content is APPENDED with a date header; existing memory is never overwritten. ' +
+    'Use the optional "topic" param to write to .agent/memory/{topic}.md for detail.';
   isSafe = true;
   parameters = {
     type: 'object',
@@ -47,17 +96,21 @@ export class MemoryWriteTool implements Tool {
         description:
           'The fact, note, or command to remember. Be concise and specific. Markdown is supported.',
       },
+      topic: {
+        type: 'string',
+        description: 'Optional topic name — writes to .agent/memory/{topic}.md instead of main memory.',
+      },
     },
     required: ['content'],
   };
 
-  async execute({ content }: { content: string }): Promise<string> {
-    const memPath = resolveMemoryPath();
-    await fs.mkdir(path.dirname(memPath), { recursive: true });
+  async execute({ content, topic }: { content: string; topic?: string }): Promise<string> {
+    const filePath = topic ? resolveTopicPath(topic) : resolveMemoryPath();
+    await fs.mkdir(path.dirname(filePath), { recursive: true });
 
     let existing = '';
     try {
-      existing = await fs.readFile(memPath, 'utf-8');
+      existing = await fs.readFile(filePath, 'utf-8');
     } catch {
       // First write — start fresh
     }
@@ -65,8 +118,14 @@ export class MemoryWriteTool implements Tool {
     const date = new Date().toISOString().slice(0, 10); // YYYY-MM-DD
     const entry = `\n## ${date}\n\n${content.trim()}\n`;
     const updated = existing + entry;
-    await fs.writeFile(memPath, updated, 'utf-8');
+    await fs.writeFile(filePath, updated, 'utf-8');
 
-    return `Memory updated (${updated.length} chars total).\n\n${content.trim()}`;
+    // T2-5: Enforce 200-line cap on main memory (not topic files)
+    if (!topic) {
+      await enforceLineCap(filePath);
+    }
+
+    const target = topic ? `Topic "${topic}"` : 'Memory';
+    return `${target} updated (${updated.length} chars total).\n\n${content.trim()}`;
   }
 }

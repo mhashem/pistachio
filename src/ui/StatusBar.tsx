@@ -30,6 +30,8 @@ interface StatusBarProps {
   lastInputTokens?: number;
   /** I3: Output token count from last completed turn. */
   lastOutputTokens?: number;
+  /** T2-1: Number of running background tasks. */
+  backgroundTaskCount?: number;
 }
 
 /**
@@ -51,6 +53,7 @@ export const StatusBar: React.FC<StatusBarProps> = ({
   permissionMode,
   lastInputTokens,
   lastOutputTokens,
+  backgroundTaskCount,
 }) => {
   const { columns } = useTerminalSize();
   const isNarrow = columns < 80;
@@ -92,6 +95,9 @@ export const StatusBar: React.FC<StatusBarProps> = ({
         {permissionMode === 'acceptEdits' && (
           <Text color="green" bold>AUTO-EDIT</Text>
         )}
+        {backgroundTaskCount && backgroundTaskCount > 0 ? (
+          <Text color="cyan" bold>{`[${backgroundTaskCount} bg]`}</Text>
+        ) : null}
         <Box gap={0.5}>
           <Text color={ctxColor} dimColor={!ctxColor}>{`${pct}% ctx`}</Text>
           {lastInputTokens !== undefined && lastOutputTokens !== undefined && !isVeryNarrow && (

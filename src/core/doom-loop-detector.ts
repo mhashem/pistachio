@@ -81,8 +81,116 @@ export class DoomLoopDetector {
     return this.consecutiveInterrupted;
   }
 
+  // ── T2-4: Fuzzy Loop Detection ──────────────────────────────────────────────
+
+  private toolCallWindow: { tool: string; argsHash: string }[] = [];
+  private fuzzyScore = 0;
+  private static readonly WINDOW_SIZE = 20;
+  private static readonly SCORE_THRESHOLD = 3.0;
+
+  /**
+   * Record a tool call for fuzzy loop detection.
+   * Call this after each tool execution in the agent core.
+   */
+  recordToolCall(tool: string, args: Record<string, unknown>): void {
+    const argsHash = this.hashArgs(args);
+    const entry = { tool, argsHash };
+
+    this.toolCallWindow.push(entry);
+    if (this.toolCallWindow.length > DoomLoopDetector.WINDOW_SIZE) {
+      this.toolCallWindow.shift();
+    }
+
+    this.fuzzyScore = this.computeFuzzyScore();
+    if (this.fuzzyScore >= DoomLoopDetector.SCORE_THRESHOLD) {
+      logger.warn(
+        `DoomLoopDetector: fuzzy loop score ${this.fuzzyScore.toFixed(1)} >= ${DoomLoopDetector.SCORE_THRESHOLD} — loop detected`,
+      );
+    }
+  }
+
+  /** Returns true when fuzzy loop detection threshold is exceeded. */
+  isFuzzyLoopDetected(): boolean {
+    return this.fuzzyScore >= DoomLoopDetector.SCORE_THRESHOLD;
+  }
+
+  /** Current fuzzy score. Exposed for testing. */
+  getFuzzyScore(): number {
+    return this.fuzzyScore;
+  }
+
+  private hashArgs(args: Record<string, unknown>): string {
+    try {
+      return JSON.stringify(args);
+    } catch {
+      return '';
+    }
+  }
+
+  /**
+   * Compute fuzzy loop score from the tool call window.
+   * - Exact repeat (same tool + same args): 1.0
+   * - Similar args (same tool, args similarity > 0.8): 0.8
+   * - A→B→A→B alternating pattern: 0.6 per pattern occurrence
+   */
+  private computeFuzzyScore(): number {
+    const w = this.toolCallWindow;
+    if (w.length < 3) return 0;
+
+    let score = 0;
+
+    // Check last 10 entries for repeats
+    const checkLen = Math.min(w.length, 10);
+    for (let i = w.length - checkLen; i < w.length - 1; i++) {
+      const a = w[i], b = w[i + 1];
+      if (a.tool === b.tool && a.argsHash === b.argsHash) {
+        score += 1.0; // Exact repeat
+      } else if (a.tool === b.tool && this.argsSimilarity(a.argsHash, b.argsHash) > 0.8) {
+        score += 0.8; // Similar args
+      }
+    }
+
+    // Check for A→B→A→B alternating patterns in last 6
+    if (w.length >= 4) {
+      const tail = w.slice(-6);
+      for (let i = 0; i <= tail.length - 4; i++) {
+        if (
+          tail[i].tool === tail[i + 2]?.tool &&
+          tail[i + 1]?.tool === tail[i + 3]?.tool &&
+          tail[i].tool !== tail[i + 1]?.tool
+        ) {
+          score += 0.6;
+        }
+      }
+    }
+
+    return score;
+  }
+
+  /**
+   * Simple string similarity based on common character ratio.
+   * Fast approximation of Levenshtein for hashed args comparison.
+   */
+  private argsSimilarity(a: string, b: string): number {
+    if (a === b) return 1.0;
+    if (!a || !b) return 0;
+    const longer = a.length > b.length ? a : b;
+    const shorter = a.length > b.length ? b : a;
+    if (longer.length === 0) return 1.0;
+
+    // Count matching characters at same positions
+    let matches = 0;
+    const checkLen = Math.min(shorter.length, 200); // Cap comparison length
+    for (let i = 0; i < checkLen; i++) {
+      if (shorter[i] === longer[i]) matches++;
+    }
+    return matches / Math.max(checkLen, 1);
+  }
+
   /** Reset the detector state. */
   reset(): void {
     this.consecutiveInterrupted = 0;
+    this.toolCallWindow = [];
+    this.fuzzyScore = 0;
   }
 }

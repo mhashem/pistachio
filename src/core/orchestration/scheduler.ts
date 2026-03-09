@@ -19,6 +19,61 @@ import type {
   VerifierVerdict,
 } from './types.js';
 
+// ── T1-3: Circular Dependency Detection ──────────────────────────────────────
+
+export class PipelineStallError extends Error {
+  public readonly remainingSteps: number[];
+
+  constructor(remainingSteps: number[], message?: string) {
+    super(message ?? `Pipeline stalled: circular dependency among steps [${remainingSteps.join(', ')}]`);
+    this.name = 'PipelineStallError';
+    this.remainingSteps = remainingSteps;
+  }
+}
+
+/**
+ * Detect cycles in the step dependency DAG using 3-color DFS.
+ * Throws PipelineStallError if a cycle is found.
+ */
+function detectCycles(steps: PlanStep[]): void {
+  const WHITE = 0, GRAY = 1, BLACK = 2;
+  const color = new Map<number, number>();
+  const adj = new Map<number, number[]>();
+
+  for (const step of steps) {
+    color.set(step.order, WHITE);
+    adj.set(step.order, step.dependencies);
+  }
+
+  function dfs(node: number): number[] | null {
+    color.set(node, GRAY);
+    for (const dep of adj.get(node) ?? []) {
+      if (!color.has(dep)) continue; // dependency on unknown step — ignore
+      if (color.get(dep) === GRAY) {
+        return [dep, node]; // cycle found
+      }
+      if (color.get(dep) === WHITE) {
+        const cycle = dfs(dep);
+        if (cycle) return cycle;
+      }
+    }
+    color.set(node, BLACK);
+    return null;
+  }
+
+  for (const step of steps) {
+    if (color.get(step.order) === WHITE) {
+      const cycle = dfs(step.order);
+      if (cycle) {
+        throw new PipelineStallError(
+          cycle,
+          `Circular dependency detected among steps [${cycle.join(' → ')}]`,
+        );
+      }
+    }
+  }
+}
+
 export interface SchedulerResult {
   success: boolean;
   stepResults: Map<number, StepExecutionResult>;
@@ -116,6 +171,9 @@ export class PipelineScheduler {
     // Phase 3: Re-read steps from live plan on each iteration (supports dynamic plan adaptation)
     let allSteps = this.flattenSteps(steps);
     let totalSteps = allSteps.length;
+
+    // T1-3: Pre-execution cycle detection
+    detectCycles(allSteps);
     const failFast = !this.config.rollbackOnFailure; // In rollback mode, we continue
 
     logger.info(
@@ -198,9 +256,11 @@ export class PipelineScheduler {
         );
         if (remaining.length === 0) break; // All done
 
-        const msg = `[SCHEDULER] Pipeline stalled! Remaining steps: ${remaining.map((s) => s.order).join(', ')}. Check for circular dependencies.`;
-        logger.error(msg);
-        return this.buildResult(totalSteps);
+        // T1-3: Throw instead of silent return
+        throw new PipelineStallError(
+          remaining.map((s) => s.order),
+          `Pipeline stalled: ${remaining.length} steps blocked — possible circular dependency among steps [${remaining.map((s) => s.order).join(', ')}]`,
+        );
       }
 
       // 3. Launch ready steps up to concurrency limit
