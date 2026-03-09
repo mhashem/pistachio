@@ -311,6 +311,11 @@ export class EditFileTool implements Tool {
               type: 'string',
               description: 'Replacement text.',
             },
+            line_hint: {
+              type: 'number',
+              description:
+                'Optional line number hint for faster matching. Search starts ±30 lines from this position.',
+            },
           },
           required: ['old_string', 'new_string'],
         },
@@ -327,7 +332,7 @@ export class EditFileTool implements Tool {
     edits,
   }: {
     path: string;
-    edits: Array<{ old_string: string; new_string: string }>;
+    edits: Array<{ old_string: string; new_string: string; line_hint?: number }>;
   }): Promise<string> {
     const validatedPath = validatePath(filePath);
     const content = await fs.readFile(validatedPath, 'utf-8');

@@ -305,12 +305,52 @@ export class ContextManager {
     const globalContent = await this.loadInstructionFile(globalPath, 0);
     if (globalContent) sections.push(`# Global Instructions\n${globalContent}`);
 
-    // 2. Project root PISTACHIO.md
+    // 2. Parent directory instructions (monorepo support)
+    // Walk from parent of workspaceRoot upward, stop at git root or fs root (max 10 levels)
+    // Resolve symlinks so gitRoot and walk paths use the same canonical form (macOS /var → /private/var)
+    let gitRoot: string | undefined;
+    let resolvedWorkspaceRoot: string;
+    try {
+      resolvedWorkspaceRoot = await fs.realpath(workspaceRoot);
+    } catch {
+      resolvedWorkspaceRoot = workspaceRoot;
+    }
+    try {
+      const { stdout } = await execAsync('git rev-parse --show-toplevel', { cwd: workspaceRoot });
+      gitRoot = stdout.trim();
+    } catch {
+      // Not a git repo
+    }
+
+    const parentInstructions: Array<{ dir: string; content: string }> = [];
+    let currentDir = path.dirname(resolvedWorkspaceRoot);
+    for (let i = 0; i < 10; i++) {
+      // Stop at filesystem root
+      if (currentDir === path.dirname(currentDir)) break;
+      // Stop above git root (don't walk outside the repo)
+      if (gitRoot && !currentDir.startsWith(gitRoot)) break;
+
+      const parentPistachio = path.join(currentDir, 'PISTACHIO.md');
+      const parentContent = await this.loadInstructionFile(parentPistachio, 0);
+      if (parentContent) {
+        parentInstructions.push({ dir: currentDir, content: parentContent });
+      }
+      currentDir = path.dirname(currentDir);
+    }
+
+    // Order root→leaf (reverse since we walked leaf→root)
+    parentInstructions.reverse();
+    for (const pi of parentInstructions) {
+      const relDir = path.relative(gitRoot ?? '/', pi.dir);
+      sections.push(`# Parent Instructions (${relDir || 'root'})\n${pi.content}`);
+    }
+
+    // 3. Project root PISTACHIO.md
     const projectPath = path.join(workspaceRoot, 'PISTACHIO.md');
     const projectContent = await this.loadInstructionFile(projectPath, 0);
     if (projectContent) sections.push(`# Project Instructions\n${projectContent}`);
 
-    // 3. .agent/PISTACHIO.md
+    // 4. .agent/PISTACHIO.md
     const agentPath = path.join(workspaceRoot, '.agent', 'PISTACHIO.md');
     const agentContent = await this.loadInstructionFile(agentPath, 0);
     if (agentContent) sections.push(`# Agent Instructions\n${agentContent}`);
