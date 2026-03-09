@@ -2,6 +2,92 @@
 
 ---
 
+## v0.3.1 — Sprint 56: Claude Code Feature Parity
+
+**Date:** 2026-03-09
+
+### Summary
+
+Implements **15 features** across 4 groups to close gaps identified in a Claude Code feature parity analysis. Adds stream retry resilience, budget enforcement, cross-turn doom loop detection, a think tool for structured reasoning, focus-based compaction, context inspection, 3 new slash commands, 3 new hook events, and enhanced Anthropic prompt caching. Creates 2 new source files, modifies 12 existing files, adds 2 new test files with 12 tests, and updates 2 existing test files. Total: 1225 tests passing.
+
+### Group 1 — Critical Fixes
+
+| Feature | File(s) | Change |
+|---------|---------|--------|
+| **F1: Stream retry** | `src/core/llm-stream.ts` | Wrapped `stream()` method's `streamText()` + `fullStream` iteration in a retry loop (3 attempts, exponential backoff with jitter). Previously only `generate()` and `generateObject()` had retry via `withRetry()`. |
+| **F2: Subagent context** | `src/tools/subagent.ts`, `src/cli.ts` | Added `parentContext?: ProjectContext` to `SubagentToolOptions`. Subagents now receive the parent's project context (file tree, repo map, memory) instead of an empty `{}`. |
+| **F3: Retry jitter** | `src/core/llm-stream.ts` | Added `Math.random() * baseDelay * 0.5` jitter to `withRetry()` delay calculation. Prevents thundering herd on rate-limit recovery. |
+| **F4: ContextOverflow → compact** | `src/core/agent.ts` | `chat()` and `streamChat()` now catch `ContextOverflowError`, auto-compact, re-prune, and retry once. Previously overflow was an unrecoverable error. |
+| **F5: Budget enforcement** | `src/core/session.ts` | `checkBudget()` now throws `BudgetExceededError` after setting `budgetExceeded = true`. Previously it only set a flag that was never enforced. |
+
+### Group 2 — New Features
+
+| Feature | File(s) | Change |
+|---------|---------|--------|
+| **F6: Think tool** | `src/tools/think.ts` (NEW), `src/cli.ts`, `src/core/prompt-builder.ts` | No-op scratchpad tool for explicit LLM reasoning. `isSafe: true`, takes `{ thought: string }`, returns acknowledgment. Added to tool selection guide in system prompt. |
+| **F11: /clear** | `src/ui/App.tsx` | Resets `staticItems` to just the banner. Visual-only clear (does not reset agent context). |
+| **F12: /export** | `src/ui/App.tsx` | Exports `agent.getMessages()` as JSON to `.agent/sessions/session-{timestamp}.json`. Creates directory if missing. |
+| **F13: /settings** | `src/ui/App.tsx` | Displays key config values: provider, model, maxSteps, maxSessionCost, streaming, compactionModel. |
+
+### Group 3 — Context, Compaction & Doom Loop
+
+| Feature | File(s) | Change |
+|---------|---------|--------|
+| **F9: /context** | `src/core/agent.ts`, `src/core/slash-commands.ts`, `src/ui/App.tsx` | New `getContextBreakdown()` method returning system/message/total token counts plus usage percentage. Renders as a colored progress bar with token breakdown. |
+| **F8: Focus compact** | `src/core/agent.ts`, `src/core/conversation-window.ts`, `src/ui/App.tsx` | `compact(focus?: string)` passes focus to `summarizeOldTurns()` which appends focus instruction to summarizer system prompt. `/compact <topic>` captures text after command as focus. |
+| **F7: Doom loop detector** | `src/core/doom-loop-detector.ts` (NEW), `src/core/agent.ts` | Tracks consecutive interrupted turns with 4-level escalation: 0=normal, 1=warn (2 turns), 2=strategy hint (3), 3=ask user (4+). Context injected before each turn. Resets on successful turn. |
+
+### Group 4 — Hooks & Caching
+
+| Feature | File(s) | Change |
+|---------|---------|--------|
+| **F14: PostCompact** | `src/hooks/types.ts`, `src/hooks/hook-runner.ts`, `src/core/agent.ts`, `src/cli.ts` | New `PostCompact` hook event. `hookRunner` added to `AgentOptions`, fired after `compact()` completes. Wired via `cli.ts`. |
+| **F15: PreUndo/PostUndo** | `src/hooks/types.ts`, `src/hooks/hook-runner.ts`, `src/ui/App.tsx`, `src/cli.ts` | New `PreUndo` (blocking) and `PostUndo` events. `PreUndo` can block undo via exit code 2. `hookRunner` passed to `App` as prop. |
+| **F10: Enhanced caching** | `src/providers/transform.ts` | `anthropicCacheMiddleware` now also marks the second-to-last (penultimate) user message with `cache_control: ephemeral`. This message is stable across tool-call steps, saving input tokens on multi-step turns. |
+
+### Files Created
+
+| File | Purpose |
+|------|---------|
+| `src/tools/think.ts` | Think tool — no-op reasoning scratchpad |
+| `src/core/doom-loop-detector.ts` | Cross-turn doom loop detection with escalation |
+| `src/tools/__tests__/think.test.ts` | Think tool tests (4 tests) |
+| `src/core/__tests__/doom-loop-detector.test.ts` | Doom loop detector tests (8 tests) |
+
+### Files Modified
+
+| File | Features |
+|------|----------|
+| `src/core/llm-stream.ts` | F1 (stream retry), F3 (jitter) |
+| `src/core/session.ts` | F5 (budget throw) |
+| `src/tools/subagent.ts` | F2 (parent context) |
+| `src/core/agent.ts` | F4 (overflow compact), F7 (doom loop), F8 (focus compact), F9 (context breakdown), F14 (hookRunner) |
+| `src/core/conversation-window.ts` | F8 (focus param) |
+| `src/providers/transform.ts` | F10 (enhanced caching) |
+| `src/core/prompt-builder.ts` | F6 (think tool guide) |
+| `src/core/slash-commands.ts` | F9 (/context entry) |
+| `src/hooks/types.ts` | F14, F15 (new event types) |
+| `src/hooks/hook-runner.ts` | F14, F15 (event registration + PreUndo blocking) |
+| `src/ui/App.tsx` | F8, F9, F11-F13, F15 (commands + hookRunner prop) |
+| `src/cli.ts` | F2, F6, F14, F15 (wiring) |
+
+### Tests Updated
+
+| File | Change |
+|------|--------|
+| `src/core/__tests__/session.test.ts` | Updated budget test to expect `BudgetExceededError` throw |
+| `src/core/__tests__/llm-stream-resilience.test.ts` | Increased timer advances to account for jitter in retry delays |
+
+### Design Decisions
+
+1. **Stream retry wraps the entire iteration** — not just `streamText()` creation — because errors can surface during `fullStream` iteration when the response is being consumed.
+2. **Budget throws instead of flags** — aligns with Claude Code behavior where budget exceeded is a hard stop, not a soft signal that callers must check.
+3. **Doom loop uses escalation levels** — more nuanced than a simple kill switch. Gives the agent chances to self-correct before asking the user.
+4. **Think tool is a no-op** — the value is in the LLM writing out its reasoning as a tool call argument, which persists in context. No actual computation needed.
+5. **Penultimate user message caching** — this message doesn't change between tool-call steps within a turn, making it ideal for Anthropic's ephemeral cache.
+
+---
+
 ## v0.3.0 — Sprint 55: State-of-the-Art Feature Suite (6 Phases)
 
 **Date:** 2026-02-28

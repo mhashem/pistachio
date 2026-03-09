@@ -419,6 +419,8 @@ interface AppProps {
   planSessionRef?: { current: import('../core/plan-session.js').PlanSession | null };
   /** Phase 4: Pause/resume callbacks for co-editing. */
   pauseFns?: import('./helpers.js').PauseFns;
+  /** Hook runner for lifecycle events (PreUndo/PostUndo). */
+  hookRunner?: import('../hooks/hook-runner.js').HookRunner;
 }
 
 // ---------------------------------------------------------------------------
@@ -476,6 +478,7 @@ export const App: React.FC<AppProps> = ({
   sessionStore,
   planSessionRef,
   pauseFns,
+  hookRunner,
 }) => {
   const { exit } = useApp();
   const [state, dispatch] = useReducer(reducer, initialState);
@@ -786,6 +789,17 @@ export const App: React.FC<AppProps> = ({
           ]);
           return;
         }
+        // Fire PreUndo hook (blocking — exit 2 cancels undo)
+        if (hookRunner) {
+          const hookResult = await hookRunner.runHooks('PreUndo');
+          if (hookResult.blocked) {
+            setStaticItems((prev) => [
+              ...prev,
+              { id: `undo-${Date.now()}`, type: 'user' as const, content: chalk.yellow(`\n  Undo blocked by hook: ${hookResult.blockReason}\n`) },
+            ]);
+            return;
+          }
+        }
         const result = await snapshotManager.undo();
         if (result) {
           const fileList = result.reverted.map((f) => chalk.cyan(f)).join(', ');
@@ -797,6 +811,8 @@ export const App: React.FC<AppProps> = ({
               content: `\n  ${chalk.green(figures.tick)} Reverted ${result.reverted.length} file(s) from turn ${result.turnIndex}: ${fileList}\n`,
             },
           ]);
+          // Fire PostUndo hook (fire-and-forget)
+          hookRunner?.runHooks('PostUndo').catch(() => {});
         } else {
           setStaticItems((prev) => [
             ...prev,
@@ -895,19 +911,113 @@ export const App: React.FC<AppProps> = ({
         return;
       }
 
-      if (lower === '/compact') {
+      // F9: /context — show context window usage breakdown
+      if (lower === '/context') {
+        const ctx = agent.getContextBreakdown();
+        const pct = Math.round(ctx.usedPct * 100);
+        const barLen = 30;
+        const filled = Math.round(ctx.usedPct * barLen);
+        const bar = '█'.repeat(filled) + '░'.repeat(barLen - filled);
+        const barColor = pct >= 90 ? chalk.red : pct >= 70 ? chalk.yellow : chalk.green;
+        const lines = [
+          '',
+          chalk.bold('  Context Window:'),
+          `  ${barColor(`[${bar}] ${pct}%`)}`,
+          '',
+          `  System prompt:     ${ctx.system.toLocaleString()} tokens`,
+          `  Messages (${ctx.messageCount}):     ${ctx.messages.toLocaleString()} tokens`,
+          `  Total used:        ${(ctx.system + ctx.messages).toLocaleString()} / ${ctx.contextWindow.toLocaleString()} tokens`,
+          ...(ctx.summary ? [`  Summary:           ${ctx.summary.slice(0, 100)}${ctx.summary.length > 100 ? '…' : ''}`] : []),
+          '',
+        ];
+        setStaticItems((prev) => [
+          ...prev,
+          {
+            id: `context-${Date.now()}`,
+            type: 'user' as const,
+            content: lines.join('\n'),
+          },
+        ]);
+        return;
+      }
+
+      // F11: /clear — visual-only terminal clear
+      if (lower === '/clear') {
+        setStaticItems([{ id: 'banner', type: 'banner', providerName, envVarCount }]);
+        return;
+      }
+
+      // F12: /export — save session to JSON file
+      if (lower === '/export') {
+        try {
+          const fsPromises = await import('fs/promises');
+          const pathMod = await import('path');
+          const sessDir = pathMod.resolve('.agent', 'sessions');
+          await fsPromises.mkdir(sessDir, { recursive: true });
+          const timestamp = new Date().toISOString().replace(/[:.]/g, '-');
+          const filePath = pathMod.join(sessDir, `session-${timestamp}.json`);
+          const messages = agent.getMessages();
+          await fsPromises.writeFile(filePath, JSON.stringify(messages, null, 2));
+          setStaticItems((prev) => [
+            ...prev,
+            {
+              id: `export-${Date.now()}`,
+              type: 'user' as const,
+              content: chalk.green(`\n  ${figures.tick} Session exported (${messages.length} messages): ${filePath}\n`),
+            },
+          ]);
+        } catch (error: unknown) {
+          const msg = error instanceof Error ? error.message : String(error);
+          setStaticItems((prev) => [
+            ...prev,
+            {
+              id: `export-${Date.now()}`,
+              type: 'user' as const,
+              content: chalk.red(`\n  ${figures.cross} Export failed: ${msg}\n`),
+            },
+          ]);
+        }
+        return;
+      }
+
+      // F13: /settings — display key config values
+      if (lower === '/settings') {
+        const lines = [
+          '',
+          chalk.bold('  Settings:'),
+          `  ${chalk.green('provider')}          ${providerName}`,
+          `  ${chalk.green('model')}             ${modelName ?? providerName}`,
+          `  ${chalk.green('maxSteps')}          ${config.get('maxSteps') ?? 25}`,
+          `  ${chalk.green('maxSessionCost')}    $${config.get('maxSessionCost') ?? 0}`,
+          `  ${chalk.green('streaming')}         ${config.get('streaming') ?? true}`,
+          `  ${chalk.green('compactionModel')}   ${config.get('compactionModel') ?? '(auto)'}`,
+          '',
+        ];
+        setStaticItems((prev) => [
+          ...prev,
+          {
+            id: `settings-${Date.now()}`,
+            type: 'user' as const,
+            content: lines.join('\n'),
+          },
+        ]);
+        return;
+      }
+
+      if (lower === '/compact' || lower.startsWith('/compact ')) {
+        const focusText = trimmed.slice('/compact'.length).trim() || undefined;
         const pct = Math.round(agent.getTokenUsagePct() * 100);
         setStaticItems((prev) => [
           ...prev,
           {
             id: `compact-start-${Date.now()}`,
             type: 'user' as const,
-            content: chalk.dim(`\n  Compacting conversation (${pct}% of context used)…\n`),
+            content: chalk.dim(`\n  Compacting conversation (${pct}% of context used)${focusText ? ` — focus: "${focusText}"` : ''}…\n`),
           },
         ]);
         dispatch({ type: 'START_RUN' });
         try {
-          const summary = await agent.compact();
+          const summary = await agent.compact(focusText);
           const newPct = Math.round(agent.getTokenUsagePct() * 100);
           dispatch({ type: 'FINISH_RUN', response: '' });
           setStaticItems((prev) => [

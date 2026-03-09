@@ -184,7 +184,8 @@ export async function withRetry<T>(
       lastError = error;
       // Rate limits get longer backoff
       const baseDelay = classified.category === 'rate-limit' ? 2000 : 1000;
-      const delay = Math.min(baseDelay * 2 ** attempt, 30_000);
+      const jitter = Math.random() * baseDelay * 0.5;
+      const delay = Math.min(baseDelay * 2 ** attempt + jitter, 30_000);
       const detail =
         (providerId === 'gemini' ? formatGeminiError(error) : undefined) ||
         `${classified.category}: ${error?.status ?? error?.code ?? 'unknown'}`;
@@ -841,41 +842,68 @@ export const LLMStream = {
       input.agentRole,
     );
 
-    const result = streamText({
-      model: model as any,
-      system,
-      messages: input.messages,
-      tools: resolvedTools,
-      stopWhen: stepCountIs(maxSteps),
-      onStepFinish,
-      experimental_repairToolCall: makeRepairFn(resolvedTools) as any,
-      ...(llmOptions.temperature !== undefined && { temperature: llmOptions.temperature }),
-      ...(llmOptions.topP !== undefined && { topP: llmOptions.topP }),
-      ...(llmOptions.topK !== undefined && { topK: llmOptions.topK }),
-      ...(llmOptions.maxOutputTokens !== undefined && {
-        maxOutputTokens: llmOptions.maxOutputTokens,
-      }),
-      ...(providerOptions && { providerOptions }),
-    });
+    // Retry loop for stream — wraps streamText + fullStream iteration
+    let lastStreamError: any;
+    const maxStreamRetries = 3;
+    let response: Awaited<ReturnType<typeof streamText>['response']> | undefined;
+    let finishReason: string | undefined;
+    let streamUsage: Awaited<ReturnType<typeof streamText>['usage']> | undefined;
 
-    for await (const part of result.fullStream) {
-      const p = part as any;
-      if (p.type === 'text-delta') {
-        // AI SDK v6 fullStream: text-delta parts carry content in `text` field
-        const chunk = (p.text ?? '') as string;
-        if (chunk) yield chunk;
-      } else if (p.type === 'reasoning-delta' && input.onReasoning) {
-        // AI SDK v6 fullStream: reasoning-delta parts carry content in `delta` field
-        input.onReasoning((p.delta ?? '') as string);
+    for (let streamAttempt = 0; streamAttempt < maxStreamRetries; streamAttempt++) {
+      try {
+        const result = streamText({
+          model: model as any,
+          system,
+          messages: input.messages,
+          tools: resolvedTools,
+          stopWhen: stepCountIs(maxSteps),
+          onStepFinish,
+          experimental_repairToolCall: makeRepairFn(resolvedTools) as any,
+          ...(llmOptions.temperature !== undefined && { temperature: llmOptions.temperature }),
+          ...(llmOptions.topP !== undefined && { topP: llmOptions.topP }),
+          ...(llmOptions.topK !== undefined && { topK: llmOptions.topK }),
+          ...(llmOptions.maxOutputTokens !== undefined && {
+            maxOutputTokens: llmOptions.maxOutputTokens,
+          }),
+          ...(providerOptions && { providerOptions }),
+        });
+
+        for await (const part of result.fullStream) {
+          const p = part as any;
+          if (p.type === 'text-delta') {
+            const chunk = (p.text ?? '') as string;
+            if (chunk) yield chunk;
+          } else if (p.type === 'reasoning-delta' && input.onReasoning) {
+            input.onReasoning((p.delta ?? '') as string);
+          }
+        }
+
+        // Stream complete — resolve final state
+        response = await result.response;
+        finishReason = await result.finishReason;
+        streamUsage = await result.usage;
+        lastStreamError = null;
+        break; // Success — exit retry loop
+      } catch (streamError: any) {
+        const classified = categorizeError(streamError, providerId);
+        if (!classified.retryable || streamAttempt >= maxStreamRetries - 1) {
+          throw streamError;
+        }
+        lastStreamError = streamError;
+        const baseDelay = classified.category === 'rate-limit' ? 2000 : 1000;
+        const jitter = Math.random() * baseDelay * 0.5;
+        const delay = Math.min(baseDelay * 2 ** streamAttempt + jitter, 30_000);
+        logger.warn(
+          `Stream failed (attempt ${streamAttempt + 1}/${maxStreamRetries}, ${classified.category}), retrying in ${Math.round(delay)}ms`,
+        );
+        await sleep(delay);
       }
     }
+    if (lastStreamError) throw lastStreamError;
 
-    // Stream complete — resolve final state
-    const response = await result.response;
-    const finishReason = await result.finishReason;
-    const streamUsage = await result.usage;
     const loopDetected = getLoopDetected();
     const stepCount = getStepCount();
+    const resolvedFinishReason = finishReason ?? 'unknown';
 
     // Sprint 28: Record token usage for session cost tracking
     session.recordUsage(
@@ -888,27 +916,27 @@ export const LLMStream = {
     session.checkBudget();
 
     logger.info(
-      `[Turn ${input.turn}] LLMStream.stream done — finishReason: ${finishReason}, steps: ${stepCount}, tokens: ${streamUsage?.inputTokens ?? 0}in/${streamUsage?.outputTokens ?? 0}out`,
+      `[Turn ${input.turn}] LLMStream.stream done — finishReason: ${resolvedFinishReason}, steps: ${stepCount}, tokens: ${streamUsage?.inputTokens ?? 0}in/${streamUsage?.outputTokens ?? 0}out`,
     );
 
-    const stoppedMidProgress = finishReason === 'length' || stepCount >= maxSteps || loopDetected;
+    const stoppedMidProgress = resolvedFinishReason === 'length' || stepCount >= maxSteps || loopDetected;
 
     if (stoppedMidProgress) {
       logger.warn(
-        `[Turn ${input.turn}] Max steps reached — finishReason: ${finishReason}, steps: ${stepCount}/${maxSteps}, loopDetected: ${loopDetected}`,
+        `[Turn ${input.turn}] Max steps reached — finishReason: ${resolvedFinishReason}, steps: ${stepCount}/${maxSteps}, loopDetected: ${loopDetected}`,
       );
       input.onMaxStepsReached?.({
         stepCount,
         maxSteps,
         loopDetected,
-        finishReason,
+        finishReason: resolvedFinishReason,
         stepLog: getStepLog(),
       });
     }
 
     const meta: StreamMeta = {
-      responseMessages: response.messages,
-      finishReason,
+      responseMessages: response?.messages ?? [],
+      finishReason: resolvedFinishReason,
       loopDetected,
       interrupted: stoppedMidProgress,
       stepCount,

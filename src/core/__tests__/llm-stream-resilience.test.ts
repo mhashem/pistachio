@@ -163,8 +163,8 @@ describe('withRetry', () => {
     const fn = vi.fn().mockRejectedValueOnce({ status: 429 }).mockResolvedValueOnce('success');
 
     const promise = withRetry(fn, undefined, 3);
-    // Advance past first retry delay (rate-limit: 2000ms * 2^0 = 2000ms)
-    await vi.advanceTimersByTimeAsync(2100);
+    // Advance past first retry delay (rate-limit: 2000ms + up to 1000ms jitter)
+    await vi.advanceTimersByTimeAsync(3100);
     const result = await promise;
 
     expect(result).toBe('success');
@@ -179,8 +179,9 @@ describe('withRetry', () => {
       .mockResolvedValueOnce('third time');
 
     const promise = withRetry(fn, undefined, 3);
-    await vi.advanceTimersByTimeAsync(1100); // retry 1 delay
-    await vi.advanceTimersByTimeAsync(2100); // retry 2 delay (2000ms)
+    // Advance past both retry delays (with jitter headroom)
+    await vi.advanceTimersByTimeAsync(2100); // retry 1: 1000ms + up to 500ms jitter
+    await vi.advanceTimersByTimeAsync(3100); // retry 2: 2000ms + up to 500ms jitter
     const result = await promise;
 
     expect(result).toBe('third time');
@@ -194,8 +195,8 @@ describe('withRetry', () => {
     // Attach rejection handler BEFORE advancing timers to prevent unhandled rejection.
     const p = withRetry(fn, undefined, 3);
     const assertion = expect(p).rejects.toEqual(err);
-    // Advance through all delays: 1000 + 2000 + (no 4th attempt)
-    await vi.advanceTimersByTimeAsync(10_000);
+    // Advance through all delays with jitter headroom
+    await vi.advanceTimersByTimeAsync(15_000);
     await assertion;
 
     expect(fn).toHaveBeenCalledTimes(3);
@@ -306,8 +307,8 @@ describe('LLMStream.generate — retry integration', () => {
     }) as LanguageModel;
 
     const promise = LLMStream.generate({ ...baseInput, model });
-    // 429 = rate-limit → 2000ms backoff
-    await vi.advanceTimersByTimeAsync(2100);
+    // 429 = rate-limit → 2000ms + up to 1000ms jitter backoff
+    await vi.advanceTimersByTimeAsync(3100);
     const result = await promise;
 
     expect(result.text).toBe('retry worked');

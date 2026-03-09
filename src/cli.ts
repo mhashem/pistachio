@@ -81,6 +81,7 @@ import { loadCustomCommands } from './core/command-loader.js';
 import { SemanticSearchTool } from './tools/semantic-search.js';
 import { createEmbeddingModel } from './providers/ai-sdk/index.js';
 import { BrowserScreenshotTool } from './tools/browser.js';
+import { ThinkTool } from './tools/think.js';
 import * as fs from 'fs/promises';
 import * as path from 'path';
 
@@ -548,6 +549,7 @@ const startChat = async (options: ChatOptions) => {
       // parentSessionId and sessionStore are set later, after SessionStore is created
       new SubagentTool(model, {
         getTools: () => aiToolsRef,
+        parentContext: contextManager.getProjectContext(),
         orchestratorConfig: () => ({
           model,
           context: contextManager.getProjectContext(),
@@ -583,6 +585,8 @@ const startChat = async (options: ChatOptions) => {
       new LspReferencesTool(process.cwd(), lspClientRef),
       // Phase 1: Semantic search (RAG)
       new SemanticSearchTool(semanticIndexRef),
+      // Think tool — structured reasoning scratchpad
+      new ThinkTool(),
       // Phase 6: Browser screenshots
       (() => {
         const bt = new BrowserScreenshotTool();
@@ -764,6 +768,7 @@ const startChat = async (options: ChatOptions) => {
         profile: BUILD_PROFILE,
         sessionStore,
         sessionId,
+        hookRunner,
       },
     );
     rootAgentRef.current = agent;
@@ -968,6 +973,7 @@ const startChat = async (options: ChatOptions) => {
         sessionStore,
         planSessionRef,
         pauseFns,
+        hookRunner,
       }),
     );
   } catch (error: unknown) {

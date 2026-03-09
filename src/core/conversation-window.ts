@@ -94,6 +94,7 @@ export class ConversationWindow {
     allMessages: ModelMessage[],
     config: Partial<WindowConfig> = {},
     model: LanguageModel,
+    focus?: string,
   ): Promise<string> {
     const cfg = { ...DEFAULT_CONFIG, ...config };
     const groups = groupMessages(allMessages);
@@ -122,13 +123,17 @@ export class ConversationWindow {
       `ConversationWindow: summarizing ${oldGroupCount} groups (${oldMessages.length} msgs), keeping ${cfg.recentWindowSize} recent groups`,
     );
 
+    const focusInstruction = focus
+      ? ` Pay special attention to content related to: ${focus}.`
+      : '';
+
     const result = await generateText({
       model,
       system:
         'You are a conversation summariser. Produce a concise but complete summary ' +
         'preserving: all key decisions, code changes and file paths, important context, ' +
         'and outstanding tasks. Format as structured bullet points. ' +
-        `Keep the summary under ${cfg.summaryBudgetTokens} tokens.`,
+        `Keep the summary under ${cfg.summaryBudgetTokens} tokens.${focusInstruction}`,
       messages: [{ role: 'user', content: inputText }],
     });
 
