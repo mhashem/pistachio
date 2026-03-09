@@ -364,8 +364,9 @@ const startChat = async (options: ChatOptions) => {
       return {
         ...t,
         execute: async (args: any) => {
+          const execId = `exec-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
           const startTime = Date.now();
-          toolStatusFns.onStart(t.name, args);
+          toolStatusFns.onStart(execId, t.name, args);
           try {
             const result = await originalExecute(args);
             const durationMs = Date.now() - startTime;
@@ -404,11 +405,11 @@ const startChat = async (options: ChatOptions) => {
               }
             }
 
-            toolStatusFns.onEnd(t.name, true, undefined, output, extra);
+            toolStatusFns.onEnd(execId, t.name, true, undefined, output, extra);
             return result;
           } catch (error: unknown) {
             const msg = error instanceof Error ? error.message : String(error);
-            toolStatusFns.onEnd(t.name, false, msg);
+            toolStatusFns.onEnd(execId, t.name, false, msg);
             throw error;
           }
         },

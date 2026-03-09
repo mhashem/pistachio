@@ -30,7 +30,7 @@ interface GenericToolBlockProps {
  *       ... +N lines
  */
 export const GenericToolBlock: React.FC<GenericToolBlockProps> = ({ toolStatus }) => {
-  const { name, status, output, errorMessage, args, durationMs } = toolStatus;
+  const { name, status, output, errorMessage, args, durationMs, rationale } = toolStatus;
   const argSummary = getArgSummary(toolStatus);
 
   const variant: StatusDotVariant =
@@ -47,6 +47,15 @@ export const GenericToolBlock: React.FC<GenericToolBlockProps> = ({ toolStatus }
         const firstLine = output.split('\n')[0];
         outputLines = [firstLine.slice(0, 100) + (firstLine.length > 100 ? '...' : '')];
       }
+    } else if (name === 'todo_write' || name === 'todo_read') {
+      // For todo tools, only show the action summary in the static log
+      // to avoid printing the entire checklist over and over.
+      if (status === 'success') {
+        const firstLine = output.split('\n\n')[0];
+        outputLines = [firstLine];
+      } else {
+        outputLines = output.split('\n').filter((l) => l.trim() !== '');
+      }
     } else {
       outputLines = output.split('\n').filter((l) => l.trim() !== '');
     }
@@ -56,7 +65,7 @@ export const GenericToolBlock: React.FC<GenericToolBlockProps> = ({ toolStatus }
   const visibleLines = outputLines.slice(0, MAX_OUTPUT_LINES);
 
   return (
-    <ToolCallBlock toolName={name} args={argSummary} variant={variant} durationMs={durationMs}>
+    <ToolCallBlock toolName={name} args={argSummary} variant={variant} durationMs={durationMs} rationale={rationale}>
       {/* Inline diff viewer for diff_files */}
       {showDiff && <DiffViewer diff={output!} />}
 

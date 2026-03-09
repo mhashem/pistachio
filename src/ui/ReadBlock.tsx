@@ -26,7 +26,7 @@ interface ReadBlockProps {
  *     └ Fetched N chars
  */
 export const ReadBlock: React.FC<ReadBlockProps> = ({ toolStatus }) => {
-  const { name, status, output, errorMessage, durationMs } = toolStatus;
+  const { name, status, output, errorMessage, durationMs, rationale } = toolStatus;
   const arg = getArgSummary(toolStatus);
 
   const variant: StatusDotVariant =
@@ -47,7 +47,7 @@ export const ReadBlock: React.FC<ReadBlockProps> = ({ toolStatus }) => {
   }
 
   return (
-    <ToolCallBlock toolName={label} args={arg} variant={variant} durationMs={durationMs}>
+    <ToolCallBlock toolName={label} args={arg} variant={variant} durationMs={durationMs} rationale={rationale}>
       {summary && (
         <TreeConnector>
           <Text dimColor>{summary}</Text>

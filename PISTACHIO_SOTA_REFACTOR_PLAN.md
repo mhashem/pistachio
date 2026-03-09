@@ -131,8 +131,8 @@ Each role currently in `orchestrator.ts` becomes a standalone Agent/Node using t
 ---
 
 ## 7. Migration Roadmap
-1. [ ] Create `graph-types.ts` and formalize `GraphState`.
-2. [ ] Scaffold `workflow.ts` using Vercel AI SDK patterns and manual checkpointing.
+1. [x] Create `graph-types.ts` and formalize `GraphState`.
+2. [x] Scaffold `workflow.ts` using Vercel AI SDK patterns and manual checkpointing.
 3. [ ] Extract `runPlanner` into `plannerNode.ts`.
 4. [ ] Extract `scheduler` logic into `executorNode.ts`.
 5. [ ] Implement the first full cycle: `triage -> planner -> end`.

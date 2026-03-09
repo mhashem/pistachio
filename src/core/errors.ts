@@ -86,7 +86,27 @@ export function categorizeError(error: unknown, providerId?: string): Categorize
 
   const err = error as any;
   const status = err?.status ?? err?.statusCode;
-  const message = err?.message ?? String(error);
+  let message = err?.message ?? String(error);
+  
+  // Extract provider-specific details hidden in the AI SDK APICallError
+  if (err?.responseBody) {
+    try {
+      const parsed = typeof err.responseBody === 'string' ? JSON.parse(err.responseBody) : err.responseBody;
+      if (parsed.error && typeof parsed.error === 'string') {
+        message = `${message} — ${parsed.error}`;
+      } else if (parsed.message) {
+        message = `${message} — ${parsed.message}`;
+      } else {
+        message = `${message} — ${JSON.stringify(parsed)}`;
+      }
+    } catch {
+      // Not JSON, just append the raw text if it's short enough
+      if (typeof err.responseBody === 'string' && err.responseBody.length < 200) {
+        message = `${message} — ${err.responseBody}`;
+      }
+    }
+  }
+
   const code = err?.code;
   const lowerMessage = message.toLowerCase();
 
