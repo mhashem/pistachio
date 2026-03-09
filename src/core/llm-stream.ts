@@ -919,7 +919,8 @@ export const LLMStream = {
       `[Turn ${input.turn}] LLMStream.stream done — finishReason: ${resolvedFinishReason}, steps: ${stepCount}, tokens: ${streamUsage?.inputTokens ?? 0}in/${streamUsage?.outputTokens ?? 0}out`,
     );
 
-    const stoppedMidProgress = resolvedFinishReason === 'length' || stepCount >= maxSteps || loopDetected;
+    const stoppedMidProgress =
+      resolvedFinishReason === 'length' || stepCount >= maxSteps || loopDetected;
 
     if (stoppedMidProgress) {
       logger.warn(

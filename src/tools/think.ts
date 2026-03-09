@@ -19,8 +19,7 @@ export class ThinkTool implements Tool {
     properties: {
       thought: {
         type: 'string',
-        description:
-          'Your step-by-step reasoning, analysis, or plan. Be thorough and explicit.',
+        description: 'Your step-by-step reasoning, analysis, or plan. Be thorough and explicit.',
       },
     },
     required: ['thought'],

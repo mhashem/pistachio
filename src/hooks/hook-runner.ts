@@ -24,7 +24,12 @@ import type {
 const DEFAULT_TIMEOUT = 30_000;
 
 /** Pre-type events can block execution; Post-type events cannot. */
-const BLOCKING_EVENTS: Set<HookEventType> = new Set(['PreToolUse', 'PreBash', 'UserPromptSubmit', 'PreUndo']);
+const BLOCKING_EVENTS: Set<HookEventType> = new Set([
+  'PreToolUse',
+  'PreBash',
+  'UserPromptSubmit',
+  'PreUndo',
+]);
 
 /** For PreBash/PostBash, matchers test the shell command string. For others, the tool name. */
 const SHELL_EVENTS: Set<HookEventType> = new Set(['PreBash', 'PostBash']);

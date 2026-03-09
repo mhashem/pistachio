@@ -87,11 +87,12 @@ export function categorizeError(error: unknown, providerId?: string): Categorize
   const err = error as any;
   const status = err?.status ?? err?.statusCode;
   let message = err?.message ?? String(error);
-  
+
   // Extract provider-specific details hidden in the AI SDK APICallError
   if (err?.responseBody) {
     try {
-      const parsed = typeof err.responseBody === 'string' ? JSON.parse(err.responseBody) : err.responseBody;
+      const parsed =
+        typeof err.responseBody === 'string' ? JSON.parse(err.responseBody) : err.responseBody;
       if (parsed.error && typeof parsed.error === 'string') {
         message = `${message} — ${parsed.error}`;
       } else if (parsed.message) {

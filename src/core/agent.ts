@@ -189,7 +189,9 @@ export class AgentCoreV2 {
     const doomContext = this.doomLoopDetector.getContextInjection();
     if (doomContext) {
       this.messages.push({ role: 'user', content: doomContext });
-      logger.info(`[Turn ${turn}] Doom loop escalation (level ${this.doomLoopDetector.getLevel()})`);
+      logger.info(
+        `[Turn ${turn}] Doom loop escalation (level ${this.doomLoopDetector.getLevel()})`,
+      );
     }
 
     const pruned = this.pruneForAISDK();
@@ -311,7 +313,9 @@ export class AgentCoreV2 {
     const streamDoomContext = this.doomLoopDetector.getContextInjection();
     if (streamDoomContext) {
       this.messages.push({ role: 'user', content: streamDoomContext });
-      logger.info(`[Turn ${turn}] Doom loop escalation (level ${this.doomLoopDetector.getLevel()})`);
+      logger.info(
+        `[Turn ${turn}] Doom loop escalation (level ${this.doomLoopDetector.getLevel()})`,
+      );
     }
 
     const pruned = this.pruneForAISDK();
