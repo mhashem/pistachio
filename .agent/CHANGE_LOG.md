@@ -2,6 +2,68 @@
 
 ---
 
+## v0.3.2 — Sprint 57: Gap Closure (C1-C4, I1, I5, I6, N7-N9)
+
+**Date:** 2026-03-09
+
+### Summary
+
+Implements **10 features** across critical (C1-C4), important (I1, I5, I6), and nice-to-have (N7-N9) tiers to close remaining gaps from the Claude Code feature parity analysis. Creates 4 new source files, modifies 12 existing files, creates 4 new test files. Total: 1275 tests passing.
+
+### Critical Features
+
+| Feature | File(s) | Change |
+|---------|---------|--------|
+| **C1: HITL batching** | `src/ui/App.tsx`, `src/ui/HitlBatchConfirm.tsx` (NEW) | When AI SDK fires multiple unsafe tools in a single step, concurrent HITL requests are buffered for 100ms and shown in a single batch approval dialog. Options: Approve all / Deny all / Review individually. |
+| **C2: Enhanced fuzzy edit** | `src/core/file-utils.ts`, `src/tools/file-system.ts` | Added `line_hint` proximity search (±30 lines), Levenshtein fallback (>85% similarity threshold), indentation preservation on fuzzy match, and improved error messages showing closest match with similarity %. |
+| **C3: Multi-file batch edit** | `src/tools/multi-edit.ts` (NEW), `src/tools/ai-sdk-adapter.ts`, `src/cli.ts` | Atomic multi-file edit tool — applies edits across multiple files in one call. If any edit or syntax validation fails, no files are written (full rollback). Added to SNAPSHOT_TOOLS. |
+| **C4: Notebook/REPL** | `src/tools/notebook.ts` (NEW), `src/cli.ts` | Persistent Node.js REPL tool. State preserved across calls (variables, functions). Uses marker-based protocol for output capture. 30s timeout per execution. Process killed on session cleanup. |
+
+### Important Features
+
+| Feature | File(s) | Change |
+|---------|---------|--------|
+| **I1: Session-scoped permissions** | `src/core/permissions.ts`, `src/ui/HitlConfirm.tsx`, `src/cli.ts`, `src/ui/App.tsx` | HITL dialog now has 4 options: Yes / Yes, always for this tool / Yes, allow all tools / No. Per-tool session allow rules stored in `PermissionManager.sessionAllowRules`. |
+| **I5: Image input via @mention** | `src/ui/helpers.ts`, `src/ui/App.tsx` | `@image.png` in user input detects image files (.png, .jpg, .gif, .webp, .bmp, .svg), reads as base64, parses PNG/JPEG dimensions, pushes to agent's imageBuffer for vision models. |
+| **I6: /init command** | `src/ui/App.tsx`, `src/core/slash-commands.ts` | Scaffolds `.agent/` directory with PROJECT.md, PISTACHIO.md, INSTRUCTIONS.md, and hooks.json. Auto-detects project language from package.json/Cargo.toml/go.mod/pyproject.toml. Skips existing files. |
+
+### Nice-to-Have Features
+
+| Feature | File(s) | Change |
+|---------|---------|--------|
+| **N7: HTML-to-Markdown** | `src/tools/web.ts` | `web_fetch` now converts HTML responses to Markdown before returning. Strips script/style/nav/footer/header, converts headings/links/bold/italic/code/lists/blockquotes. Detection via content-type header or body prefix. |
+| **N8: Parent-dir instruction walk** | `src/core/context-manager.ts` | `loadInstructionHierarchy()` now walks parent directories (up to 10 levels, stopping at git root) looking for PISTACHIO.md files. Supports monorepo setups. Order: Global → Parent dirs (root-to-leaf) → Project root → .agent. |
+| **N9: Subagent worktree isolation** | `src/tools/subagent.ts`, `src/cli.ts` | "general" subagents now get their own git worktree (`sub-{sessionId}`). If the subagent makes changes, the worktree branch is kept and reported. If no changes, the worktree is cleaned up. "explore" subagents remain shared (read-only). |
+
+### Files Created
+
+| File | Purpose |
+|------|---------|
+| `src/tools/multi-edit.ts` | C3: Multi-file batch edit tool |
+| `src/tools/notebook.ts` | C4: Persistent REPL tool |
+| `src/ui/HitlBatchConfirm.tsx` | C1: Batch HITL approval component |
+| `src/tools/__tests__/multi-edit.test.ts` | C3: Tests (5 tests) |
+| `src/tools/__tests__/notebook.test.ts` | C4: Tests (6 tests) |
+
+### Files Modified
+
+| File | Changes |
+|------|---------|
+| `src/tools/web.ts` | N7: `htmlToMarkdown()`, `isHtml()`, HTML conversion in `_fetch()` |
+| `src/core/context-manager.ts` | N8: Parent-directory walk in `loadInstructionHierarchy()` |
+| `src/core/file-utils.ts` | C2: `levenshteinSimilarity()`, `reindent()`, enhanced `applyEdits()` |
+| `src/tools/file-system.ts` | C2: `line_hint` parameter in EditFileTool schema |
+| `src/ui/helpers.ts` | I5: Image detection in `expandMentions()`, `HitlResponse` type |
+| `src/ui/App.tsx` | I5/I6/C1: Image buffer wiring, /init handler, HITL batching, batch render |
+| `src/core/permissions.ts` | I1: `sessionAllowRules`, `addSessionAllow()`, `hasSessionAllow()` |
+| `src/ui/HitlConfirm.tsx` | I1: 4 options (yes/allow-tool/allow-all/no) |
+| `src/cli.ts` | C3/C4/I1/N9: Register tools, notebook cleanup, session allow wiring, repoRoot |
+| `src/tools/ai-sdk-adapter.ts` | C3: `multi_edit` added to SNAPSHOT_TOOLS |
+| `src/tools/subagent.ts` | N9: Worktree isolation for general subagents |
+| `src/core/slash-commands.ts` | I6: `/init` command entry |
+
+---
+
 ## v0.3.1 — Sprint 56: Claude Code Feature Parity
 
 **Date:** 2026-03-09

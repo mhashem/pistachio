@@ -40,6 +40,8 @@ import {
 } from './tools/git.js';
 import { GetSymbolDefinitionTool, FindReferencesTool } from './tools/code-intel.js';
 import { SubagentTool } from './tools/subagent.js';
+import { MultiEditTool } from './tools/multi-edit.js';
+import { NotebookTool } from './tools/notebook.js';
 import { PlanEnterTool } from './tools/plan-enter.js';
 import { PlanExitTool } from './tools/plan-exit.js';
 import { PlanAdvanceTool } from './tools/plan-advance.js';
@@ -317,13 +319,13 @@ const startChat = async (options: ChatOptions) => {
 
     // HITL callback — wired to React state in App.tsx via HitlConfirm component
     const hitlFns: HitlFns = {
-      request: () => Promise.resolve(false), // default deny, overridden by App
+      request: () => Promise.resolve({ confirmed: false }), // default deny, overridden by App
     };
 
     // Sprint 33: Granular permission manager
     const permissionManager = new PermissionManager();
 
-    const hitlConfirm = (
+    const hitlConfirm = async (
       toolName: string,
       message?: string,
       args?: unknown,
@@ -331,16 +333,22 @@ const startChat = async (options: ChatOptions) => {
     ): Promise<boolean> => {
       globalSpinner.stop();
 
-      // Check granular permissions first
-      if (permissionManager.hasRules()) {
-        const decision = permissionManager.evaluate(toolName, args);
-        if (decision === 'allow') return Promise.resolve(true);
-        if (decision === 'deny') return Promise.resolve(false);
-        // 'ask' or undefined → fall through to HITL
-      }
+      // Check granular permissions first (includes session-scoped allows)
+      const decision = permissionManager.evaluate(toolName, args);
+      if (decision === 'allow') return true;
+      if (decision === 'deny') return false;
+      // 'ask' or undefined → fall through to HITL
 
-      if (!process.stdin.isTTY) return Promise.resolve(false);
-      return hitlFns.request(toolName, message, diffPreview);
+      if (!process.stdin.isTTY) return false;
+      const response = await hitlFns.request(toolName, message, diffPreview);
+
+      // I1: Session-scoped permission handling
+      if (response.confirmed && response.allowTool) {
+        permissionManager.addSessionAllow(toolName);
+      }
+      // allowAll is handled by App.tsx dispatch (SET_AUTO_APPROVE)
+
+      return response.confirmed;
     };
 
     // Clarification callback — wired to React state in App.tsx via ClarificationPrompt
@@ -507,6 +515,9 @@ const startChat = async (options: ChatOptions) => {
     // Phase 6: Browser screenshot tool ref
     const browserToolRef: { current: BrowserScreenshotTool | null } = { current: null };
 
+    // Sprint 57: Notebook tool ref — for cleanup on exit
+    const notebookToolRef: { current: NotebookTool | null } = { current: null };
+
     // Lazy ref for the root agent — populated after construction
     const rootAgentRef: { current: AgentCoreV2 | null } = { current: null };
 
@@ -550,6 +561,7 @@ const startChat = async (options: ChatOptions) => {
       new SubagentTool(model, {
         getTools: () => aiToolsRef,
         parentContext: contextManager.getProjectContext(),
+        repoRoot: process.cwd(),
         orchestratorConfig: () => ({
           model,
           context: contextManager.getProjectContext(),
@@ -592,6 +604,14 @@ const startChat = async (options: ChatOptions) => {
         const bt = new BrowserScreenshotTool();
         browserToolRef.current = bt;
         return bt;
+      })(),
+      // Sprint 57: Multi-file batch edit
+      new MultiEditTool(),
+      // Sprint 57: Persistent REPL notebook
+      (() => {
+        const nt = new NotebookTool();
+        notebookToolRef.current = nt;
+        return nt;
       })(),
     ];
 
@@ -835,7 +855,7 @@ const startChat = async (options: ChatOptions) => {
       logger.info(`Headless mode: prompt="${headlessPrompt.slice(0, 100)}"`);
 
       // In headless mode, auto-approve all tools (no TTY for HITL)
-      hitlFns.request = () => Promise.resolve(true);
+      hitlFns.request = () => Promise.resolve({ confirmed: true });
 
       try {
         const response = await agent.chat(headlessPrompt);
@@ -925,6 +945,11 @@ const startChat = async (options: ChatOptions) => {
       if (browserToolRef.current) {
         browserToolRef.current.dispose().catch(() => {});
         browserToolRef.current = null;
+      }
+      // Sprint 57: Kill notebook REPL process
+      if (notebookToolRef.current) {
+        notebookToolRef.current.dispose();
+        notebookToolRef.current = null;
       }
     };
     process.on('exit', cleanup);

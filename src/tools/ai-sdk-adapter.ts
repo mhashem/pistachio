@@ -71,7 +71,7 @@ function truncateToolOutput(raw: unknown, toolName: string): string {
  * Preserves isSafe/HITL semantics, hook lifecycle, spinner management, and output truncation.
  */
 /** Tools that modify files — snapshot capture happens before these execute. */
-const SNAPSHOT_TOOLS = new Set(['write_file', 'delete_file', 'move_file', 'edit_file']);
+const SNAPSHOT_TOOLS = new Set(['write_file', 'delete_file', 'move_file', 'edit_file', 'multi_edit']);
 
 export function adaptTool(
   t: Tool,

@@ -31,6 +31,7 @@ import {
   formatErrorMessage,
   type HistoryEntry,
   type HitlFns,
+  type HitlResponse,
   type ClarificationFns,
   isAuthError,
   logError,
@@ -39,6 +40,7 @@ import {
 } from './helpers.js';
 import { InputPrompt } from './InputPrompt.js';
 import { HitlConfirm } from './HitlConfirm.js';
+import { HitlBatchConfirm } from './HitlBatchConfirm.js';
 import { ClarificationPrompt } from './ClarificationPrompt.js';
 import { PauseMenu } from './PauseMenu.js';
 import { ContinuationGate } from './ContinuationGate.js';
@@ -117,7 +119,8 @@ type AppPhase =
   | { type: 'idle' }
   | { type: 'running'; startTime: number; cancelled: boolean }
   | { type: 'interrupted'; lastResponse: string }
-  | { type: 'hitl'; toolName: string; message?: string; diffPreview?: string; resolve: (ok: boolean) => void }
+  | { type: 'hitl'; toolName: string; message?: string; diffPreview?: string; resolve: (ok: boolean) => void; resolveWithOptions?: (ok: boolean, allowTool?: boolean, allowAll?: boolean) => void }
+  | { type: 'hitl_batch'; requests: import('./HitlBatchConfirm.js').BatchedToolRequest[] }
   | { type: 'asking'; question: string; resolve: (answer: string) => void }
   | { type: 'error'; message: string; isAuth: boolean }
   | { type: 'paused' };
@@ -168,8 +171,10 @@ type Action =
   | { type: 'TOGGLE_THOUGHT'; id: string }
   | { type: 'APPEND_REASONING'; chunk: string }
   | { type: 'TOGGLE_LIVE_REASONING' }
-  | { type: 'SET_HITL'; toolName: string; message?: string; diffPreview?: string; resolve: (ok: boolean) => void }
+  | { type: 'SET_HITL'; toolName: string; message?: string; diffPreview?: string; resolve: (ok: boolean) => void; resolveWithOptions?: (ok: boolean, allowTool?: boolean, allowAll?: boolean) => void }
   | { type: 'RESOLVE_HITL' }
+  | { type: 'SET_HITL_BATCH'; requests: import('./HitlBatchConfirm.js').BatchedToolRequest[] }
+  | { type: 'RESOLVE_HITL_BATCH' }
   | { type: 'SET_ASKING'; question: string; resolve: (answer: string) => void }
   | { type: 'RESOLVE_ASKING' }
   | { type: 'SET_ERROR'; message: string; isAuth: boolean }
@@ -303,10 +308,23 @@ function reducer(state: AppState, action: Action): AppState {
           message: action.message,
           diffPreview: action.diffPreview,
           resolve: action.resolve,
+          resolveWithOptions: action.resolveWithOptions,
         },
         spinnerText: null,
       };
     case 'RESOLVE_HITL':
+      return {
+        ...state,
+        phase: { type: 'running', startTime: Date.now(), cancelled: false },
+        spinnerText: 'Thinking...',
+      };
+    case 'SET_HITL_BATCH':
+      return {
+        ...state,
+        phase: { type: 'hitl_batch', requests: action.requests },
+        spinnerText: null,
+      };
+    case 'RESOLVE_HITL_BATCH':
       return {
         ...state,
         phase: { type: 'running', startTime: Date.now(), cancelled: false },
@@ -428,7 +446,7 @@ interface AppProps {
 // ---------------------------------------------------------------------------
 interface StaticItem {
   id: string;
-  type: 'banner' | 'user' | 'user-badge' | 'assistant' | 'tool' | 'timing' | 'loaded' | 'thought';
+  type: 'banner' | 'user' | 'user-badge' | 'assistant' | 'tool' | 'timing' | 'loaded' | 'thought' | 'system';
   content?: string;
   providerName?: string;
   envVarCount?: number;
@@ -538,15 +556,58 @@ export const App: React.FC<AppProps> = ({
     };
   }, [spinnerFns]);
 
+  // C1: HITL batching — debounce concurrent requests within 100ms window
+  const hitlBatchBuffer = useRef<Array<{
+    toolName: string;
+    message?: string;
+    diffPreview?: string;
+    resolve: (value: import('./helpers.js').HitlResponse) => void;
+  }>>([]);
+  const hitlBatchTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  const flushHitlBatch = useCallback(() => {
+    const batch = hitlBatchBuffer.current.splice(0);
+    hitlBatchTimer.current = null;
+    if (batch.length === 0) return;
+
+    if (batch.length === 1) {
+      // Single request — use regular HitlConfirm
+      const req = batch[0];
+      dispatch({
+        type: 'SET_HITL',
+        toolName: req.toolName,
+        message: req.message,
+        diffPreview: req.diffPreview,
+        resolve: (ok: boolean) => req.resolve({ confirmed: ok }),
+        resolveWithOptions: (ok: boolean, allowTool?: boolean, allowAll?: boolean) =>
+          req.resolve({ confirmed: ok, allowTool, allowAll }),
+      });
+    } else {
+      // Multiple requests — show batch dialog
+      const batchRequests = batch.map((req) => ({
+        toolName: req.toolName,
+        message: req.message,
+        diffPreview: req.diffPreview,
+        resolve: (confirmed: boolean, allowTool?: boolean, allowAll?: boolean) => {
+          req.resolve({ confirmed, allowTool, allowAll });
+        },
+      }));
+      dispatch({ type: 'SET_HITL_BATCH', requests: batchRequests });
+    }
+  }, []);
+
   // Wire hitlFns to dispatch — check autoApprove ref for session-level bypass
   useEffect(() => {
-    hitlFns.request = (toolName: string, message?: string, diffPreview?: string): Promise<boolean> => {
-      if (autoApproveRef.current) return Promise.resolve(true);
-      return new Promise<boolean>((resolve) => {
-        dispatch({ type: 'SET_HITL', toolName, message, diffPreview, resolve });
+    hitlFns.request = (toolName: string, message?: string, diffPreview?: string) => {
+      if (autoApproveRef.current) return Promise.resolve({ confirmed: true });
+      return new Promise((resolve) => {
+        hitlBatchBuffer.current.push({ toolName, message, diffPreview, resolve });
+        if (!hitlBatchTimer.current) {
+          hitlBatchTimer.current = setTimeout(flushHitlBatch, 100);
+        }
       });
     };
-  }, [hitlFns]);
+  }, [hitlFns, flushHitlBatch]);
 
   // Wire clarificationFns to dispatch — shows ClarificationPrompt component
   useEffect(() => {
@@ -726,6 +787,7 @@ export const App: React.FC<AppProps> = ({
               `  ${chalk.green('/compact')}   Summarise history to free context window`,
               `  ${chalk.green('/help')}      Show this message`,
               `  ${chalk.green('/history')}   Show conversation history`,
+              `  ${chalk.green('/init')}      Scaffold .agent/ directory for the project`,
               `  ${chalk.green('/export')}    Save session to .agent/sessions/`,
               `  ${chalk.green('/plan')}      Toggle plan mode (read-only)`,
               `  ${chalk.green('/redo')}      Redo previously undone file changes`,
@@ -944,6 +1006,106 @@ export const App: React.FC<AppProps> = ({
       // F11: /clear — visual-only terminal clear
       if (lower === '/clear') {
         setStaticItems([{ id: 'banner', type: 'banner', providerName, envVarCount }]);
+        return;
+      }
+
+      // Sprint 57: /init — scaffold .agent/ directory
+      if (lower === '/init') {
+        try {
+          const fsP = await import('fs/promises');
+          const pathM = await import('path');
+          const root = process.cwd();
+          const agentDir = pathM.join(root, '.agent');
+          const created: string[] = [];
+
+          await fsP.mkdir(agentDir, { recursive: true });
+
+          // Detect project info
+          let projectName = pathM.basename(root);
+          let language = 'unknown';
+          let buildSystem = '';
+          let testFramework = '';
+
+          const tryRead = async (f: string) => {
+            try { return await fsP.readFile(pathM.join(root, f), 'utf-8'); } catch { return null; }
+          };
+
+          const pkgJson = await tryRead('package.json');
+          if (pkgJson) {
+            try {
+              const pkg = JSON.parse(pkgJson);
+              projectName = pkg.name ?? projectName;
+              language = 'TypeScript/JavaScript';
+              buildSystem = pkg.scripts?.build ? `\`${pkg.scripts.build}\`` : 'npm';
+              testFramework = pkg.scripts?.test ? `\`${pkg.scripts.test}\`` : '';
+            } catch { /* invalid JSON */ }
+          } else if (await tryRead('Cargo.toml')) {
+            language = 'Rust';
+            buildSystem = 'cargo build';
+            testFramework = 'cargo test';
+          } else if (await tryRead('go.mod')) {
+            language = 'Go';
+            buildSystem = 'go build';
+            testFramework = 'go test ./...';
+          } else if (await tryRead('pyproject.toml')) {
+            language = 'Python';
+            buildSystem = 'pip install / poetry install';
+            testFramework = 'pytest';
+          }
+
+          // Generate PROJECT.md
+          const projectMd = pathM.join(agentDir, 'PROJECT.md');
+          try {
+            await fsP.access(projectMd);
+          } catch {
+            await fsP.writeFile(projectMd, `# ${projectName}\n\n## Description\n\nDescribe your project here.\n\n## Stack\n\n- Language: ${language}\n- Build: ${buildSystem || 'N/A'}\n- Tests: ${testFramework || 'N/A'}\n`, 'utf-8');
+            created.push('PROJECT.md');
+          }
+
+          // Generate PISTACHIO.md
+          const pistachioMd = pathM.join(agentDir, 'PISTACHIO.md');
+          try {
+            await fsP.access(pistachioMd);
+          } catch {
+            await fsP.writeFile(pistachioMd, `# Agent Instructions\n\nProject-specific instructions for the AI agent.\n\n## Conventions\n\n- Language: ${language}\n${buildSystem ? `- Build command: ${buildSystem}\n` : ''}${testFramework ? `- Test command: ${testFramework}\n` : ''}\n## Guidelines\n\n- Follow existing code style and patterns\n- Write tests for new functionality\n- Keep changes focused and minimal\n`, 'utf-8');
+            created.push('PISTACHIO.md');
+          }
+
+          // Generate INSTRUCTIONS.md
+          const instructionsMd = pathM.join(agentDir, 'INSTRUCTIONS.md');
+          try {
+            await fsP.access(instructionsMd);
+          } catch {
+            await fsP.writeFile(instructionsMd, `# Instructions\n\nCustom instructions that guide the agent's behavior.\n\n- Be concise and direct\n- Prefer editing existing files over creating new ones\n- Ask for clarification when requirements are ambiguous\n`, 'utf-8');
+            created.push('INSTRUCTIONS.md');
+          }
+
+          // Generate hooks.json
+          const hooksJson = pathM.join(agentDir, 'hooks.json');
+          try {
+            await fsP.access(hooksJson);
+          } catch {
+            await fsP.writeFile(hooksJson, JSON.stringify({ hooks: [] }, null, 2) + '\n', 'utf-8');
+            created.push('hooks.json');
+          }
+
+          const msg = created.length > 0
+            ? `Scaffolded .agent/ with: ${created.join(', ')}`
+            : '.agent/ already exists with all files — nothing to create.';
+
+          setStaticItems((prev) => [...prev, {
+            id: `init-${Date.now()}`,
+            type: 'system',
+            text: msg,
+          }]);
+        } catch (err: unknown) {
+          const errMsg = err instanceof Error ? err.message : String(err);
+          setStaticItems((prev) => [...prev, {
+            id: `init-err-${Date.now()}`,
+            type: 'system',
+            text: `/init failed: ${errMsg}`,
+          }]);
+        }
         return;
       }
 
@@ -1293,7 +1455,7 @@ export const App: React.FC<AppProps> = ({
       const turnId = turnCounter.current;
 
       // Expand @mentions
-      const { expanded: expandedInput, loaded: loadedFiles } = await expandMentions(trimmed);
+      const { expanded: expandedInput, loaded: loadedFiles, images: mentionImages } = await expandMentions(trimmed);
       if (loadedFiles.length > 0) {
         setStaticItems((prev) => [
           ...prev,
@@ -1303,6 +1465,13 @@ export const App: React.FC<AppProps> = ({
             files: loadedFiles,
           },
         ]);
+      }
+
+      // I5: Push mention images into agent's image buffer for vision models
+      if (mentionImages.length > 0 && agent.imageBuffer) {
+        for (const img of mentionImages) {
+          agent.imageBuffer.push(img);
+        }
       }
 
       dispatch({ type: 'ADD_USER_MESSAGE', content: trimmed });
@@ -1552,6 +1721,13 @@ export const App: React.FC<AppProps> = ({
           if (item.type === 'tool' && item.toolStatus) {
             return renderToolBlock(item.toolStatus, item.id);
           }
+          if (item.type === 'system') {
+            return (
+              <Box key={item.id} marginY={1}>
+                <Text dimColor>{item.text}</Text>
+              </Box>
+            );
+          }
           return null;
         }}
       </Static>
@@ -1696,10 +1872,24 @@ export const App: React.FC<AppProps> = ({
           toolName={state.phase.toolName}
           message={state.phase.message}
           diffPreview={state.phase.diffPreview}
-          onResult={(confirmed, allowAll) => {
+          onResult={(confirmed, allowTool, allowAll) => {
             if (allowAll) dispatch({ type: 'SET_AUTO_APPROVE' });
-            (state.phase as any).resolve(confirmed);
+            const phase = state.phase as any;
+            if (phase.resolveWithOptions) {
+              phase.resolveWithOptions(confirmed, allowTool, allowAll);
+            } else {
+              phase.resolve(confirmed);
+            }
             dispatch({ type: 'RESOLVE_HITL' });
+          }}
+        />
+      )}
+
+      {state.phase.type === 'hitl_batch' && (
+        <HitlBatchConfirm
+          requests={state.phase.requests}
+          onComplete={() => {
+            dispatch({ type: 'RESOLVE_HITL_BATCH' });
           }}
         />
       )}

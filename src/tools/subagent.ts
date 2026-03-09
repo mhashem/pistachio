@@ -45,6 +45,8 @@ export interface SubagentToolOptions {
   onOrchestratorEvent?: (event: import('../core/orchestration/types.js').PipelineEvent) => void;
   /** Parent project context — passed to subagents for workspace awareness. */
   parentContext?: ProjectContext;
+  /** Repository root path — enables worktree isolation for general subagents. */
+  repoRoot?: string;
 }
 
 export class SubagentTool implements Tool {
@@ -94,6 +96,8 @@ export class SubagentTool implements Tool {
   ) => void;
   /** Parent project context for subagent workspace awareness. */
   private parentContext?: ProjectContext;
+  /** Repository root path for worktree isolation. */
+  private repoRoot?: string;
 
   constructor(model: LanguageModel, options: SubagentToolOptions) {
     this.model = model;
@@ -103,6 +107,7 @@ export class SubagentTool implements Tool {
     this.orchestratorConfig = options.orchestratorConfig;
     this.onOrchestratorEvent = options.onOrchestratorEvent;
     this.parentContext = options.parentContext;
+    this.repoRoot = options.repoRoot;
   }
 
   async execute({
@@ -175,6 +180,28 @@ export class SubagentTool implements Tool {
 
     const subContext: ProjectContext = this.parentContext ? { ...this.parentContext } : {};
 
+    // Worktree isolation for general subagents
+    let worktreeManager: import('../core/worktree.js').WorktreeManager | undefined;
+    let worktreeDir: string | undefined;
+
+    if (profileName === 'general' && this.repoRoot) {
+      try {
+        const { WorktreeManager, isGitRepo } = await import('../core/worktree.js');
+        if (await isGitRepo(this.repoRoot)) {
+          worktreeManager = new WorktreeManager(this.repoRoot, `sub-${childSessionId}`);
+          worktreeDir = await worktreeManager.create();
+          logger.info(
+            `SubagentTool: Created worktree for "${description}" at ${worktreeDir}`,
+          );
+        }
+      } catch (err: unknown) {
+        const msg = err instanceof Error ? err.message : String(err);
+        logger.warn(
+          `SubagentTool: Worktree creation failed (continuing without isolation): ${msg}`,
+        );
+      }
+    }
+
     logger.info(
       `SubagentTool: spawning "${profile.name}" subagent — "${description}" (${Object.keys(subTools).length} tools)`,
     );
@@ -194,7 +221,7 @@ export class SubagentTool implements Tool {
 
     activeSubagents++;
     try {
-      const result = await subAgent.chat(prompt);
+      let result = await subAgent.chat(prompt);
 
       // Mark child session as completed
       if (this.sessionStore) {
@@ -209,10 +236,39 @@ export class SubagentTool implements Tool {
         `SubagentTool: "${profile.name}" subagent "${description}" done — ${result.length} chars returned`,
       );
 
+      // Append worktree info to result if worktree has changes
+      if (worktreeManager) {
+        try {
+          if (await worktreeManager.hasChanges()) {
+            const branch = worktreeManager.getBranch();
+            logger.info(`SubagentTool: Worktree has changes, keeping branch: ${branch}`);
+            result += `\n\n[Worktree: Changes on branch "${branch}" at ${worktreeManager.getPath()}]`;
+          } else {
+            await worktreeManager.remove();
+            logger.info(`SubagentTool: Worktree removed (no changes)`);
+          }
+        } catch (err: unknown) {
+          const msg = err instanceof Error ? err.message : String(err);
+          logger.warn(`SubagentTool: Worktree cleanup failed: ${msg}`);
+        }
+      }
+
       return result;
     } catch (error: unknown) {
       const errorMsg = error instanceof Error ? error.message : String(error);
       logger.error(`SubagentTool: "${profile.name}" subagent "${description}" failed: ${errorMsg}`);
+
+      // Clean up worktree on error
+      if (worktreeManager) {
+        try {
+          await worktreeManager.remove();
+          logger.info(`SubagentTool: Worktree removed after error`);
+        } catch (err: unknown) {
+          const msg = err instanceof Error ? err.message : String(err);
+          logger.warn(`SubagentTool: Worktree cleanup failed: ${msg}`);
+        }
+      }
+
       return `Error: Subagent "${description}" failed: ${errorMsg}`;
     } finally {
       activeSubagents--;

@@ -11,9 +11,10 @@ import { KeyboardHint } from './KeyboardHint.js';
 import { DiffViewer } from './DiffViewer.js';
 
 const OPTIONS = [
-  { label: 'Yes',                         value: 'yes' as const },
-  { label: 'Yes, allow all this session', value: 'all' as const },
-  { label: 'No',                          value: 'no'  as const },
+  { label: 'Yes',                             value: 'yes'       as const },
+  { label: 'Yes, always for this tool',       value: 'allow_tool' as const },
+  { label: 'Yes, allow all tools this session', value: 'allow_all' as const },
+  { label: 'No',                              value: 'no'        as const },
 ];
 
 interface HitlConfirmProps {
@@ -21,17 +22,18 @@ interface HitlConfirmProps {
   message?: string;
   /** Unified diff to preview before approving (for file-modifying tools). */
   diffPreview?: string;
-  /** confirmed=true means approved; allowAll=true means auto-approve all future HITLs. */
-  onResult: (confirmed: boolean, allowAll?: boolean) => void;
+  /** confirmed=true means approved; allowTool=true means auto-approve this tool; allowAll=true means auto-approve all. */
+  onResult: (confirmed: boolean, allowTool?: boolean, allowAll?: boolean) => void;
 }
 
 /**
- * Bordered approval dialog with 3 numbered options:
+ * Bordered approval dialog with 4 numbered options:
  *   1. Yes
- *   2. Yes, allow all this session
- *   3. No
+ *   2. Yes, always for this tool
+ *   3. Yes, allow all tools this session
+ *   4. No
  *
- * Navigation: ↑↓ arrow keys, number keys 1/2/3, Enter to confirm, Esc/n to deny.
+ * Navigation: ↑↓ arrow keys, number keys 1-4, Enter to confirm, Esc/n to deny.
  */
 export const HitlConfirm: React.FC<HitlConfirmProps> = ({ toolName, message, diffPreview, onResult }) => {
   const [selected, setSelected] = React.useState(0);
@@ -46,11 +48,14 @@ export const HitlConfirm: React.FC<HitlConfirmProps> = ({ toolName, message, dif
     } else if (input === '2') {
       onResult(true, true);
     } else if (input === '3') {
+      onResult(true, false, true);
+    } else if (input === '4') {
       onResult(false);
     } else if (key.return) {
       const v = OPTIONS[selected].value;
       if (v === 'yes') onResult(true);
-      else if (v === 'all') onResult(true, true);
+      else if (v === 'allow_tool') onResult(true, true);
+      else if (v === 'allow_all') onResult(true, false, true);
       else onResult(false);
     } else if (key.escape || input === 'n' || input === 'N') {
       onResult(false);

@@ -21,6 +21,56 @@ const URL_MENTION_RE = /@(https?:\/\/[^\s]+)/g;
 const FILE_MENTION_RE = /@([\w./\-]+)/g;
 const MAX_MENTION_INLINE = 50_000;
 
+/** Image file extensions supported for @mention image input. */
+const IMAGE_EXTENSIONS = new Set(['.png', '.jpg', '.jpeg', '.gif', '.webp', '.bmp', '.svg']);
+
+/** Mime types for image extensions. */
+const IMAGE_MIME: Record<string, string> = {
+  '.png': 'image/png',
+  '.jpg': 'image/jpeg',
+  '.jpeg': 'image/jpeg',
+  '.gif': 'image/gif',
+  '.webp': 'image/webp',
+  '.bmp': 'image/bmp',
+  '.svg': 'image/svg+xml',
+};
+
+/** Parse PNG dimensions from the IHDR chunk (bytes 16-24). */
+function parsePngDimensions(buf: Buffer): { width: number; height: number } {
+  if (buf.length >= 24 && buf[0] === 0x89 && buf[1] === 0x50) {
+    return { width: buf.readUInt32BE(16), height: buf.readUInt32BE(20) };
+  }
+  return { width: 800, height: 600 };
+}
+
+/** Parse JPEG dimensions by scanning for SOF markers. */
+function parseJpegDimensions(buf: Buffer): { width: number; height: number } {
+  let offset = 2; // skip SOI marker
+  while (offset < buf.length - 8) {
+    if (buf[offset] !== 0xff) break;
+    const marker = buf[offset + 1];
+    // SOF0-SOF3 markers contain dimensions
+    if (marker >= 0xc0 && marker <= 0xc3) {
+      return {
+        height: buf.readUInt16BE(offset + 5),
+        width: buf.readUInt16BE(offset + 7),
+      };
+    }
+    const segLen = buf.readUInt16BE(offset + 2);
+    offset += 2 + segLen;
+  }
+  return { width: 800, height: 600 };
+}
+
+/** Exported image data from expandMentions. */
+export interface MentionImage {
+  base64: string;
+  mimeType: string;
+  description: string;
+  width: number;
+  height: number;
+}
+
 /** Fetch a URL and return its text content (truncated). */
 const fetchUrl = async (url: string): Promise<string> => {
   const mod = url.startsWith('https') ? await import('node:https') : await import('node:http');
@@ -63,13 +113,15 @@ const fetchUrl = async (url: string): Promise<string> => {
 
 /**
  * Expands all @mentions in a user message before sending to the LLM.
+ * Image files are returned separately for vision model input.
  */
 export const expandMentions = async (
   input: string,
-): Promise<{ expanded: string; loaded: string[] }> => {
+): Promise<{ expanded: string; loaded: string[]; images: MentionImage[] }> => {
   const root = process.cwd();
   let expanded = input;
   const loaded: string[] = [];
+  const images: MentionImage[] = [];
 
   for (const match of [...input.matchAll(URL_MENTION_RE)]) {
     const url = match[1];
@@ -93,13 +145,42 @@ export const expandMentions = async (
 
     if (relative.startsWith('..') || path.isAbsolute(relative)) continue;
 
+    const ext = path.extname(rawPath).toLowerCase();
+
+    // I5: Image file handling
+    if (IMAGE_EXTENSIONS.has(ext)) {
+      try {
+        const buf = await fsPromises.readFile(resolved);
+        const base64 = buf.toString('base64');
+        const mimeType = IMAGE_MIME[ext] ?? 'image/png';
+
+        // Parse dimensions
+        let dims = { width: 800, height: 600 };
+        if (ext === '.png') dims = parsePngDimensions(buf);
+        else if (ext === '.jpg' || ext === '.jpeg') dims = parseJpegDimensions(buf);
+
+        images.push({
+          base64,
+          mimeType,
+          description: path.basename(rawPath),
+          ...dims,
+        });
+
+        expanded = expanded.replace(match[0], `[Image: ${path.basename(rawPath)} attached]`);
+        loaded.push(`${relative} (image)`);
+      } catch {
+        // file not found — leave as-is
+      }
+      continue;
+    }
+
     try {
       let content = await fsPromises.readFile(resolved, 'utf-8');
       const wasTruncated = content.length > MAX_MENTION_INLINE;
       if (wasTruncated) content = content.slice(0, MAX_MENTION_INLINE) + '\n[...truncated]';
 
-      const ext = path.extname(rawPath).slice(1);
-      const block = `\`${relative}\`:\n\`\`\`${ext}\n${content}\n\`\`\``;
+      const extStr = ext.slice(1); // remove the dot
+      const block = `\`${relative}\`:\n\`\`\`${extStr}\n${content}\n\`\`\``;
       expanded = expanded.replace(match[0], block);
       loaded.push(relative + (wasTruncated ? ' (truncated)' : ''));
     } catch {
@@ -107,7 +188,7 @@ export const expandMentions = async (
     }
   }
 
-  return { expanded, loaded };
+  return { expanded, loaded, images };
 };
 
 // ---------------------------------------------------------------------------
@@ -191,11 +272,22 @@ export interface ToolStatusFns {
 }
 
 /**
+ * HITL response with per-tool and session-wide allow options.
+ */
+export interface HitlResponse {
+  confirmed: boolean;
+  /** Auto-approve this specific tool for the rest of the session. */
+  allowTool?: boolean;
+  /** Auto-approve all tools for the rest of the session. */
+  allowAll?: boolean;
+}
+
+/**
  * Callback interface for HITL (human-in-the-loop) confirmation.
  * Wired from cli.ts (hitlConfirm) → App.tsx (HitlConfirm component).
  */
 export interface HitlFns {
-  request: (toolName: string, message?: string, diffPreview?: string) => Promise<boolean>;
+  request: (toolName: string, message?: string, diffPreview?: string) => Promise<HitlResponse>;
 }
 
 /**

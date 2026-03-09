@@ -120,9 +120,30 @@ export class PermissionManager {
   private allowRules: RegExp[] = [];
   private denyRules: RegExp[] = [];
   private askRules: RegExp[] = [];
+  /** Session-scoped allow rules — per-tool auto-approve for the current session. */
+  private sessionAllowRules = new Set<string>();
 
   constructor() {
     this.loadConfig();
+  }
+
+  /**
+   * Add a session-scoped allow rule for a specific tool.
+   * All subsequent calls to this tool will be auto-approved for the session.
+   */
+  addSessionAllow(toolName: string): void {
+    this.sessionAllowRules.add(toolName);
+    logger.info(`Session-scoped allow added for tool: ${toolName}`);
+  }
+
+  /** Check if a tool has a session-scoped allow rule. */
+  hasSessionAllow(toolName: string): boolean {
+    return this.sessionAllowRules.has(toolName);
+  }
+
+  /** Clear all session-scoped allow rules. */
+  clearSessionAllows(): void {
+    this.sessionAllowRules.clear();
   }
 
   /**
@@ -137,6 +158,9 @@ export class PermissionManager {
     for (const rule of this.denyRules) {
       if (rule.test(key) || rule.test(toolName)) return 'deny';
     }
+
+    // Session-scoped allow — per-tool auto-approve
+    if (this.sessionAllowRules.has(toolName)) return 'allow';
 
     // Then check ask
     for (const rule of this.askRules) {

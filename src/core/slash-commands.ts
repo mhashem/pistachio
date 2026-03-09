@@ -19,6 +19,7 @@ export const SLASH_COMMANDS: ReadonlyArray<SlashCommand> = [
   { name: '/compact', description: 'Summarise history to free context window' },
   { name: '/export', description: 'Save session to .agent/sessions/' },
   { name: '/help', description: 'Show available commands' },
+  { name: '/init', description: 'Scaffold .agent/ directory for the current project' },
   { name: '/history', description: 'Show conversation history' },
   { name: '/plan', description: 'Toggle plan mode (read-only exploration)' },
   { name: '/plans', description: 'List previous plan files' },
