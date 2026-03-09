@@ -159,6 +159,7 @@ export type HistoryEntry = {
 };
 
 export interface ToolStatusEntry {
+  id?: string;
   name: string;
   args?: any;
   status: 'running' | 'success' | 'error';
@@ -168,6 +169,7 @@ export interface ToolStatusEntry {
   addedLines?: number; // for edit/write tools
   removedLines?: number; // for edit tools
   durationMs?: number; // turn duration for this specific tool call
+  rationale?: string; // extracted reasoning for why the tool was called
 }
 
 /**
@@ -175,8 +177,9 @@ export interface ToolStatusEntry {
  * Wired from cli.ts (tool wrapper) → App.tsx (React state).
  */
 export interface ToolStatusFns {
-  onStart: (name: string, args?: any) => void;
+  onStart: (id: string, name: string, args?: any, rationale?: string) => void;
   onEnd: (
+    id: string,
     name: string,
     success: boolean,
     errorMessage?: string,

@@ -27,7 +27,7 @@ interface UpdateBlockProps {
  *        2  ...
  */
 export const UpdateBlock: React.FC<UpdateBlockProps> = ({ toolStatus }) => {
-  const { name, status, output, errorMessage, addedLines, removedLines, durationMs, args } = toolStatus;
+  const { name, status, output, errorMessage, addedLines, removedLines, durationMs, args, rationale } = toolStatus;
   const filePath = getArgSummary(toolStatus);
 
   const variant: StatusDotVariant =
@@ -61,7 +61,7 @@ export const UpdateBlock: React.FC<UpdateBlockProps> = ({ toolStatus }) => {
   const totalLines = showPreview ? args.content.split('\n').length : 0;
 
   return (
-    <ToolCallBlock toolName={label} args={filePath} variant={variant} durationMs={durationMs}>
+    <ToolCallBlock toolName={label} args={filePath} variant={variant} durationMs={durationMs} rationale={rationale}>
       {/* Summary line */}
       {(summaryText || hasDiffSummary) && (
         <Box>

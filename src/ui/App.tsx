@@ -149,6 +149,8 @@ interface AppState {
   /** File read progress tracking during agent execution. */
   readFileCount: number;
   currentReadFile: string;
+  /** Live checklist content for todo_write/todo_read tools. */
+  todoListContent: string | null;
 }
 
 type Action =
@@ -177,6 +179,7 @@ type Action =
   | { type: 'TOGGLE_PLAN_MODE' }
   | { type: 'SET_TOKENS'; inputTokens: number; outputTokens: number }
   | { type: 'SET_READ_PROGRESS'; count: number; file: string }
+  | { type: 'SET_TODO_LIST'; content: string | null }
   | { type: 'PIPELINE_EVENT'; event: import('../core/orchestration/types.js').PipelineEvent }
   | { type: 'PAUSE_RUN' }
   | { type: 'RESUME_RUN' };
@@ -202,6 +205,7 @@ function reducer(state: AppState, action: Action): AppState {
         lastOutputTokens: undefined,
         readFileCount: 0,
         currentReadFile: '',
+        todoListContent: null,
         sessionStartMs: state.sessionStartMs || Date.now(),
         pipelineStage: null,
         activeAgent: null,
@@ -261,8 +265,20 @@ function reducer(state: AppState, action: Action): AppState {
       };
     case 'SET_SPINNER':
       return { ...state, spinnerText: action.text };
-    case 'TOOL_STATUS':
+    case 'TOOL_STATUS': {
+      const idx = action.entry.id ? state.toolStatuses.findIndex((t) => t.id === action.entry.id) : -1;
+      if (idx !== -1) {
+        const newStatuses = [...state.toolStatuses];
+        const oldEntry = newStatuses[idx];
+        newStatuses[idx] = {
+          ...action.entry,
+          rationale: action.entry.rationale ?? oldEntry.rationale,
+          args: action.entry.args ?? oldEntry.args,
+        };
+        return { ...state, toolStatuses: newStatuses };
+      }
       return { ...state, toolStatuses: [...state.toolStatuses, action.entry] };
+    }
     case 'ADD_THOUGHT':
       return {
         ...state,
@@ -330,6 +346,8 @@ function reducer(state: AppState, action: Action): AppState {
       return { ...state, lastInputTokens: action.inputTokens, lastOutputTokens: action.outputTokens };
     case 'SET_READ_PROGRESS':
       return { ...state, readFileCount: action.count, currentReadFile: action.file };
+    case 'SET_TODO_LIST':
+      return { ...state, todoListContent: action.content };
     case 'PIPELINE_EVENT': {
       const { event } = action;
       let stage = state.pipelineStage;
@@ -371,6 +389,7 @@ const initialState: AppState = {
   sessionStartMs: 0,
   readFileCount: 0,
   currentReadFile: '',
+  todoListContent: null,
   pipelineStage: null,
   activeAgent: null,
 };
@@ -537,26 +556,51 @@ export const App: React.FC<AppProps> = ({
 
   // Track file reads for FileReadProgress
   const readFileCountRef = useRef(0);
+  const toolRationalesRef = useRef(new Map<string, string>());
 
   // Wire toolStatusFns to dispatch + static items
   useEffect(() => {
-    toolStatusFns.onStart = (name: string, args?: any) => {
-      dispatch({ type: 'TOOL_STATUS', entry: { name, args, status: 'running' } });
+    toolStatusFns.onStart = (id: string, name: string, args?: any) => {
+      const reasoning = liveReasoningRef.current;
+      let rationale = undefined;
+      // Extract the last "Summary" from the reasoning buffer
+      const matches = [...reasoning.matchAll(/\*\*Summary\*\*:\s*([^\n]+)/g)];
+      if (matches.length > 0) {
+        rationale = matches[matches.length - 1][1].trim();
+        toolRationalesRef.current.set(id, rationale);
+      }
+
+      dispatch({ type: 'TOOL_STATUS', entry: { id, name, args, status: 'running', rationale } });
       if (name === 'read_file') {
         readFileCountRef.current++;
         dispatch({ type: 'SET_READ_PROGRESS', count: readFileCountRef.current, file: args?.path ?? '' });
       }
     };
-    toolStatusFns.onEnd = (name: string, success: boolean, errorMessage?: string, output?: string, extra?: Record<string, any>) => {
+    toolStatusFns.onEnd = (id: string, name: string, success: boolean, errorMessage?: string, output?: string, extra?: Record<string, any>) => {
+      const rationale = toolRationalesRef.current.get(id);
+      toolRationalesRef.current.delete(id);
+
       const entry: ToolStatusEntry = success
-        ? { name, status: 'success', output, ...extra }
-        : { name, status: 'error', errorMessage };
+        ? { id, name, status: 'success', output, rationale, ...extra }
+        : { id, name, status: 'error', errorMessage, rationale };
+
+      // Update active todo list if this was a todo tool
+      if (success && (name === 'todo_write' || name === 'todo_read') && output) {
+        const parts = output.split('\n\n');
+        if (parts.length > 1) {
+          // The second part is the formatted checklist
+          dispatch({ type: 'SET_TODO_LIST', content: parts.slice(1).join('\n\n') });
+        } else if (name === 'todo_read') {
+          // todo_read might just return the list directly if there's no action prefix
+          dispatch({ type: 'SET_TODO_LIST', content: output });
+        }
+      }
 
       dispatch({ type: 'TOOL_STATUS', entry });
       setStaticItems((prev) => [
         ...prev,
         {
-          id: `tool-${name}-${Date.now()}`,
+          id: `tool-${id}-${Date.now()}`,
           type: 'tool' as const,
           toolStatus: entry,
         },
@@ -1436,6 +1480,31 @@ export const App: React.FC<AppProps> = ({
         </Box>
       )}
 
+      {/* File read progress and streaming checklist should be above the thinking spinner */}
+      {state.phase.type === 'running' && state.streamChunks.length === 0 && state.readFileCount > 0 && (
+        <FileReadProgress
+          fileCount={state.readFileCount}
+          currentFile={state.currentReadFile}
+        />
+      )}
+
+      {state.phase.type === 'running' && state.streamChunks.length === 0 && (
+        <StreamingChecklist items={parseTasks(state.streamChunks)} />
+      )}
+
+      {/* Live Todo list updated in-place */}
+      {state.phase.type === 'running' && state.todoListContent && (
+        <Box flexDirection="column" marginY={1}>
+          {state.todoListContent.split('\n').map((line, i) => (
+            <Box key={i}>
+              <Text dimColor color={line.includes('✔') ? 'green' : 'gray'}>
+                {line}
+              </Text>
+            </Box>
+          ))}
+        </Box>
+      )}
+
       {state.phase.type === 'running' && state.streamChunks.length === 0 && (
         <ProgressStatus
           elapsedMs={Date.now() - state.phase.startTime}
@@ -1452,7 +1521,7 @@ export const App: React.FC<AppProps> = ({
               {state.toolStatuses
                 .filter((t) => t.status === 'running')
                 .map((t, i) => (
-                  <Box key={i} marginLeft={1}>
+                  <Box key={i} marginLeft={1} flexWrap="wrap">
                     <Text color="gray">{theme.icons.treeCorner} </Text>
                     <Text>{t.name}</Text>
                     <Text dimColor color="gray">{`   ${getArgSummary(t)}`}</Text>
@@ -1460,13 +1529,6 @@ export const App: React.FC<AppProps> = ({
                 ))}
             </Box>
           )}
-          {state.readFileCount > 0 && (
-            <FileReadProgress
-              fileCount={state.readFileCount}
-              currentFile={state.currentReadFile}
-            />
-          )}
-          <StreamingChecklist items={parseTasks(state.streamChunks)} />
         </ProgressStatus>
       )}
 

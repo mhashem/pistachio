@@ -88,7 +88,7 @@ export const ProgressStatus: React.FC<ProgressStatusProps> = ({
         </Box>
       )}
 
-      {children && <Box marginTop={1}>{children}</Box>}
+      {children && <Box marginTop={1} flexDirection="column">{children}</Box>}
     </Box>
   );
 };

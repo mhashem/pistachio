@@ -84,7 +84,7 @@ export const HierarchicalTaskGrid: React.FC<HierarchicalTaskGridProps> = ({
 
             {/* Live Tool Activity for this Step */}
             {stepTools.map((ts, j) => (
-              <Box key={j} marginLeft={1}>
+              <Box key={j} marginLeft={1} flexWrap="wrap">
                 <Text color="gray">│  </Text>
                 <Text color="cyan">{theme.icons.inProgress} </Text>
                 <Text bold>{ts.name}</Text>

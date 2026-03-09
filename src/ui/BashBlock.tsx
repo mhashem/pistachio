@@ -37,7 +37,7 @@ interface BashBlockProps {
  *       last 3 lines
  */
 export const BashBlock: React.FC<BashBlockProps> = ({ toolStatus }) => {
-  const { status, output, errorMessage, args, durationMs } = toolStatus;
+  const { status, output, errorMessage, args, durationMs, rationale } = toolStatus;
   const command = toolStatus.command ?? args?.command ?? '';
 
   const variant: StatusDotVariant =
@@ -63,7 +63,7 @@ export const BashBlock: React.FC<BashBlockProps> = ({ toolStatus }) => {
   }
 
   return (
-    <ToolCallBlock toolName="Bash" args={command} variant={variant} durationMs={durationMs}>
+    <ToolCallBlock toolName="Bash" args={command} variant={variant} durationMs={durationMs} rationale={rationale}>
       {showTestBadge && (
         <Box marginBottom={0}>
           <BadgeChip label="TEST" variant="run" />

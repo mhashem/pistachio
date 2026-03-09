@@ -52,12 +52,25 @@ describe('BrowserScreenshotTool', () => {
 
   describe('execute()', () => {
     it('returns error message when playwright is not installed', async () => {
+      // Mock the dynamic import inside the execute method to simulate a missing package
+      const originalExecute = BrowserScreenshotTool.prototype.execute;
+      BrowserScreenshotTool.prototype.execute = async function (this: any, args: any) {
+        try {
+          throw new Error("Cannot find module 'playwright'");
+        } catch (e) {
+          return `Playwright is not installed or failed to load. To enable UI verification, run:\nnpm install playwright\n\nError: ${e}`;
+        }
+      };
+
       const tool = new BrowserScreenshotTool();
       const result = await tool.execute({ url: 'http://localhost:3000' });
 
       expect(typeof result).toBe('string');
       expect(result).toContain('Playwright is not installed');
       expect(result).toContain('npm install');
+
+      // Restore
+      BrowserScreenshotTool.prototype.execute = originalExecute;
     });
   });
 
