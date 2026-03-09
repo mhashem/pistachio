@@ -12,6 +12,9 @@ export type HookEventType =
   | 'SessionEnd' // fires when session terminates
   | 'UserPromptSubmit' // fires before processing user prompt
   | 'PreCompact' // fires before context compaction
+  | 'PostCompact' // fires after context compaction completes
+  | 'PreUndo' // fires before /undo (blocking)
+  | 'PostUndo' // fires after /undo completes
   | 'SubagentStart' // fires when subagent spawns
   | 'SubagentStop' // fires when subagent finishes
   | 'Stop';

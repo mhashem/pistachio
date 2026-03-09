@@ -129,12 +129,12 @@ describe('checkBudget()', () => {
     expect(session.budgetExceeded).toBe(false);
   });
 
-  it('sets budgetExceeded flag when cost exceeds maxSessionCost', () => {
+  it('sets budgetExceeded flag and throws BudgetExceededError when cost exceeds maxSessionCost', () => {
     vi.mocked(config.get).mockReturnValue(1.0); // $1 budget
     // claude-sonnet-4-6 ($3/$15 per 1M)
     // 1M input = $3.00 → should exceed $1.00 budget
     session.recordUsage(1_000_000, 0, 'anthropic', 'claude-sonnet-4-6');
-    session.checkBudget();
+    expect(() => session.checkBudget()).toThrow('Session budget exceeded');
     expect(session.budgetExceeded).toBe(true);
   });
 

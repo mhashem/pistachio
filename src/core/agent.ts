@@ -7,6 +7,9 @@ import { TokenManager } from './token-manager.js';
 import { LLMStream, type StepLimitSummary } from './llm-stream.js';
 import { Message } from '../types/provider.js';
 import type { LLMHooks } from '../hooks/llm-hooks.js';
+import { ContextOverflowError } from './errors.js';
+import { DoomLoopDetector } from './doom-loop-detector.js';
+import type { HookRunner } from '../hooks/hook-runner.js';
 import { session } from './session.js';
 import type { AgentProfile } from './agent-profiles.js';
 import { SessionStore } from './session-store.js';
@@ -60,6 +63,8 @@ export interface AgentOptions {
   sessionId?: string;
   /** Optional cheaper model for compaction (summarization). Auto-selected if omitted. */
   compactionModel?: LanguageModel;
+  /** Optional hook runner for lifecycle events (PostCompact, etc.). */
+  hookRunner?: HookRunner;
 }
 
 export class AgentCoreV2 {
@@ -91,6 +96,10 @@ export class AgentCoreV2 {
   private compactionModel: LanguageModel;
   /** Rolling-window conversation management for incremental compaction. */
   private window: ConversationWindow = new ConversationWindow();
+  /** Cross-turn doom loop detector with escalating interventions. */
+  private doomLoopDetector: DoomLoopDetector = new DoomLoopDetector();
+  /** Optional hook runner for lifecycle events. */
+  private hookRunner?: HookRunner;
   /** The active agent profile. Exposed for UI display. */
   public readonly profile?: AgentProfile;
   /** S45: SQLite session store for persistence. */
@@ -113,6 +122,7 @@ export class AgentCoreV2 {
     this.modelId = (model as any).modelId ?? 'unknown';
     this.providerId = (model as any).provider ?? 'unknown';
     this.compactionModel = options.compactionModel ?? model;
+    this.hookRunner = options.hookRunner;
     this.sharedState = {
       triageResult: {
         complexity: 'moderate',
@@ -175,6 +185,13 @@ export class AgentCoreV2 {
       await this.compact();
     }
 
+    // Doom loop: inject escalation context if needed
+    const doomContext = this.doomLoopDetector.getContextInjection();
+    if (doomContext) {
+      this.messages.push({ role: 'user', content: doomContext });
+      logger.info(`[Turn ${turn}] Doom loop escalation (level ${this.doomLoopDetector.getLevel()})`);
+    }
+
     const pruned = this.pruneForAISDK();
 
     // Phase 6: Inject buffered images as multimodal user message parts
@@ -203,22 +220,48 @@ export class AgentCoreV2 {
       `[Turn ${turn}] Sending ${pruned.length} msgs to LLM (pruned from ${this.messages.length})`,
     );
 
-    const result = await traceAgentTurn(this.profile?.name ?? 'build', turn, () =>
-      LLMStream.generate({
-        model: this.model,
-        system: this.systemPrompt,
-        messages: pruned,
-        tools: this.tools,
-        maxSteps: this.maxSteps,
-        turn,
-        agentRole: this.profile?.name,
-        onReasoning: this.onReasoning,
-        onMaxStepsReached: this.onMaxStepsReached,
-        hooks: this.llmHooks,
-      }),
-    );
+    let result;
+    try {
+      result = await traceAgentTurn(this.profile?.name ?? 'build', turn, () =>
+        LLMStream.generate({
+          model: this.model,
+          system: this.systemPrompt,
+          messages: pruned,
+          tools: this.tools,
+          maxSteps: this.maxSteps,
+          turn,
+          agentRole: this.profile?.name,
+          onReasoning: this.onReasoning,
+          onMaxStepsReached: this.onMaxStepsReached,
+          hooks: this.llmHooks,
+        }),
+      );
+    } catch (error) {
+      if (error instanceof ContextOverflowError) {
+        logger.warn(`[Turn ${turn}] ContextOverflow caught — compacting and retrying`);
+        await this.compact();
+        const retryPruned = this.pruneForAISDK();
+        result = await traceAgentTurn(this.profile?.name ?? 'build', turn, () =>
+          LLMStream.generate({
+            model: this.model,
+            system: this.systemPrompt,
+            messages: retryPruned,
+            tools: this.tools,
+            maxSteps: this.maxSteps,
+            turn,
+            agentRole: this.profile?.name,
+            onReasoning: this.onReasoning,
+            onMaxStepsReached: this.onMaxStepsReached,
+            hooks: this.llmHooks,
+          }),
+        );
+      } else {
+        throw error;
+      }
+    }
 
     this.lastTurnInterrupted = result.interrupted;
+    this.doomLoopDetector.recordTurn(result.interrupted);
 
     // Persist all response messages (assistant + tool results from all steps)
     this.messages.push(...result.responseMessages);
@@ -264,6 +307,13 @@ export class AgentCoreV2 {
       await this.compact();
     }
 
+    // Doom loop: inject escalation context if needed
+    const streamDoomContext = this.doomLoopDetector.getContextInjection();
+    if (streamDoomContext) {
+      this.messages.push({ role: 'user', content: streamDoomContext });
+      logger.info(`[Turn ${turn}] Doom loop escalation (level ${this.doomLoopDetector.getLevel()})`);
+    }
+
     const pruned = this.pruneForAISDK();
     logger.debug(
       `[Turn ${turn}] Sending ${pruned.length} msgs to LLM (pruned from ${this.messages.length})`,
@@ -281,26 +331,41 @@ export class AgentCoreV2 {
       | undefined;
 
     let fullContent = '';
-    for await (const chunk of LLMStream.stream({
+    const makeStreamInput = (msgs: ModelMessage[]) => ({
       model: this.model,
       system: this.systemPrompt,
-      messages: pruned,
+      messages: msgs,
       tools: this.tools,
       maxSteps: this.maxSteps,
       turn,
       agentRole: this.profile?.name,
       onReasoning: this.onReasoning,
       onMaxStepsReached: this.onMaxStepsReached,
-      onComplete: (meta) => {
+      onComplete: (meta: import('./llm-stream.js').StreamMeta) => {
         streamMeta = meta;
         if (meta.inputTokens !== undefined && meta.outputTokens !== undefined) {
           this.onTokens?.(meta.inputTokens, meta.outputTokens);
         }
       },
       hooks: this.llmHooks,
-    })) {
-      fullContent += chunk;
-      yield chunk;
+    });
+    try {
+      for await (const chunk of LLMStream.stream(makeStreamInput(pruned))) {
+        fullContent += chunk;
+        yield chunk;
+      }
+    } catch (error) {
+      if (error instanceof ContextOverflowError) {
+        logger.warn(`[Turn ${turn}] ContextOverflow in stream — compacting and retrying`);
+        await this.compact();
+        const retryPruned = this.pruneForAISDK();
+        for await (const chunk of LLMStream.stream(makeStreamInput(retryPruned))) {
+          fullContent += chunk;
+          yield chunk;
+        }
+      } else {
+        throw error;
+      }
     }
 
     // Persist all response messages (set by onComplete above)
@@ -310,6 +375,7 @@ export class AgentCoreV2 {
       // S45: Persist response messages to SQLite
       this.persistResponseMessages(streamMeta.responseMessages);
       this.lastTurnInterrupted = streamMeta.interrupted;
+      this.doomLoopDetector.recordTurn(streamMeta.interrupted);
     }
 
     const tokensAfter = this.getTokenUsagePct();
@@ -391,18 +457,47 @@ export class AgentCoreV2 {
   }
 
   /**
+   * Returns a detailed breakdown of context window usage.
+   * Useful for the /context command to inspect token allocation.
+   */
+  getContextBreakdown(): {
+    system: number;
+    messages: number;
+    messageCount: number;
+    contextWindow: number;
+    usedPct: number;
+    summary: string;
+  } {
+    const caps = getModelCapabilities(this.modelId, this.providerId);
+    const systemTokens = this.tokenManager.countTokens(this.systemPrompt);
+    const legacyMessages = this.coreToLegacyMessages(this.messages);
+    const messageTokens = this.tokenManager.countMessagesTokens(
+      legacyMessages.map((m) => ({ role: m.role, content: m.content })),
+    );
+    const totalUsed = systemTokens + messageTokens;
+    return {
+      system: systemTokens,
+      messages: messageTokens,
+      messageCount: this.messages.length,
+      contextWindow: caps.contextWindow,
+      usedPct: totalUsed / caps.contextWindow,
+      summary: this.window.getSummary(),
+    };
+  }
+
+  /**
    * Compacts the conversation by asking the LLM to summarise the full history,
    * then replaces all messages with a single user+assistant exchange that
    * carries the summary. Useful when the context window is nearly full.
    *
    * Returns the summary text so the caller can display it.
    */
-  async compact(): Promise<string> {
+  async compact(focus?: string): Promise<string> {
     if (this.messages.length === 0) return '';
 
     const tokensBeforeCompact = this.getTokenUsagePct();
     logger.info(
-      `Compacting conversation history — ${this.messages.length} msgs, ctx: ${(tokensBeforeCompact * 100).toFixed(1)}%`,
+      `Compacting conversation history — ${this.messages.length} msgs, ctx: ${(tokensBeforeCompact * 100).toFixed(1)}%${focus ? `, focus: "${focus}"` : ''}`,
     );
 
     // Use incremental rolling-window summarization
@@ -410,6 +505,7 @@ export class AgentCoreV2 {
       this.messages,
       { recentWindowSize: 10, summaryBudgetTokens: 2000 },
       this.compactionModel,
+      focus,
     );
 
     if (!summary) {
@@ -424,6 +520,13 @@ export class AgentCoreV2 {
     logger.info(
       `Compaction complete — ctx: ${(tokensAfterCompact * 100).toFixed(1)}%. Summary: ${summary.slice(0, 120)}…`,
     );
+
+    // Fire PostCompact hook (fire-and-forget)
+    this.hookRunner?.runHooks('PostCompact').catch((err: unknown) => {
+      const msg = err instanceof Error ? err.message : String(err);
+      logger.warn(`PostCompact hook error: ${msg}`);
+    });
+
     return summary;
   }
 

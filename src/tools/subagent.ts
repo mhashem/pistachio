@@ -43,6 +43,8 @@ export interface SubagentToolOptions {
   orchestratorConfig?: () => OrchestratorConfig | undefined;
   /** Callback for orchestration events (bubbled to UI). */
   onOrchestratorEvent?: (event: import('../core/orchestration/types.js').PipelineEvent) => void;
+  /** Parent project context — passed to subagents for workspace awareness. */
+  parentContext?: ProjectContext;
 }
 
 export class SubagentTool implements Tool {
@@ -90,6 +92,8 @@ export class SubagentTool implements Tool {
   private onOrchestratorEvent?: (
     event: import('../core/orchestration/types.js').PipelineEvent,
   ) => void;
+  /** Parent project context for subagent workspace awareness. */
+  private parentContext?: ProjectContext;
 
   constructor(model: LanguageModel, options: SubagentToolOptions) {
     this.model = model;
@@ -98,6 +102,7 @@ export class SubagentTool implements Tool {
     this.sessionStore = options.sessionStore;
     this.orchestratorConfig = options.orchestratorConfig;
     this.onOrchestratorEvent = options.onOrchestratorEvent;
+    this.parentContext = options.parentContext;
   }
 
   async execute({
@@ -168,7 +173,7 @@ export class SubagentTool implements Tool {
       }
     }
 
-    const subContext: ProjectContext = {};
+    const subContext: ProjectContext = this.parentContext ? { ...this.parentContext } : {};
 
     logger.info(
       `SubagentTool: spawning "${profile.name}" subagent — "${description}" (${Object.keys(subTools).length} tools)`,

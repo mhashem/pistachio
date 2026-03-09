@@ -10,6 +10,7 @@
  */
 
 import { getModelCapabilities } from './model-registry.js';
+import { BudgetExceededError } from './errors.js';
 
 /** Per-million-token price (USD) for input and output tokens. */
 interface ModelPrice {
@@ -100,6 +101,7 @@ export const session = {
         logger.warn(`Session budget exceeded: $${currentCost.toFixed(4)} / $${budget.toFixed(4)}`);
       }
       this.budgetExceeded = true;
+      throw new BudgetExceededError(currentCost, budget);
     }
   },
 

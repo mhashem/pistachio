@@ -112,6 +112,35 @@ const anthropicCacheMiddleware: LanguageModelMiddleware = {
       }
     }
 
+    // Enhanced caching: mark the second-to-last user message with cache_control.
+    // This message is stable across tool-call steps within a turn, so caching it
+    // saves input tokens on multi-step turns.
+    let lastUserIdx = -1;
+    let penultimateUserIdx = -1;
+    for (let i = newPrompt.length - 1; i >= 0; i--) {
+      if ((newPrompt[i] as any).role === 'user') {
+        if (lastUserIdx === -1) {
+          lastUserIdx = i;
+        } else {
+          penultimateUserIdx = i;
+          break;
+        }
+      }
+    }
+    if (penultimateUserIdx >= 0) {
+      const msg = newPrompt[penultimateUserIdx] as any;
+      newPrompt[penultimateUserIdx] = {
+        ...msg,
+        providerOptions: {
+          ...msg.providerOptions,
+          anthropic: {
+            ...(msg.providerOptions?.anthropic ?? {}),
+            cacheControl: { type: 'ephemeral' },
+          },
+        },
+      };
+    }
+
     return { ...params, prompt: newPrompt };
   },
 };

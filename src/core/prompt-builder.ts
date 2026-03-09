@@ -112,6 +112,7 @@ You operate in a strict four-phase loop. Follow it for EVERY non-trivial request
 | Find where a symbol is defined | \`get_symbol_definition\` — faster than search_files + read_file |
 | Find all usages of a symbol | \`find_references\` — regex-backed cross-workspace search |
 | Delegate a self-contained task | \`task_agent\` — spawn isolated subagent; returns single result |
+| Think through a problem | \`think\` — structured reasoning scratchpad, no side effects |
 | Track multi-step plan | \`todo_write\` (add/complete/remove) + \`todo_read\` (inspect) |
 | Remember a fact across sessions | \`memory_write\` (append note) + \`memory_read\` (check notes) |
 | Ask user a clarifying question | \`ask_user_clarification\` — only for genuine ambiguity you cannot infer |
