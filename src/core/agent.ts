@@ -195,12 +195,12 @@ export class AgentCoreV2 {
       await this.compact();
     }
 
-    // Doom loop: inject escalation context if needed
+    // Doom loop: inject escalation context if needed (including fuzzy detection)
     const doomContext = this.doomLoopDetector.getContextInjection();
     if (doomContext) {
       this.messages.push({ role: 'user', content: doomContext });
       logger.info(
-        `[Turn ${turn}] Doom loop escalation (level ${this.doomLoopDetector.getLevel()})`,
+        `[Turn ${turn}] Doom loop escalation (level ${this.doomLoopDetector.getLevel()}, fuzzyScore: ${this.doomLoopDetector.getFuzzyScore().toFixed(1)})`,
       );
     }
 
@@ -288,6 +288,15 @@ export class AgentCoreV2 {
 
     // S45: Persist response messages to SQLite
     this.persistResponseMessages(result.responseMessages);
+
+    // T2-4: Record tool calls for fuzzy loop detection
+    this.recordToolCallsFromResponse(result.responseMessages);
+
+    // T2-2: Microcompaction — prune old tool outputs when context > 50%
+    const postTurnUsage = this.getTokenUsagePct();
+    if (postTurnUsage > 0.5) {
+      this.microcompact();
+    }
 
     const tokensAfter = this.getTokenUsagePct();
     logger.info(
@@ -402,9 +411,18 @@ export class AgentCoreV2 {
       this.lastTurnInterrupted = streamMeta.interrupted;
       this.doomLoopDetector.recordTurn(streamMeta.interrupted);
 
+      // T2-4: Record tool calls for fuzzy loop detection
+      this.recordToolCallsFromResponse(streamMeta.responseMessages);
+
       // C1: Hard UI pause when doom loop reaches L3
       if (this.doomLoopDetector.getLevel() === 3) {
         this.onDoomLoopPause?.();
+      }
+
+      // T2-2: Microcompaction — prune old tool outputs when context > 50%
+      const postStreamUsage = this.getTokenUsagePct();
+      if (postStreamUsage > 0.5) {
+        this.microcompact();
       }
     }
 
@@ -774,6 +792,50 @@ export class AgentCoreV2 {
       this.sessionStore.updateTitle(this.sessionId, title);
     } catch {
       // Non-critical
+    }
+  }
+
+  // ─── T2-2: Microcompaction ─────────────────────────────────────────────
+
+  /**
+   * Prune old tool outputs in-place to delay expensive full compaction.
+   * Converts to legacy format, prunes, and converts back.
+   */
+  private microcompact(): void {
+    const legacy = this.coreToLegacyMessages(this.messages);
+    const pruned = this.tokenManager.pruneToolOutputs(legacy);
+    if (pruned !== legacy) {
+      this.messages = this.legacyToModelMessages(pruned);
+      logger.info('Microcompaction: pruned old tool outputs');
+    }
+  }
+
+  // ─── T2-4: Fuzzy Loop Detection ───────────────────────────────────────
+
+  /**
+   * Extract tool calls from response messages and feed to doom loop detector.
+   */
+  private recordToolCallsFromResponse(responseMessages: ModelMessage[]): void {
+    for (const msg of responseMessages) {
+      if (msg.role !== 'assistant' || !Array.isArray(msg.content)) continue;
+      for (const part of msg.content as any[]) {
+        if (part.type === 'tool-call') {
+          const args = part.args ?? part.input ?? {};
+          this.doomLoopDetector.recordToolCall(
+            part.toolName,
+            typeof args === 'object' ? args : {},
+          );
+        }
+      }
+    }
+
+    // If fuzzy loop detected, escalate to L2 immediately
+    if (this.doomLoopDetector.isFuzzyLoopDetected()) {
+      logger.warn('Fuzzy loop detected — escalating doom loop to L2');
+      // Force consecutive count to trigger L2 strategy change
+      while (this.doomLoopDetector.getLevel() < 2) {
+        this.doomLoopDetector.recordTurn(true);
+      }
     }
   }
 }

@@ -288,4 +288,38 @@ export class SnapshotManager {
     this.currentSnapshot = null;
     this.currentTurnPaths.clear();
   }
+
+  // ─── T2-6: Snapshot Persistence ───────────────────────────────────────
+
+  /**
+   * Persist the undo stack to a SessionStore.
+   */
+  persist(
+    store: import('../core/session-store.js').SessionStore,
+    sessionId: string,
+  ): void {
+    const snapshots = this.undoStack.map(s => ({
+      id: s.id,
+      turnIndex: s.turnIndex,
+      entries: s.entries.map(e => ({ path: e.path, content: e.content })),
+      timestamp: s.timestamp,
+    }));
+    store.persistSnapshots(sessionId, snapshots);
+  }
+
+  /**
+   * Restore the undo stack from a SessionStore.
+   */
+  restore(
+    store: import('../core/session-store.js').SessionStore,
+    sessionId: string,
+  ): void {
+    const restored = store.restoreSnapshots(sessionId);
+    this.undoStack = restored.map(r => ({
+      id: r.id,
+      turnIndex: r.turnIndex,
+      entries: r.entries,
+      timestamp: r.timestamp,
+    }));
+  }
 }

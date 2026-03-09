@@ -50,6 +50,11 @@ export const InputPrompt: React.FC<InputPromptProps> = ({ onSubmit, extraCommand
   const [menuActive, setMenuActive] = useState(false);
   const [menuSelectedIdx, setMenuSelectedIdx] = useState(0);
 
+  // T3-1: Reverse history search (Ctrl+R)
+  const [reverseSearch, setReverseSearch] = useState(false);
+  const [searchQuery, setSearchQuery] = useState('');
+  const [searchMatchIdx, setSearchMatchIdx] = useState(0);
+
   const allCommands = useMemo(
     () => [...SLASH_COMMANDS, ...extraCommands],
     [extraCommands],
@@ -178,8 +183,73 @@ export const InputPrompt: React.FC<InputPromptProps> = ({ onSubmit, extraCommand
       return;
     }
 
+    // T3-1: Reverse search mode handling
+    if (reverseSearch) {
+      if (key.escape) {
+        setReverseSearch(false);
+        setSearchQuery('');
+        return;
+      }
+      if (key.return || input === '\r' || input === '\n') {
+        // Accept the current match
+        setReverseSearch(false);
+        setSearchQuery('');
+        return;
+      }
+      if (key.ctrl && input === 'r') {
+        // Cycle to next match
+        setSearchMatchIdx(prev => prev + 1);
+        const matches = historyRef.current.filter(h =>
+          h.toLowerCase().includes(searchQuery.toLowerCase())
+        );
+        if (matches.length > 0) {
+          const idx = (searchMatchIdx + 1) % matches.length;
+          setSearchMatchIdx(idx);
+          editor.setContent(matches[matches.length - 1 - idx]);
+          updateState();
+        }
+        return;
+      }
+      if (key.backspace || key.delete || input === '\u007f' || input === '\b') {
+        const newQuery = searchQuery.slice(0, -1);
+        setSearchQuery(newQuery);
+        setSearchMatchIdx(0);
+        if (newQuery) {
+          const matches = historyRef.current.filter(h =>
+            h.toLowerCase().includes(newQuery.toLowerCase())
+          );
+          if (matches.length > 0) {
+            editor.setContent(matches[matches.length - 1]);
+            updateState();
+          }
+        }
+        return;
+      }
+      if (input && !key.meta && !key.ctrl) {
+        const newQuery = searchQuery + input;
+        setSearchQuery(newQuery);
+        setSearchMatchIdx(0);
+        const matches = historyRef.current.filter(h =>
+          h.toLowerCase().includes(newQuery.toLowerCase())
+        );
+        if (matches.length > 0) {
+          editor.setContent(matches[matches.length - 1]);
+          updateState();
+        }
+        return;
+      }
+      return;
+    }
+
     // Ctrl shortcuts
     if (key.ctrl) {
+      // T3-1: Ctrl+R enters reverse search mode
+      if (input === 'r') {
+        setReverseSearch(true);
+        setSearchQuery('');
+        setSearchMatchIdx(0);
+        return;
+      }
       if (input === 'a') {
         editor.moveToLineStart();
         updateState();
@@ -257,6 +327,17 @@ export const InputPrompt: React.FC<InputPromptProps> = ({ onSubmit, extraCommand
         );
       })}
 
+      {reverseSearch && (
+        <Text dimColor>
+          {'  reverse-i-search: '}{searchQuery}{'_'}
+          {(() => {
+            const matches = historyRef.current.filter(h =>
+              h.toLowerCase().includes(searchQuery.toLowerCase())
+            );
+            return matches.length > 0 ? ` (${searchMatchIdx + 1}/${matches.length})` : ' (no matches)';
+          })()}
+        </Text>
+      )}
       {menuActive && menuItems.length === 0 && <Text dimColor> No matching commands</Text>}
       {menuActive &&
         menuItems.map((item, i) => {

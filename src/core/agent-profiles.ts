@@ -56,6 +56,11 @@ export interface AgentProfile {
    * Only primary agents (build) should have this.
    */
   canSpawnSubagents: boolean;
+  /**
+   * T3-7: Maximum execution time in milliseconds for this profile.
+   * Defaults to 5 minutes (300_000) if unset.
+   */
+  timeout?: number;
 }
 
 // ---------------------------------------------------------------------------

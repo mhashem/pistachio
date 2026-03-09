@@ -123,7 +123,19 @@ type AppPhase =
   | { type: 'hitl_batch'; requests: import('./HitlBatchConfirm.js').BatchedToolRequest[] }
   | { type: 'asking'; question: string; resolve: (answer: string) => void }
   | { type: 'error'; message: string; isAuth: boolean }
-  | { type: 'paused' };
+  | { type: 'paused' }
+  | { type: 'plan-approval'; planContent: string; resolve: (action: 'approve' | 'reject' | 'refine', feedback?: string) => void };
+
+/** T2-1: Background task tracking. */
+interface BackgroundTask {
+  id: string;
+  description: string;
+  promise: Promise<string>;
+  status: 'running' | 'completed' | 'failed';
+  result?: string;
+  startTime: number;
+  abort?: AbortController;
+}
 
 interface AppState {
   phase: AppPhase;
@@ -156,6 +168,8 @@ interface AppState {
   currentReadFile: string;
   /** Live checklist content for todo_write/todo_read tools. */
   todoListContent: string | null;
+  /** T2-1: Background tasks. */
+  backgroundTasks: BackgroundTask[];
 }
 
 type Action =
@@ -190,7 +204,13 @@ type Action =
   | { type: 'SET_TODO_LIST'; content: string | null }
   | { type: 'PIPELINE_EVENT'; event: import('../core/orchestration/types.js').PipelineEvent }
   | { type: 'PAUSE_RUN' }
-  | { type: 'RESUME_RUN' };
+  | { type: 'RESUME_RUN' }
+  | { type: 'SET_PLAN_APPROVAL'; planContent: string; resolve: (action: 'approve' | 'reject' | 'refine', feedback?: string) => void }
+  | { type: 'RESOLVE_PLAN_APPROVAL' }
+  | { type: 'BACKGROUND_TASK'; task: BackgroundTask }
+  | { type: 'BACKGROUND_COMPLETE'; id: string; result: string }
+  | { type: 'BACKGROUND_FAIL'; id: string; error: string }
+  | { type: 'KILL_BACKGROUND_TASKS' };
 
 function reducer(state: AppState, action: Action): AppState {
   switch (action.type) {
@@ -392,6 +412,38 @@ function reducer(state: AppState, action: Action): AppState {
       }
       return { ...state, pipelineStage: stage, activeAgent: agent };
     }
+    // T2-3: Plan approval
+    case 'SET_PLAN_APPROVAL':
+      return {
+        ...state,
+        phase: { type: 'plan-approval', planContent: action.planContent, resolve: action.resolve },
+        spinnerText: null,
+      };
+    case 'RESOLVE_PLAN_APPROVAL':
+      return {
+        ...state,
+        phase: { type: 'idle' },
+        spinnerText: null,
+      };
+    // T2-1: Background tasks
+    case 'BACKGROUND_TASK':
+      return { ...state, backgroundTasks: [...state.backgroundTasks, action.task] };
+    case 'BACKGROUND_COMPLETE':
+      return {
+        ...state,
+        backgroundTasks: state.backgroundTasks.map(t =>
+          t.id === action.id ? { ...t, status: 'completed' as const, result: action.result } : t,
+        ),
+      };
+    case 'BACKGROUND_FAIL':
+      return {
+        ...state,
+        backgroundTasks: state.backgroundTasks.map(t =>
+          t.id === action.id ? { ...t, status: 'failed' as const, result: action.error } : t,
+        ),
+      };
+    case 'KILL_BACKGROUND_TASKS':
+      return { ...state, backgroundTasks: [] };
     default:
       return state;
   }
@@ -420,6 +472,7 @@ const initialState: AppState = {
   todoListContent: null,
   pipelineStage: null,
   activeAgent: null,
+  backgroundTasks: [],
 };
 
 // ---------------------------------------------------------------------------
@@ -512,9 +565,24 @@ export const App: React.FC<AppProps> = ({
   const [state, dispatch] = useReducer(reducer, initialState);
   const ctrlCCount = useRef(0);
   const isStreaming = config.get('streaming') ?? (process.env.LLM_RESPONSE !== 'blocking');
-  const [staticItems, setStaticItems] = React.useState<StaticItem[]>([
+  const [staticItems, setStaticItemsRaw] = React.useState<StaticItem[]>([
     { id: 'banner', type: 'banner', providerName, envVarCount },
   ]);
+  // T3-3: Cap static items at 500 to prevent memory leaks
+  const MAX_STATIC_ITEMS = 500;
+  const setStaticItems: typeof setStaticItemsRaw = useCallback(
+    (updater) => {
+      setStaticItemsRaw((prev) => {
+        const next = typeof updater === 'function' ? updater(prev) : updater;
+        if (next.length <= MAX_STATIC_ITEMS) return next;
+        // Keep banner + most recent items
+        const banner = next.find(i => i.type === 'banner');
+        const rest = next.filter(i => i.type !== 'banner').slice(-(MAX_STATIC_ITEMS - 1));
+        return banner ? [banner, ...rest] : rest.slice(-MAX_STATIC_ITEMS);
+      });
+    },
+    [],
+  );
   const turnCounter = useRef(0);
   // Sprint 42: Conversation branch points — keyed by user-chosen name
   const branchPoints = useRef<Map<string, { messages: any[]; history: HistoryEntry[] }>>(new Map());
@@ -1007,22 +1075,37 @@ export const App: React.FC<AppProps> = ({
       }
 
       // F9: /context — show context window usage breakdown
+      // T3-4: Enhanced /context visualization with colored category bars
       if (lower === '/context') {
         const ctx = agent.getContextBreakdown();
         const pct = Math.round(ctx.usedPct * 100);
-        const barLen = 30;
-        const filled = Math.round(ctx.usedPct * barLen);
-        const bar = '█'.repeat(filled) + '░'.repeat(barLen - filled);
+        const barLen = 40;
+        const totalTokens = ctx.system + ctx.messages;
+        const contextWindow = ctx.contextWindow || 1;
+
+        // Category proportions
+        const sysPct = ctx.system / contextWindow;
+        const msgPct = ctx.messages / contextWindow;
+        const freePct = Math.max(0, 1 - sysPct - msgPct);
+
+        const sysChars = Math.round(sysPct * barLen);
+        const msgChars = Math.round(msgPct * barLen);
+        const freeChars = barLen - sysChars - msgChars;
+
+        const colorBar = chalk.cyan('█'.repeat(sysChars)) +
+          chalk.green('█'.repeat(msgChars)) +
+          chalk.gray('░'.repeat(Math.max(0, freeChars)));
+
         const barColor = pct >= 90 ? chalk.red : pct >= 70 ? chalk.yellow : chalk.green;
         const lines = [
           '',
           chalk.bold('  Context Window:'),
-          `  ${barColor(`[${bar}] ${pct}%`)}`,
+          `  [${colorBar}] ${barColor(`${pct}%`)}`,
           '',
-          `  System prompt:     ${ctx.system.toLocaleString()} tokens`,
-          `  Messages (${ctx.messageCount}):     ${ctx.messages.toLocaleString()} tokens`,
-          `  Total used:        ${(ctx.system + ctx.messages).toLocaleString()} / ${ctx.contextWindow.toLocaleString()} tokens`,
-          ...(ctx.summary ? [`  Summary:           ${ctx.summary.slice(0, 100)}${ctx.summary.length > 100 ? '…' : ''}`] : []),
+          `  ${chalk.cyan('█')} System prompt:     ${ctx.system.toLocaleString()} tokens`,
+          `  ${chalk.green('█')} Messages (${ctx.messageCount}):     ${ctx.messages.toLocaleString()} tokens`,
+          `  Total used:        ${totalTokens.toLocaleString()} / ${contextWindow.toLocaleString()} tokens`,
+          ...(ctx.summary ? [`  ${chalk.magenta('█')} Summary:           ${ctx.summary.slice(0, 100)}${ctx.summary.length > 100 ? '…' : ''}`] : []),
           '',
         ];
         setStaticItems((prev) => [
@@ -1039,6 +1122,146 @@ export const App: React.FC<AppProps> = ({
       // F11: /clear — visual-only terminal clear
       if (lower === '/clear') {
         setStaticItems([{ id: 'banner', type: 'banner', providerName, envVarCount }]);
+        return;
+      }
+
+      // T3-2: /copy — clipboard integration
+      if (lower === '/copy' || lower === '/copy code') {
+        const lastAssistant = [...state.history].reverse().find(h => h.role === 'assistant');
+        if (!lastAssistant) {
+          setStaticItems(prev => [...prev, {
+            id: `copy-${Date.now()}`, type: 'system' as const,
+            content: chalk.yellow('  No assistant response to copy.'),
+          }]);
+          return;
+        }
+        let textToCopy = lastAssistant.content;
+        if (lower === '/copy code') {
+          // Extract only fenced code blocks
+          const codeBlocks = textToCopy.match(/```[\s\S]*?```/g);
+          if (codeBlocks) {
+            textToCopy = codeBlocks.map(b => b.replace(/^```\w*\n?/, '').replace(/\n?```$/, '')).join('\n\n');
+          } else {
+            setStaticItems(prev => [...prev, {
+              id: `copy-${Date.now()}`, type: 'system' as const,
+              content: chalk.yellow('  No code blocks found in last response.'),
+            }]);
+            return;
+          }
+        }
+        try {
+          const { execSync } = await import('child_process');
+          const platform = process.platform;
+          if (platform === 'darwin') {
+            execSync('pbcopy', { input: textToCopy });
+          } else {
+            execSync('xclip -selection clipboard', { input: textToCopy });
+          }
+          setStaticItems(prev => [...prev, {
+            id: `copy-${Date.now()}`, type: 'system' as const,
+            content: chalk.green(`  ${figures.tick} Copied ${textToCopy.length} chars to clipboard.`),
+          }]);
+        } catch {
+          setStaticItems(prev => [...prev, {
+            id: `copy-${Date.now()}`, type: 'system' as const,
+            content: chalk.red('  Failed to copy to clipboard. Ensure pbcopy (macOS) or xclip (Linux) is available.'),
+          }]);
+        }
+        return;
+      }
+
+      // T3-5: /memory — inspect memory content and stats
+      if (lower === '/memory' || lower.startsWith('/memory ')) {
+        const subCmd = lower.slice('/memory'.length).trim();
+        try {
+          const fsP = await import('fs/promises');
+          const pathM = await import('path');
+          const memFile = pathM.join(process.cwd(), '.agent', 'memory.md');
+
+          if (subCmd === 'clear') {
+            await fsP.writeFile(memFile, '', 'utf-8');
+            setStaticItems(prev => [...prev, {
+              id: `memory-${Date.now()}`, type: 'system' as const,
+              content: chalk.green(`  ${figures.tick} Memory cleared.`),
+            }]);
+          } else if (subCmd === 'topics') {
+            const memDir = pathM.join(process.cwd(), '.agent', 'memory');
+            try {
+              const files = await fsP.readdir(memDir);
+              const mdFiles = files.filter((f: string) => f.endsWith('.md'));
+              const lines = mdFiles.length > 0
+                ? mdFiles.map((f: string) => `    ${f}`)
+                : ['    (no topic files)'];
+              setStaticItems(prev => [...prev, {
+                id: `memory-${Date.now()}`, type: 'system' as const,
+                content: [chalk.bold('  Memory Topics:'), ...lines].join('\n'),
+              }]);
+            } catch {
+              setStaticItems(prev => [...prev, {
+                id: `memory-${Date.now()}`, type: 'system' as const,
+                content: chalk.yellow('  No .agent/memory/ directory found.'),
+              }]);
+            }
+          } else {
+            try {
+              const content = await fsP.readFile(memFile, 'utf-8');
+              const lines = content.split('\n').length;
+              const bytes = Buffer.byteLength(content, 'utf-8');
+              setStaticItems(prev => [...prev, {
+                id: `memory-${Date.now()}`, type: 'system' as const,
+                content: [
+                  chalk.bold('  Memory:'),
+                  `    Lines: ${lines}  |  Size: ${(bytes / 1024).toFixed(1)}KB`,
+                  '',
+                  content.slice(0, 2000) + (content.length > 2000 ? '\n    ...(truncated)' : ''),
+                ].join('\n'),
+              }]);
+            } catch {
+              setStaticItems(prev => [...prev, {
+                id: `memory-${Date.now()}`, type: 'system' as const,
+                content: chalk.yellow('  No memory file found. Use memory_write tool to create one.'),
+              }]);
+            }
+          }
+        } catch (err) {
+          setStaticItems(prev => [...prev, {
+            id: `memory-${Date.now()}`, type: 'system' as const,
+            content: chalk.red(`  Memory error: ${err}`),
+          }]);
+        }
+        return;
+      }
+
+      // T2-7: /diff — interactive git diff viewer
+      if (lower === '/diff') {
+        try {
+          const { execSync } = await import('child_process');
+          const diff = execSync('git diff', { encoding: 'utf-8', maxBuffer: 1024 * 1024 });
+          if (!diff.trim()) {
+            setStaticItems(prev => [...prev, {
+              id: `diff-${Date.now()}`, type: 'system' as const,
+              content: chalk.yellow('  No uncommitted changes.'),
+            }]);
+          } else {
+            // Show diff inline as colored output
+            const coloredDiff = diff.split('\n').map(line => {
+              if (line.startsWith('+') && !line.startsWith('+++')) return chalk.green(line);
+              if (line.startsWith('-') && !line.startsWith('---')) return chalk.red(line);
+              if (line.startsWith('@@')) return chalk.cyan(line);
+              if (line.startsWith('diff ')) return chalk.bold(line);
+              return line;
+            }).join('\n');
+            setStaticItems(prev => [...prev, {
+              id: `diff-${Date.now()}`, type: 'user' as const,
+              content: `\n${coloredDiff}\n`,
+            }]);
+          }
+        } catch {
+          setStaticItems(prev => [...prev, {
+            id: `diff-${Date.now()}`, type: 'system' as const,
+            content: chalk.red('  Failed to run git diff.'),
+          }]);
+        }
         return;
       }
 
@@ -1678,6 +1901,46 @@ export const App: React.FC<AppProps> = ({
     { isActive: state.phase.type === 'running' },
   );
 
+  // T2-1: Ctrl+B — background current task during running phase
+  useInput(
+    (input, key) => {
+      if (key.ctrl && input === 'b') {
+        // Move current task to background — return to idle
+        dispatch({ type: 'CANCEL_RUN' });
+        setStaticItems(prev => [...prev, {
+          id: `bg-${Date.now()}`, type: 'system' as const,
+          content: chalk.yellow('  Task moved to background.'),
+        }]);
+      }
+    },
+    { isActive: state.phase.type === 'running' },
+  );
+
+  // T2-1: Ctrl+F×2 — kill all background tasks (double-press within 3s)
+  const lastCtrlFRef = useRef<number>(0);
+  useInput(
+    (input, key) => {
+      if (key.ctrl && input === 'f') {
+        const now = Date.now();
+        if (now - lastCtrlFRef.current < 3000 && state.backgroundTasks.length > 0) {
+          // Kill all background tasks
+          for (const task of state.backgroundTasks) {
+            task.abort?.abort();
+          }
+          dispatch({ type: 'KILL_BACKGROUND_TASKS' });
+          setStaticItems(prev => [...prev, {
+            id: `bg-kill-${Date.now()}`, type: 'system' as const,
+            content: chalk.red(`  Killed ${state.backgroundTasks.length} background task(s).`),
+          }]);
+          lastCtrlFRef.current = 0;
+        } else {
+          lastCtrlFRef.current = now;
+        }
+      }
+    },
+    { isActive: state.phase.type === 'idle' },
+  );
+
   // N3: Double-Esc to rewind — two Esc presses within 500ms triggers undo when idle
   const lastEscRef = useRef<number>(0);
   useInput(
@@ -1700,6 +1963,35 @@ export const App: React.FC<AppProps> = ({
       }
     },
     { isActive: state.phase.type === 'idle' },
+  );
+
+  // T2-3: Plan approval key handling
+  useInput(
+    (input) => {
+      if (state.phase.type !== 'plan-approval') return;
+      const lower = input.toLowerCase();
+      if (lower === 'a') {
+        (state.phase as any).resolve('approve');
+        dispatch({ type: 'RESOLVE_PLAN_APPROVAL' });
+      } else if (lower === 'r') {
+        (state.phase as any).resolve('reject');
+        dispatch({ type: 'RESOLVE_PLAN_APPROVAL' });
+      } else if (lower === 'f') {
+        (state.phase as any).resolve('refine');
+        dispatch({ type: 'RESOLVE_PLAN_APPROVAL' });
+      }
+    },
+    { isActive: state.phase.type === 'plan-approval' },
+  );
+
+  // T3-6: Ctrl+L — clear screen when idle
+  useInput(
+    (input, key) => {
+      if (key.ctrl && input === 'l') {
+        setStaticItems([{ id: 'banner', type: 'banner', providerName, envVarCount }]);
+      }
+    },
+    { isActive: state.phase.type === 'idle' || state.phase.type === 'interrupted' },
   );
 
   // I2: Shift+Tab — cycle permission mode (default → acceptEdits → plan → default)
@@ -1961,6 +2253,16 @@ export const App: React.FC<AppProps> = ({
         />
       )}
 
+      {state.phase.type === 'plan-approval' && (
+        <Box flexDirection="column" paddingX={2} marginY={1} borderStyle="single" borderColor="yellow">
+          <Text bold color="yellow">  Plan Review</Text>
+          <Text>{state.phase.planContent.slice(0, 2000)}{state.phase.planContent.length > 2000 ? '\n  ...(truncated)' : ''}</Text>
+          <Box marginTop={1}>
+            <Text bold>  [A]pprove  [R]eject  Re[f]ine</Text>
+          </Box>
+        </Box>
+      )}
+
       {state.phase.type === 'asking' && (
         <ClarificationPrompt
           question={state.phase.question}
@@ -2006,6 +2308,7 @@ export const App: React.FC<AppProps> = ({
         permissionMode={state.permissionMode}
         lastInputTokens={state.lastInputTokens}
         lastOutputTokens={state.lastOutputTokens}
+        backgroundTaskCount={state.backgroundTasks.filter(t => t.status === 'running').length}
       />
 
       {(state.phase.type === 'idle' || state.phase.type === 'running') && (

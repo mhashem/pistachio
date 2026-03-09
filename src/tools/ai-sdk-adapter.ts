@@ -11,6 +11,7 @@ import {
 import { type AgentProfile, isToolAllowed } from '../core/agent-profiles.js';
 import { applyEdits } from '../core/file-utils.js';
 import * as fs from 'fs/promises';
+import * as path from 'path';
 import { config } from '../core/config.js';
 
 /**
@@ -124,6 +125,19 @@ export function adaptTool(
       if (!activeProfile && planModeRef?.current && !t.isSafe) {
         spinnerFns?.start('Thinking...');
         return `Error: "${t.name}" is blocked in plan mode. Only read-only tools are allowed. Exit plan mode first with /plan.`;
+      }
+
+      // T3-10: In plan mode, restrict write_file/edit_file to .agent/plans/ prefix only
+      if (planModeRef?.current && (t.name === 'write_file' || t.name === 'edit_file')) {
+        const filePath = args.path || args.file_path || '';
+        if (filePath) {
+          const resolved = path.resolve(filePath);
+          const plansDir = path.resolve(process.cwd(), '.agent', 'plans');
+          if (!resolved.startsWith(plansDir)) {
+            spinnerFns?.start('Thinking...');
+            return `Error: In plan mode, "${t.name}" is restricted to .agent/plans/ directory. Path "${filePath}" is not allowed.`;
+          }
+        }
       }
 
       // 2. HITL check for unsafe tools

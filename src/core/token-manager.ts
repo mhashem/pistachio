@@ -164,6 +164,50 @@ export class TokenManager {
     return kept;
   }
 
+  /**
+   * T2-2: Microcompaction — selectively prune older tool outputs.
+   *
+   * Scans tool-result messages backwards, protecting the most recent
+   * `protectRecentTokens` tokens of tool output. Older tool outputs are
+   * replaced with a short placeholder: "[Pruned: {toolName} — {N} tokens]".
+   *
+   * User and assistant messages are never touched.
+   * This is lighter-weight than full compaction and delays expensive summarization.
+   */
+  pruneToolOutputs(messages: Message[], protectRecentTokens = 40_000): Message[] {
+    // Backward scan: accumulate tool output tokens from newest
+    let recentToolTokens = 0;
+    const pruneIndices = new Set<number>();
+
+    for (let i = messages.length - 1; i >= 0; i--) {
+      const msg = messages[i];
+      if (msg.role !== 'tool') continue;
+
+      const tokens = this.countTokens(msg.content ?? '');
+      if (recentToolTokens < protectRecentTokens) {
+        recentToolTokens += tokens;
+      } else {
+        // This tool output is old enough to prune
+        if (tokens > 200) {
+          // Only prune large outputs (small ones aren't worth it)
+          pruneIndices.add(i);
+        }
+      }
+    }
+
+    if (pruneIndices.size === 0) return messages;
+
+    return messages.map((msg, i) => {
+      if (!pruneIndices.has(i)) return msg;
+      const tokens = this.countTokens(msg.content ?? '');
+      const toolName = msg.name ?? 'tool';
+      return {
+        ...msg,
+        content: `[Pruned: ${toolName} — ${tokens} tokens]`,
+      };
+    });
+  }
+
   pruneMessages(messages: Message[], maxTokens: number): Message[] {
     const systemMessage = messages.find((m) => m.role === 'system');
     const nonSystem = messages.filter((m) => m.role !== 'system');

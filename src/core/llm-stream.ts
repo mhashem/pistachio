@@ -134,19 +134,36 @@ export interface StreamInput extends CallInput {
 
 const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
 
-// Module-level circuit breaker singleton — shared across all LLM calls
-const circuitBreaker = new CircuitBreaker(
-  (config as any).get?.('circuitBreaker') ?? undefined,
-);
+// T3-8: Per-provider circuit breaker map (replaces singleton)
+const circuitBreakers = new Map<string, CircuitBreaker>();
+const cbConfig = (config as any).get?.('circuitBreaker') ?? undefined;
 
-/** Get the circuit breaker instance (for testing/status). */
-export function getCircuitBreaker(): CircuitBreaker {
-  return circuitBreaker;
+/** Get or create a circuit breaker for a specific provider. */
+function getOrCreateBreaker(providerId: string): CircuitBreaker {
+  let cb = circuitBreakers.get(providerId);
+  if (!cb) {
+    cb = new CircuitBreaker(cbConfig);
+    circuitBreakers.set(providerId, cb);
+  }
+  return cb;
 }
 
-/** Reset the circuit breaker state (for testing). */
-export function resetCircuitBreaker(): void {
-  circuitBreaker.reset();
+/** Get a circuit breaker instance. If no providerId, returns first or creates default. */
+export function getCircuitBreaker(providerId?: string): CircuitBreaker {
+  if (providerId) return getOrCreateBreaker(providerId);
+  // Backward compat: return first breaker or create a default
+  const first = circuitBreakers.values().next();
+  if (!first.done) return first.value;
+  return getOrCreateBreaker('default');
+}
+
+/** Reset circuit breaker state. If no providerId, resets all. */
+export function resetCircuitBreaker(providerId?: string): void {
+  if (providerId) {
+    circuitBreakers.get(providerId)?.reset();
+  } else {
+    for (const cb of circuitBreakers.values()) cb.reset();
+  }
 }
 
 /**
@@ -177,14 +194,15 @@ export async function withRetry<T>(
   providerId?: string,
   maxRetries = 3,
 ): Promise<T> {
+  const breaker = getOrCreateBreaker(providerId ?? 'default');
   let lastError: any;
   for (let attempt = 0; attempt < maxRetries; attempt++) {
     try {
       // Circuit breaker gate — throws CircuitOpenError if open
-      circuitBreaker.canProceed();
+      breaker.canProceed();
 
       const result = await fn();
-      circuitBreaker.recordSuccess();
+      breaker.recordSuccess();
       return result;
     } catch (error: any) {
       const classified = categorizeError(error, providerId);
@@ -192,7 +210,7 @@ export async function withRetry<T>(
       if (!classified.retryable) {
         // Record failure for circuit breaker (unless it's the circuit itself)
         if (classified.category !== 'circuit-open') {
-          circuitBreaker.recordFailure();
+          breaker.recordFailure();
         }
         // Log details for non-retryable errors
         logger.error(
@@ -208,7 +226,7 @@ export async function withRetry<T>(
       }
 
       // Record retryable failure for circuit breaker
-      circuitBreaker.recordFailure();
+      breaker.recordFailure();
       lastError = error;
       // Rate limits get longer backoff
       const baseDelay = classified.category === 'rate-limit' ? 2000 : 1000;

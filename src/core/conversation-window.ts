@@ -125,13 +125,19 @@ export class ConversationWindow {
 
     const focusInstruction = focus ? ` Pay special attention to content related to: ${focus}.` : '';
 
+    // T3-9: Structured compaction prompt with categorized sections
     const result = await generateText({
       model,
       system:
         'You are a conversation summariser. Produce a concise but complete summary ' +
-        'preserving: all key decisions, code changes and file paths, important context, ' +
-        'and outstanding tasks. Format as structured bullet points. ' +
-        `Keep the summary under ${cfg.summaryBudgetTokens} tokens.${focusInstruction}`,
+        'organized into the following sections. Omit any section that has no content.\n\n' +
+        '## Goal\nWhat the user is trying to accomplish.\n\n' +
+        '## Key Decisions\nArchitectural choices, technology selections, approach decisions.\n\n' +
+        '## Code Changes\nFiles modified/created, what was changed and why.\n\n' +
+        '## File Paths\nImportant file paths referenced in the conversation.\n\n' +
+        '## Outstanding Tasks\nWork remaining, TODOs, unresolved issues.\n\n' +
+        '## Error Resolutions\nErrors encountered and how they were resolved.\n\n' +
+        `Keep the summary under ${cfg.summaryBudgetTokens} tokens. Use bullet points within sections.${focusInstruction}`,
       messages: [{ role: 'user', content: inputText }],
     });
 

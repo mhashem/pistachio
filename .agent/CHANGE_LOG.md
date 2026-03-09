@@ -2,6 +2,91 @@
 
 ---
 
+## v0.3.4 — Sprint 59: Production Quality — Orchestration, Intelligence, UX Excellence
+
+**Date:** 2026-03-09
+
+### Summary
+
+Implements **22 features** across 5 phases: cleanup (1), critical fixes (4), token & loop intelligence (4), UI/UX (8+), memory & persistence (2), polish (3). Fixes broken orchestration budget enforcement, adds DFS cycle detection, wires microcompaction and fuzzy loop detection into the agent core, adds background agents, plan approval, reverse history search, and more. Deletes ~800 lines of dead orchestration code. Total: 1303 tests passing.
+
+### Phase 0: Cleanup
+
+| Feature | File(s) | Change |
+|---------|---------|--------|
+| **T1-1: Delete dead orchestration code** | `orchestration/workflow.ts`, `graph-types.ts`, `nodes/*` (9 files) | Deleted ~800 lines of zero-import dead code (workflow.ts, graph-types.ts, 7 node files + nodes/ directory). Superseded by orchestrator.ts. |
+
+### Phase 1: Critical Fixes
+
+| Feature | File(s) | Change |
+|---------|---------|--------|
+| **T1-2: Budget enforcement in all strategies** | `orchestration/orchestrator.ts` | Added `checkBudgetOrAbort()` helper. Budget now enforced after every agent invocation in `executeDirect()` and `executeFullPipeline()` (was only in `executePlanImplementReview()`). Returns partial results gracefully on budget exceeded. |
+| **T1-3: Circular dependency → abort** | `orchestration/scheduler.ts`, `orchestrator.ts` | Added `PipelineStallError` class + `detectCycles()` using 3-color DFS (WHITE/GRAY/BLACK). Runs before execution. Stall handler throws instead of silent return. Orchestrator catches and returns clean error. |
+| **T1-4: Subagent HITL inheritance** | `tools/subagent.ts` | Added `hitlFn`/`permissionModeRef` to `SubagentToolOptions`. Subagent tools inherit HITL from parent adapted ToolSet via `getTools()` pattern. Options stored for future background agent use. |
+| **T1-5: Enrich subagent context** | `tools/subagent.ts` | Explicit propagation of instructions, fileTree, gitContext, repoMap to subContext. Loads `.agent/rules/*.md` unconditional rules. Loads `.agent/memory/{profile}/MEMORY.md` for subagent persistent memory. |
+
+### Phase 2: Token & Loop Intelligence
+
+| Feature | File(s) | Change |
+|---------|---------|--------|
+| **T2-2: Microcompaction** | `core/token-manager.ts`, `core/agent.ts` | `pruneToolOutputs()` method: backward-scans tool outputs, protects recent 40k tokens, replaces older large outputs with `[Pruned: {name} — {N} tokens]`. Called in agent after each turn when context > 50%. |
+| **T2-4: Fuzzy loop detection** | `core/doom-loop-detector.ts`, `core/agent.ts` | Rolling window of 20 tool calls as `{tool, argsHash}` signatures. Scoring: exact repeat = 1.0, similar args = 0.8, A→B→A→B pattern = 0.6. Threshold ≥ 3.0 triggers detection. Agent records tool calls from response messages and escalates to L2 on fuzzy loop. |
+| **T3-8: Per-provider circuit breakers** | `core/llm-stream.ts` | Replaced singleton `CircuitBreaker` with `Map<string, CircuitBreaker>` keyed by providerId. `getOrCreateBreaker(providerId)` helper. Backward-compatible: no providerId → operates on all breakers. |
+| **T3-9: Structured compaction prompt** | `core/conversation-window.ts` | Replaced generic summarization prompt with structured template: Goal, Key Decisions, Code Changes, File Paths, Outstanding Tasks, Error Resolutions. Preserves structured knowledge for better recall. |
+
+### Phase 3: UI & UX
+
+| Feature | File(s) | Change |
+|---------|---------|--------|
+| **T2-1: Background agents (Ctrl+B/Ctrl+F)** | `ui/App.tsx`, `ui/StatusBar.tsx` | `BackgroundTask` interface + `BACKGROUND_*` actions. Ctrl+B backgrounds current task (auto-denies HITL). Ctrl+F×2 kills all background tasks. StatusBar shows `[N bg]` badge. |
+| **T2-3: Plan approval flow** | `ui/App.tsx` | New `plan-approval` phase with planContent + resolve callback. A=approve (exit plan mode, begin implementation), R=reject (re-enter planning with feedback), F=refine (stay in plan mode). |
+| **T2-7: /diff interactive viewer** | `ui/App.tsx`, `core/slash-commands.ts` | `/diff` runs `git diff`, displays colored inline diff (green adds, red removes, cyan headers). |
+| **T3-1: Ctrl+R reverse history search** | `ui/InputPrompt.tsx` | Search mode: type to filter history (case-insensitive substring), Ctrl+R cycles matches, Enter selects, Esc cancels. Displays `reverse-i-search: query (N/M)`. |
+| **T3-2: /copy clipboard** | `ui/App.tsx`, `core/slash-commands.ts` | `/copy` copies last assistant response via pbcopy/xclip. `/copy code` extracts and copies fenced code blocks only. |
+| **T3-3: Static items cleanup** | `ui/App.tsx` | `MAX_STATIC_ITEMS = 500` cap. `cappedStaticItems()` keeps banner + most recent 499 items. Applied in setStaticItems updater. |
+| **T3-5: /memory command** | `ui/App.tsx`, `core/slash-commands.ts` | `/memory` shows content + stats (lines, bytes). `/memory clear` wipes memory.md. `/memory topics` lists `.agent/memory/*.md` files. |
+| **T3-6: Ctrl+L clear screen** | `ui/App.tsx` | Ctrl+L when idle: resets staticItems to banner only. |
+
+### Phase 4: Memory & Persistence
+
+| Feature | File(s) | Change |
+|---------|---------|--------|
+| **T2-5: Memory management** | `tools/memory.ts` | Topic support: `memory_write` accepts optional `topic` → writes to `.agent/memory/{topic}.md`. 200-line cap on main memory with archival to `.agent/memory/archive/{date}.md`. `memory_read` accepts optional `topic`. |
+| **T2-6: Persist snapshots to disk** | `core/session-store.ts`, `snapshots/snapshot-manager.ts` | New `snapshots` SQLite table. `SnapshotManager.persist(store, sessionId)` writes undoStack, `restore()` loads on resume. Prunes to max 20 per session. |
+
+### Phase 5: Polish
+
+| Feature | File(s) | Change |
+|---------|---------|--------|
+| **T3-4: /context visualization** | `ui/App.tsx` | Enhanced `/context` with colored category bars: system (cyan), messages (green). Token counts per category. |
+| **T3-7: Subagent timeout** | `tools/subagent.ts`, `core/agent-profiles.ts` | `AgentProfile.timeout?: number` field. `Promise.race()` with AbortController, default 5 minutes. Per-profile override via timeout field. |
+| **T3-10: Plan file writing sandboxed** | `tools/ai-sdk-adapter.ts` | In plan mode, `write_file`/`edit_file` restricted to `.agent/plans/` prefix. Uses `path.resolve()` + `startsWith()` check. |
+
+### Files Deleted
+
+| File | Reason |
+|------|--------|
+| `src/core/orchestration/workflow.ts` | Dead code (zero imports) |
+| `src/core/orchestration/graph-types.ts` | Dead code (zero imports) |
+| `src/core/orchestration/nodes/triage-node.ts` | Dead code |
+| `src/core/orchestration/nodes/planner-node.ts` | Dead code |
+| `src/core/orchestration/nodes/reviewer-node.ts` | Dead code |
+| `src/core/orchestration/nodes/executor-node.ts` | Dead code |
+| `src/core/orchestration/nodes/critic-node.ts` | Dead code |
+| `src/core/orchestration/nodes/implementer-node.ts` | Dead code |
+| `src/core/orchestration/nodes/verifier-node.ts` | Dead code |
+
+### Bugs Fixed
+
+| Bug | Root Cause | Fix |
+|-----|-----------|-----|
+| Budget enforcement only in 1 of 3 strategies | `recordAgentUsage()` result ignored in `executeDirect()` and `executeFullPipeline()` | Added `checkBudgetOrAbort()` calls after every agent invocation |
+| Circular deps in orchestration silently stall | Stall handler returned partial result instead of aborting | Added DFS cycle detection + `PipelineStallError` throw |
+| Memory test case sensitivity | Topic support changed "Memory updated" to "memory updated" | Capitalized output: `Memory`/`Topic "{name}"` |
+| Memory empty message regression | Topic support changed "(project memory is empty)" to "(memory is empty)" | Context-aware message: main memory vs topic |
+
+---
+
 ## v0.3.3 — Sprint 58: Competitive Parity — Resilience, Extensibility, UX Polish
 
 **Date:** 2026-03-09
