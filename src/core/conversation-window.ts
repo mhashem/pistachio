@@ -123,9 +123,7 @@ export class ConversationWindow {
       `ConversationWindow: summarizing ${oldGroupCount} groups (${oldMessages.length} msgs), keeping ${cfg.recentWindowSize} recent groups`,
     );
 
-    const focusInstruction = focus
-      ? ` Pay special attention to content related to: ${focus}.`
-      : '';
+    const focusInstruction = focus ? ` Pay special attention to content related to: ${focus}.` : '';
 
     const result = await generateText({
       model,
