@@ -19,6 +19,7 @@ export type ErrorCategory =
   | 'refusal'
   | 'parse-error'
   | 'budget-exceeded'
+  | 'circuit-open'
   | 'unknown';
 
 export interface CategorizedError {
@@ -64,6 +65,17 @@ export class BudgetExceededError extends Error {
  * back to generic HTTP status code analysis.
  */
 export function categorizeError(error: unknown, providerId?: string): CategorizedError {
+  // Circuit breaker errors are non-retryable — the caller should wait
+  if (error && (error as any).name === 'CircuitOpenError') {
+    return {
+      category: 'circuit-open',
+      retryable: false,
+      message: (error as Error).message,
+      originalError: error,
+      suggestion: 'Circuit breaker is open due to repeated failures. Wait for cooldown.',
+    };
+  }
+
   if (error instanceof ContextOverflowError) {
     return {
       category: 'context-overflow',

@@ -84,6 +84,34 @@ export const isTestCommand = (cmd: string): boolean => {
 };
 
 // ---------------------------------------------------------------------------
+// N1: Subagent visual colors
+// ---------------------------------------------------------------------------
+
+/** Color mapping for subagent profile names. */
+const SUBAGENT_COLORS: Record<string, string> = {
+  explore: 'cyan',
+  general: 'magenta',
+  plan: 'yellow',
+  build: 'green',
+  review: 'blue',
+};
+
+/**
+ * Parse subagent prefix from tool output and return profile name + clean output.
+ * Returns null if no subagent prefix found.
+ */
+export const parseSubagentPrefix = (output: string): { profile: string; color: string; content: string } | null => {
+  const match = output.match(/^\[subagent:(\w+)\]\s*/);
+  if (!match) return null;
+  const profile = match[1];
+  return {
+    profile,
+    color: SUBAGENT_COLORS[profile] ?? 'white',
+    content: output.slice(match[0].length),
+  };
+};
+
+// ---------------------------------------------------------------------------
 // StreamingChecklist task parsing
 // ---------------------------------------------------------------------------
 

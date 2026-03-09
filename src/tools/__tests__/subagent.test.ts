@@ -77,7 +77,7 @@ describe('SubagentTool', () => {
       description: 'read some files',
       prompt: 'Read all files in src/',
     });
-    expect(result).toBe('Subagent result text.');
+    expect(result).toBe('[subagent:general] Subagent result text.');
   });
 
   it('passes prompt directly to subAgent.chat', async () => {

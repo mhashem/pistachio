@@ -2,6 +2,65 @@
 
 ---
 
+## v0.3.3 — Sprint 58: Competitive Parity — Resilience, Extensibility, UX Polish
+
+**Date:** 2026-03-09
+
+### Summary
+
+Implements **15 features** (N5 deferred) across critical (5), important (6), and nice-to-have (4) tiers. Deep competitive analysis against Claude Code, Gemini CLI, and OpenCode drove the feature list. Creates 4 new source files, 4 new test files, modifies 17 existing files. Total: 1303 tests passing.
+
+### Critical Features
+
+| Feature | File(s) | Change |
+|---------|---------|--------|
+| **C1: L3 doom loop → UI pause** | `src/core/agent.ts`, `src/ui/App.tsx` | When DoomLoopDetector reaches L3 (4+ consecutive interrupted turns), the agent is hard-paused via `onDoomLoopPause` callback → `PAUSE_RUN` dispatch. Red warning displayed. Prevents token waste. |
+| **C2: Circuit breaker for LLM calls** | `src/core/circuit-breaker.ts` (NEW), `src/core/llm-stream.ts`, `src/core/errors.ts`, `src/core/config.ts` | Three-state circuit breaker (closed→open→half-open) integrated into `withRetry()`. Opens after 5 consecutive failures, 60s cooldown, 2 successes to close. `CircuitOpenError` is non-retryable. Configurable via `config.circuitBreaker`. |
+| **C3: Re-inject instructions after compaction** | `src/core/agent.ts` | After `compact()` replaces message history, system prompt is rebuilt from stored `context` + `skills` + `profile`. Ensures instruction hierarchy survives `/compact`. |
+| **C4: HTTP + Prompt hook handler types** | `src/hooks/types.ts`, `src/hooks/hook-runner.ts` | `HookHttpCommand` sends POST/GET with JSON payload to URLs. `HookPromptCommand` uses cheapest available LLM to evaluate safety. Both support `async`, `timeout`, `updatedInput`. New `HookCommandUnion` type. |
+| **C5: Auto-memory enhancement** | `src/core/prompt-builder.ts`, `src/core/config.ts` | Expanded Memory System section in system prompt with proactive save directives (categories: BUILD, PATTERN, FIX, PREF, ENV). Gated by `config.autoMemory.enabled` (default: true). |
+
+### Important Features
+
+| Feature | File(s) | Change |
+|---------|---------|--------|
+| **I1: Declarative agent definitions** | `src/core/agent-loader.ts` (NEW), `src/cli.ts` | `.agent/agents/*.md` files with YAML frontmatter (name, description, tools, maxSteps, etc.) are loaded at startup and registered in AgentRegistry. Body becomes `systemPromptExtension`. |
+| **I2: Permission mode cycling** | `src/ui/App.tsx`, `src/ui/StatusBar.tsx` | Shift+Tab cycles `default → acceptEdits → plan`. `acceptEdits` auto-approves file-modifying tools (write_file, edit_file, etc.), still HITL for shell. `permissionMode` state + `CYCLE_PERMISSION_MODE` action. |
+| **I3: Status line enhancement** | `src/ui/StatusBar.tsx` | Permission mode badge (green "AUTO-EDIT" / yellow "PLAN"). Token counts display: `Xk↓ Yk↑` (input/output from last turn). |
+| **I4: Lazy tool schema loading** | `src/tools/tool-filter.ts` (NEW), `src/core/agent.ts` | Tools categorized into 10 groups. In plan mode, only read/search/memory/agent/web/git/code-intel/plan schemas are sent to LLM, reducing token overhead. |
+| **I5: Rollback wiring in orchestration** | `src/core/orchestration/types.ts`, `src/core/orchestration/scheduler.ts`, `src/cli.ts` | `snapshotManager` added to OrchestratorConfig. Before each step: `capture()` files. On failure with `rollbackOnFailure`: `undo()`. Passed from cli.ts. |
+| **I6: Modular rules** | `src/core/context-manager.ts` | `.agent/rules/*.md` files loaded with YAML frontmatter `paths` field. Unconditional rules always injected. Path-scoped rules filtered via `getActiveRules(activePaths)`. Shared `parseFrontmatter()` utility. |
+
+### Nice-to-Have Features
+
+| Feature | File(s) | Change |
+|---------|---------|--------|
+| **N1: Subagent visual colors** | `src/tools/subagent.ts`, `src/ui/toolHelpers.ts` | Results prefixed with `[subagent:profileName]`. `parseSubagentPrefix()` extracts profile + color (explore=cyan, general=magenta, plan=yellow, build=green). |
+| **N2: Configurable edit similarity** | `src/core/file-utils.ts`, `src/core/config.ts` | `config.editSimilarityThreshold` (default 0.85) replaces hardcoded threshold in fuzzy edit matching. |
+| **N3: Double-Esc to rewind** | `src/ui/App.tsx` | Two Esc presses within 500ms when idle triggers `snapshotManager.undo()`. Yellow "Esc×2" confirmation displayed. |
+| **N4: Subagent persistent memory** | `src/tools/subagent.ts` | Before constructing subagent: reads `.agent/memory/{profile}/MEMORY.md` and injects into `subContext.memory`. |
+| **N5: Background subagent support** | — | Deferred to Sprint 59. |
+
+### New Files
+
+| File | Purpose |
+|------|---------|
+| `src/core/circuit-breaker.ts` | Circuit breaker state machine (closed/open/half-open) |
+| `src/core/agent-loader.ts` | Declarative agent definition loader (.agent/agents/*.md) |
+| `src/tools/tool-filter.ts` | Tool schema categorization and filtering |
+| `src/core/__tests__/circuit-breaker.test.ts` | 10 tests for circuit breaker |
+| `src/core/__tests__/agent-loader.test.ts` | 5 tests for agent loader |
+| `src/core/__tests__/context-manager-rules.test.ts` | 8 tests for modular rules |
+| `src/hooks/__tests__/hook-types.test.ts` | 5 tests for hook type system |
+
+### Tests
+
+- **Before:** 1275 tests passing
+- **After:** 1303 tests passing (+28 new tests)
+- All existing tests remain green
+
+---
+
 ## v0.3.2 — Sprint 57: Gap Closure (C1-C4, I1, I5, I6, N7-N9)
 
 **Date:** 2026-03-09

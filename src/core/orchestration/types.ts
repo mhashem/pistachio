@@ -164,6 +164,8 @@ export interface OrchestratorConfig {
   maxPipelineCost?: number;
   /** S6: Whether to rollback filesystem changes on step failure. */
   rollbackOnFailure?: boolean;
+  /** I5: Snapshot manager for atomic rollback on step failure. */
+  snapshotManager?: import('../../snapshots/snapshot-manager.js').SnapshotManager;
 }
 
 // ── Observability ─────────────────────────────────────────────────────────────

@@ -24,6 +24,12 @@ interface StatusBarProps {
   planPhaseName?: string;
   /** Whether auto-approve is enabled (accept all edits). */
   autoApprove?: boolean;
+  /** I3: Permission mode name for status display. */
+  permissionMode?: 'default' | 'acceptEdits' | 'plan';
+  /** I3: Input token count from last completed turn. */
+  lastInputTokens?: number;
+  /** I3: Output token count from last completed turn. */
+  lastOutputTokens?: number;
 }
 
 /**
@@ -42,6 +48,9 @@ export const StatusBar: React.FC<StatusBarProps> = ({
   planPhase,
   planPhaseName,
   autoApprove,
+  permissionMode,
+  lastInputTokens,
+  lastOutputTokens,
 }) => {
   const { columns } = useTerminalSize();
   const isNarrow = columns < 80;
@@ -80,8 +89,14 @@ export const StatusBar: React.FC<StatusBarProps> = ({
       </Box>
 
       <Box gap={2}>
+        {permissionMode === 'acceptEdits' && (
+          <Text color="green" bold>AUTO-EDIT</Text>
+        )}
         <Box gap={0.5}>
           <Text color={ctxColor} dimColor={!ctxColor}>{`${pct}% ctx`}</Text>
+          {lastInputTokens !== undefined && lastOutputTokens !== undefined && !isVeryNarrow && (
+            <Text dimColor>{`${(lastInputTokens / 1000).toFixed(1)}k↓ ${(lastOutputTokens / 1000).toFixed(1)}k↑`}</Text>
+          )}
           {sessionCost && !isVeryNarrow && <Text color="green">{sessionCost}</Text>}
         </Box>
         {!isNarrow && <Text dimColor color="gray">{hints}</Text>}
