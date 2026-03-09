@@ -1,5 +1,6 @@
 import * as fs from 'fs/promises';
 import * as path from 'path';
+import { config } from './config.js';
 
 /**
  * Normalizes content for fuzzy matching (strips indentation and trailing whitespace).
@@ -157,7 +158,8 @@ export function applyEdits(
         }
       }
 
-      if (bestSimilarity >= 0.85 && bestStart >= 0) {
+      const threshold = config.get('editSimilarityThreshold') ?? 0.85;
+      if (bestSimilarity >= threshold && bestStart >= 0) {
         const matchedIndent = detectIndentation(lines[bestStart]);
         const reindented = reindent(new_string, matchedIndent);
         lines.splice(bestStart, oldLinesCount, reindented);

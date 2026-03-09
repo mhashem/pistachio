@@ -12,6 +12,7 @@
  * Circular dependency solution: cli.ts passes a lazy `() => ToolSet` getter.
  * The getter is called only at execute() time, after the full ToolSet is built.
  */
+import * as path from 'path';
 import type { LanguageModel, ToolSet } from 'ai';
 import type { Tool } from '../types/tools.js';
 import { AgentCoreV2 } from '../core/agent.js';
@@ -180,6 +181,22 @@ export class SubagentTool implements Tool {
 
     const subContext: ProjectContext = this.parentContext ? { ...this.parentContext } : {};
 
+    // N4: Load subagent persistent memory from .agent/memory/{profile}/MEMORY.md
+    if (this.repoRoot) {
+      try {
+        const memPath = path.join(this.repoRoot, '.agent', 'memory', profileName, 'MEMORY.md');
+        const { readFileSync } = await import('fs');
+        const memContent = readFileSync(memPath, 'utf-8');
+        if (memContent.trim()) {
+          subContext.memory = subContext.memory
+            ? `${subContext.memory}\n\n## Subagent Memory (${profileName})\n${memContent.trim()}`
+            : `## Subagent Memory (${profileName})\n${memContent.trim()}`;
+        }
+      } catch {
+        // No subagent memory file — that's fine
+      }
+    }
+
     // Worktree isolation for general subagents
     let worktreeManager: import('../core/worktree.js').WorktreeManager | undefined;
     let worktreeDir: string | undefined;
@@ -253,7 +270,8 @@ export class SubagentTool implements Tool {
         }
       }
 
-      return result;
+      // N1: Prefix result with agent profile for visual coloring in UI
+      return `[subagent:${profile.name}] ${result}`;
     } catch (error: unknown) {
       const errorMsg = error instanceof Error ? error.message : String(error);
       logger.error(`SubagentTool: "${profile.name}" subagent "${description}" failed: ${errorMsg}`);

@@ -10,6 +10,16 @@ import { logger } from './logger.js';
 
 const execAsync = promisify(exec);
 
+/** A modular rule loaded from .agent/rules/*.md */
+export interface ModularRule {
+  /** Filename without extension */
+  name: string;
+  /** Optional path globs — if set, only injected when these paths are active */
+  paths?: string[];
+  /** The rule content (markdown body) */
+  content: string;
+}
+
 export class ContextManager {
   private projectContext: ProjectContext = {};
   private skills: Skill[] = [];
@@ -19,6 +29,8 @@ export class ContextManager {
   private semanticIndex: SemanticIndex | null = null;
   /** Tracks file mtimes at last scan — used by diffWorkspaceFiles(). */
   private fileMtimes = new Map<string, number>();
+  /** I6: Modular rules loaded from .agent/rules/*.md */
+  private modularRules: ModularRule[] = [];
 
   /**
    * S7/P3.15: Load a shallow repo map (depth 1) initially.
@@ -105,6 +117,15 @@ export class ContextManager {
         : hierarchyInstructions;
     }
 
+    // I6: Load modular rules from .agent/rules/*.md
+    await this.loadModularRules(workspaceRoot);
+    const unconditionalRules = this.getActiveRules();
+    if (unconditionalRules) {
+      this.projectContext.instructions = this.projectContext.instructions
+        ? `${this.projectContext.instructions}\n\n${unconditionalRules}`
+        : unconditionalRules;
+    }
+
     // Generate file tree after loading other context
     const { tree, files } = await this.getFileTreeAndList(workspaceRoot);
     this.projectContext.fileTree = tree;
@@ -185,6 +206,71 @@ export class ContextManager {
         // Skip
       }
     }
+  }
+
+  /** I6: Load modular rules from .agent/rules/*.md with optional YAML frontmatter. */
+  async loadModularRules(workspaceRoot: string): Promise<void> {
+    const rulesDir = path.join(workspaceRoot, '.agent', 'rules');
+    try {
+      const entries = await fs.readdir(rulesDir);
+      for (const entry of entries) {
+        if (!entry.endsWith('.md')) continue;
+        try {
+          const content = await fs.readFile(path.join(rulesDir, entry), 'utf-8');
+          const { frontmatter, body } = parseFrontmatter(content);
+          const rule: ModularRule = {
+            name: entry.replace(/\.md$/, ''),
+            content: body.trim(),
+          };
+          if (frontmatter.paths && Array.isArray(frontmatter.paths)) {
+            rule.paths = frontmatter.paths;
+          }
+          if (rule.content) {
+            this.modularRules.push(rule);
+          }
+        } catch (err: unknown) {
+          const msg = err instanceof Error ? err.message : String(err);
+          logger.warn(`Failed to load rule ${entry}: ${msg}`);
+        }
+      }
+      if (this.modularRules.length > 0) {
+        logger.info(`Loaded ${this.modularRules.length} modular rules from .agent/rules/`);
+      }
+    } catch {
+      // No rules directory — that's fine
+    }
+  }
+
+  /**
+   * I6: Get active rules for the given paths.
+   * Rules without paths are always included. Rules with paths are included
+   * only when activePaths match any of the rule's path globs.
+   */
+  getActiveRules(activePaths?: string[]): string {
+    const active: string[] = [];
+    for (const rule of this.modularRules) {
+      if (!rule.paths) {
+        active.push(`### Rule: ${rule.name}\n${rule.content}`);
+      } else if (activePaths) {
+        const matches = activePaths.some(ap =>
+          rule.paths!.some(glob => {
+            // Simple glob matching: * matches any segment, ** matches any depth
+            const regex = new RegExp(
+              '^' + glob.replace(/\*\*/g, '.*').replace(/\*/g, '[^/]*') + '$',
+            );
+            return regex.test(ap);
+          }),
+        );
+        if (matches) {
+          active.push(`### Rule: ${rule.name}\n${rule.content}`);
+        }
+      }
+    }
+    return active.length > 0 ? `## Modular Rules\n\n${active.join('\n\n')}` : '';
+  }
+
+  getModularRules(): ModularRule[] {
+    return this.modularRules;
   }
 
   private async getFileTreeAndList(dir: string): Promise<{ tree: string; files: string[] }> {
@@ -409,6 +495,11 @@ export class ContextManager {
     return context;
   }
 
+  /** Exposed for agent-loader reuse. */
+  static parseFrontmatter(content: string): { frontmatter: Record<string, any>; body: string } {
+    return parseFrontmatter(content);
+  }
+
   private async parseSkillsMd(filePath: string): Promise<Skill[]> {
     const content = await fs.readFile(filePath, 'utf-8');
     const skills: Skill[] = [];
@@ -459,4 +550,47 @@ export class ContextManager {
 
     return skills;
   }
+}
+
+/**
+ * Simple YAML frontmatter parser (regex-based, no dependency).
+ * Supports flat key-value pairs and string arrays (bracket syntax).
+ * Exported for reuse by agent-loader.
+ */
+export function parseFrontmatter(content: string): { frontmatter: Record<string, any>; body: string } {
+  const match = content.match(/^---\s*\n([\s\S]*?)\n---\s*\n?([\s\S]*)$/);
+  if (!match) return { frontmatter: {}, body: content };
+
+  const raw = match[1];
+  const body = match[2];
+  const frontmatter: Record<string, any> = {};
+
+  for (const line of raw.split('\n')) {
+    const kv = line.match(/^(\w+)\s*:\s*(.+)$/);
+    if (!kv) continue;
+    const key = kv[1];
+    let value: any = kv[2].trim();
+
+    // Array syntax: [item1, item2]
+    if (value.startsWith('[') && value.endsWith(']')) {
+      value = value
+        .slice(1, -1)
+        .split(',')
+        .map((s: string) => s.trim().replace(/^["']|["']$/g, ''))
+        .filter(Boolean);
+    } else if (value === 'true') {
+      value = true;
+    } else if (value === 'false') {
+      value = false;
+    } else if (/^\d+$/.test(value)) {
+      value = parseInt(value, 10);
+    } else {
+      // Strip surrounding quotes
+      value = value.replace(/^["']|["']$/g, '');
+    }
+
+    frontmatter[key] = value;
+  }
+
+  return { frontmatter, body };
 }

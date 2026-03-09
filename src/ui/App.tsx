@@ -141,6 +141,8 @@ interface AppState {
   sessionCostStr: string;
   /** Sprint 35: Plan mode — read-only exploration */
   planMode: boolean;
+  /** I2: Permission mode — cycles default → acceptEdits → plan → default */
+  permissionMode: 'default' | 'acceptEdits' | 'plan';
   /** S46: Orchestration state tracking */
   pipelineStage: string | null;
   activeAgent: string | null;
@@ -182,6 +184,7 @@ type Action =
   | { type: 'TOGGLE_TASK_TRACKER' }
   | { type: 'SET_AUTO_APPROVE' }
   | { type: 'TOGGLE_PLAN_MODE' }
+  | { type: 'CYCLE_PERMISSION_MODE' }
   | { type: 'SET_TOKENS'; inputTokens: number; outputTokens: number }
   | { type: 'SET_READ_PROGRESS'; count: number; file: string }
   | { type: 'SET_TODO_LIST'; content: string | null }
@@ -359,7 +362,13 @@ function reducer(state: AppState, action: Action): AppState {
     case 'SET_AUTO_APPROVE':
       return { ...state, autoApprove: true };
     case 'TOGGLE_PLAN_MODE':
-      return { ...state, planMode: !state.planMode };
+      return { ...state, planMode: !state.planMode, permissionMode: !state.planMode ? 'plan' : 'default' };
+    case 'CYCLE_PERMISSION_MODE': {
+      const next = state.permissionMode === 'default' ? 'acceptEdits'
+                 : state.permissionMode === 'acceptEdits' ? 'plan'
+                 : 'default';
+      return { ...state, permissionMode: next, planMode: next === 'plan' };
+    }
     case 'SET_TOKENS':
       return { ...state, lastInputTokens: action.inputTokens, lastOutputTokens: action.outputTokens };
     case 'SET_READ_PROGRESS':
@@ -402,6 +411,7 @@ const initialState: AppState = {
   wasInterrupted: false,
   sessionCostStr: '',
   planMode: false,
+  permissionMode: 'default',
   lastInputTokens: undefined,
   lastOutputTokens: undefined,
   sessionStartMs: 0,
@@ -523,7 +533,7 @@ export const App: React.FC<AppProps> = ({
   useEffect(() => {
     autoApproveRef.current = state.autoApprove;
   }, [state.autoApprove]);
-  // Sprint 42: Sync plan mode state to mutable ref for tool-level enforcement
+  // Sprint 42: Sync plan mode + permission mode state to mutable refs for tool-level enforcement
   useEffect(() => {
     if (planModeRef) planModeRef.current = state.planMode;
     // S44: Swap agent profile when plan mode toggles
@@ -534,6 +544,12 @@ export const App: React.FC<AppProps> = ({
       });
     }
   }, [state.planMode, planModeRef, profileRef]);
+
+  // I2: Sync acceptEdits permission mode to HITL handler
+  const acceptEditsRef = useRef(false);
+  useEffect(() => {
+    acceptEditsRef.current = state.permissionMode === 'acceptEdits';
+  }, [state.permissionMode]);
 
   // Start with onboarding if needed
   useEffect(() => {
@@ -596,10 +612,15 @@ export const App: React.FC<AppProps> = ({
     }
   }, []);
 
-  // Wire hitlFns to dispatch — check autoApprove ref for session-level bypass
+  // Wire hitlFns to dispatch — check autoApprove ref + acceptEdits for auto-bypass
+  const EDIT_TOOLS = new Set(['write_file', 'edit_file', 'multi_edit', 'delete_file', 'move_file', 'create_directory', 'patch_file']);
   useEffect(() => {
     hitlFns.request = (toolName: string, message?: string, diffPreview?: string) => {
       if (autoApproveRef.current) return Promise.resolve({ confirmed: true });
+      // I2: acceptEdits mode auto-approves file-modifying tools
+      if (acceptEditsRef.current && EDIT_TOOLS.has(toolName)) {
+        return Promise.resolve({ confirmed: true });
+      }
       return new Promise((resolve) => {
         hitlBatchBuffer.current.push({ toolName, message, diffPreview, resolve });
         if (!hitlBatchTimer.current) {
@@ -693,6 +714,18 @@ export const App: React.FC<AppProps> = ({
       dispatch({ type: 'PIPELINE_EVENT', event });
     };
   }, [agent]);
+
+  // C1: Wire onDoomLoopPause — hard UI pause when doom loop L3 detected
+  useEffect(() => {
+    agent.onDoomLoopPause = () => {
+      pauseFns?.pause();
+      dispatch({ type: 'PAUSE_RUN' });
+      setStaticItems(prev => [...prev, {
+        id: `doom-${Date.now()}`, type: 'system' as const,
+        content: chalk.red.bold('  Doom loop detected (L3) — agent paused. Resume or type guidance.'),
+      }]);
+    };
+  }, [agent, pauseFns]);
 
   // Wire onMaxStepsReached — deterministic step summary + synthetic context injection.
   // When the agent hits the step limit or a loop is detected, render a structured
@@ -1645,6 +1678,40 @@ export const App: React.FC<AppProps> = ({
     { isActive: state.phase.type === 'running' },
   );
 
+  // N3: Double-Esc to rewind — two Esc presses within 500ms triggers undo when idle
+  const lastEscRef = useRef<number>(0);
+  useInput(
+    (_input, key) => {
+      if (key.escape) {
+        const now = Date.now();
+        if (now - lastEscRef.current < 500 && snapshotManager) {
+          snapshotManager.undo().then(result => {
+            if (result) {
+              setStaticItems(prev => [...prev, {
+                id: `esc-undo-${Date.now()}`, type: 'system' as const,
+                content: chalk.yellow('  Esc×2 — Undid last file changes.'),
+              }]);
+            }
+          });
+          lastEscRef.current = 0; // Reset
+        } else {
+          lastEscRef.current = now;
+        }
+      }
+    },
+    { isActive: state.phase.type === 'idle' },
+  );
+
+  // I2: Shift+Tab — cycle permission mode (default → acceptEdits → plan → default)
+  useInput(
+    (_input, key) => {
+      if (key.tab && key.shift) {
+        dispatch({ type: 'CYCLE_PERMISSION_MODE' });
+      }
+    },
+    { isActive: state.phase.type === 'idle' || state.phase.type === 'interrupted' },
+  );
+
   // Ctrl+C handling
   useInput(
     (input, key) => {
@@ -1936,6 +2003,9 @@ export const App: React.FC<AppProps> = ({
             : undefined
         }
         autoApprove={state.autoApprove}
+        permissionMode={state.permissionMode}
+        lastInputTokens={state.lastInputTokens}
+        lastOutputTokens={state.lastOutputTokens}
       />
 
       {(state.phase.type === 'idle' || state.phase.type === 'running') && (

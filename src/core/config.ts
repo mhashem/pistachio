@@ -86,6 +86,17 @@ interface ConfigSchema {
     serviceName: string;
     headers: Record<string, string>;
   };
+  /** Circuit breaker configuration for LLM calls. */
+  circuitBreaker: {
+    failureThreshold: number;
+    cooldownMs: number;
+  };
+  /** Auto-memory proactive save directives. */
+  autoMemory: {
+    enabled: boolean;
+  };
+  /** Similarity threshold for fuzzy edit matching (0-1). Default: 0.85. */
+  editSimilarityThreshold: number;
   /** Custom base URL for the Vertex AI endpoint (e.g. enterprise proxy). */
   geminiBaseURL?: string;
   /** Google Cloud Project ID for Vertex AI. */
@@ -232,6 +243,25 @@ const schema: any = {
       serviceName: { type: 'string', default: 'pistachio' },
       headers: { type: 'object', default: {} },
     },
+  },
+  circuitBreaker: {
+    type: 'object',
+    default: { failureThreshold: 5, cooldownMs: 60000 },
+    properties: {
+      failureThreshold: { type: 'number', default: 5 },
+      cooldownMs: { type: 'number', default: 60000 },
+    },
+  },
+  autoMemory: {
+    type: 'object',
+    default: { enabled: true },
+    properties: {
+      enabled: { type: 'boolean', default: true },
+    },
+  },
+  editSimilarityThreshold: {
+    type: 'number',
+    default: 0.85,
   },
   geminiBaseURL: {
     type: 'string',

@@ -60,6 +60,7 @@ import { config } from './core/config.js';
 import { validateConfig } from './core/config-validator.js';
 import { AgentRegistry } from './core/agent-registry.js';
 import { BUILD_PROFILE, PLAN_PROFILE, type AgentProfile } from './core/agent-profiles.js';
+import { loadAgentDefinitions } from './core/agent-loader.js';
 import {
   REVIEWER_PROFILE,
   PLANNER_DEFINITION,
@@ -570,6 +571,7 @@ const startChat = async (options: ChatOptions) => {
           llmHooks,
           sessionStore,
           parentSessionId: sessionId,
+          snapshotManager,
         }),
         onOrchestratorEvent: (event) => {
           if (rootAgentRef.current?.onPipelineEvent) {
@@ -705,6 +707,13 @@ const startChat = async (options: ChatOptions) => {
     agentRegistry.registerDefinition(REVIEWER_DEFINITION);
     agentRegistry.registerDefinition(IMPLEMENTER_DEFINITION);
     agentRegistry.registerDefinition(VERIFIER_DEFINITION);
+
+    // I1: Load declarative agent definitions from .agent/agents/*.md
+    const agentDefsDir = path.join(process.cwd(), '.agent', 'agents');
+    const customAgentDefs = await loadAgentDefinitions(agentDefsDir);
+    for (const def of customAgentDefs) {
+      agentRegistry.register(def.profile);
+    }
 
     // profileRef and planSessionRef declared earlier (before coreTools construction)
 

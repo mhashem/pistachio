@@ -1,5 +1,6 @@
 import { ProjectContext, Skill } from '../types/agent.js';
 import type { AgentProfile } from './agent-profiles.js';
+import { config } from './config.js';
 
 export class PromptBuilder {
   buildSystemPrompt(context: ProjectContext, skills: Skill[], profile?: AgentProfile): string {
@@ -117,6 +118,19 @@ You operate in a strict four-phase loop. Follow it for EVERY non-trivial request
 | Remember a fact across sessions | \`memory_write\` (append note) + \`memory_read\` (check notes) |
 | Ask user a clarifying question | \`ask_user_clarification\` — only for genuine ambiguity you cannot infer |
 
+### Memory System
+You have persistent memory via \`memory_write\` and \`memory_read\`.
+${config.get('autoMemory')?.enabled !== false ? `
+**Save proactively when you discover:**
+- Build/test/lint commands unique to this project
+- Architecture patterns or conventions
+- Error resolutions that required investigation
+- User preferences or workflow patterns
+- Environment variables or configuration details
+
+**Format:** Prefix with category: [BUILD], [PATTERN], [FIX], [PREF], [ENV]
+**Before ending:** Save any non-obvious discoveries for future sessions.
+` : ''}
 **Rules:**
 - Always \`search_files\` or \`list_directory\` before \`read_file\` on an unknown path.
 - For files > 300 lines: use \`read_file_window\` to read only the relevant section.

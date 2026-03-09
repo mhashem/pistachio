@@ -17,6 +17,7 @@ import { getModelCapabilities, selectCompactionModel } from './model-registry.js
 import { ConversationWindow } from './conversation-window.js';
 import { traceAgentTurn } from './telemetry/spans.js';
 import { supportsVision } from './vision.js';
+import { filterToolSchemas } from '../tools/tool-filter.js';
 
 /** Phase 6: Image data from browser_screenshot tool, buffered for next LLM call. */
 export interface BufferedImage {
@@ -76,6 +77,8 @@ export class AgentCoreV2 {
    * Receives a deterministic summary of all tool calls made during the turn.
    */
   public onMaxStepsReached?: (summary: StepLimitSummary) => void;
+  /** Fires when doom loop detector reaches L3 (4+ consecutive interrupted turns). */
+  public onDoomLoopPause?: () => void;
   /** Fires after stream completes with final token counts. */
   public onTokens?: (inputTokens: number, outputTokens: number) => void;
   /** Fires for orchestration/pipeline events (S46+). */
@@ -100,6 +103,9 @@ export class AgentCoreV2 {
   private doomLoopDetector: DoomLoopDetector = new DoomLoopDetector();
   /** Optional hook runner for lifecycle events. */
   private hookRunner?: HookRunner;
+  /** C3: Stored for post-compaction system prompt rebuild. */
+  private context: ProjectContext;
+  private skills: Skill[];
   /** The active agent profile. Exposed for UI display. */
   public readonly profile?: AgentProfile;
   /** S45: SQLite session store for persistence. */
@@ -136,6 +142,10 @@ export class AgentCoreV2 {
       reasoningTraces: new Map(),
       userTask: '',
     };
+
+    // C3: Store context and skills for post-compaction system prompt refresh
+    this.context = context;
+    this.skills = skills;
 
     // Profile maxSteps < explicit option < default
     this.maxSteps = options.maxSteps ?? options.profile?.maxSteps ?? DEFAULT_MAX_STEPS;
@@ -222,6 +232,9 @@ export class AgentCoreV2 {
       `[Turn ${turn}] Sending ${pruned.length} msgs to LLM (pruned from ${this.messages.length})`,
     );
 
+    // I4: Filter tool schemas based on agent profile context
+    const activeTools = filterToolSchemas(this.tools, { planMode: this.profile?.name === 'plan' });
+
     let result;
     try {
       result = await traceAgentTurn(this.profile?.name ?? 'build', turn, () =>
@@ -229,7 +242,7 @@ export class AgentCoreV2 {
           model: this.model,
           system: this.systemPrompt,
           messages: pruned,
-          tools: this.tools,
+          tools: activeTools,
           maxSteps: this.maxSteps,
           turn,
           agentRole: this.profile?.name,
@@ -248,7 +261,7 @@ export class AgentCoreV2 {
             model: this.model,
             system: this.systemPrompt,
             messages: retryPruned,
-            tools: this.tools,
+            tools: activeTools,
             maxSteps: this.maxSteps,
             turn,
             agentRole: this.profile?.name,
@@ -264,6 +277,11 @@ export class AgentCoreV2 {
 
     this.lastTurnInterrupted = result.interrupted;
     this.doomLoopDetector.recordTurn(result.interrupted);
+
+    // C1: Hard UI pause when doom loop reaches L3
+    if (this.doomLoopDetector.getLevel() === 3) {
+      this.onDoomLoopPause?.();
+    }
 
     // Persist all response messages (assistant + tool results from all steps)
     this.messages.push(...result.responseMessages);
@@ -334,12 +352,15 @@ export class AgentCoreV2 {
         }
       | undefined;
 
+    // I4: Filter tool schemas based on agent profile context
+    const streamActiveTools = filterToolSchemas(this.tools, { planMode: this.profile?.name === 'plan' });
+
     let fullContent = '';
     const makeStreamInput = (msgs: ModelMessage[]) => ({
       model: this.model,
       system: this.systemPrompt,
       messages: msgs,
-      tools: this.tools,
+      tools: streamActiveTools,
       maxSteps: this.maxSteps,
       turn,
       agentRole: this.profile?.name,
@@ -380,6 +401,11 @@ export class AgentCoreV2 {
       this.persistResponseMessages(streamMeta.responseMessages);
       this.lastTurnInterrupted = streamMeta.interrupted;
       this.doomLoopDetector.recordTurn(streamMeta.interrupted);
+
+      // C1: Hard UI pause when doom loop reaches L3
+      if (this.doomLoopDetector.getLevel() === 3) {
+        this.onDoomLoopPause?.();
+      }
     }
 
     const tokensAfter = this.getTokenUsagePct();
@@ -519,6 +545,11 @@ export class AgentCoreV2 {
 
     // Replace full history with window-managed messages (summary + recent)
     this.messages = this.window.toMessages(this.messages);
+
+    // C3: Re-build system prompt to ensure instructions survive compaction
+    const refreshBuilder = new PromptBuilder();
+    this.systemPrompt = refreshBuilder.buildSystemPrompt(this.context, this.skills, this.profile);
+    logger.info('Post-compaction: system prompt refreshed');
 
     const tokensAfterCompact = this.getTokenUsagePct();
     logger.info(

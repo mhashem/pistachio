@@ -221,6 +221,14 @@ export class PipelineScheduler {
         this.emitStateUpdate();
 
         try {
+          // I5: Capture snapshot before step execution for potential rollback
+          if (this.config.snapshotManager && this.config.rollbackOnFailure) {
+            for (const file of step.files) {
+              await this.config.snapshotManager.capture(file);
+            }
+            logger.info(`[SCHEDULER] Snapshot captured for step ${step.order} files: ${step.files.join(', ')}`);
+          }
+
           // IMPLEMENT
           const implSummary = await runImplementer(step);
 
@@ -243,9 +251,23 @@ export class PipelineScheduler {
           if (success) {
             this.completed.add(step.order);
           } else {
+            // I5: Rollback on failure if configured
+            if (this.config.snapshotManager && this.config.rollbackOnFailure) {
+              this.config.snapshotManager.undo();
+              logger.info(`[SCHEDULER] Rolled back step ${step.order} after verification failure`);
+            }
             this.failed.add(step.order);
           }
         } catch (error: unknown) {
+          // I5: Rollback on error if configured
+          if (this.config.snapshotManager && this.config.rollbackOnFailure) {
+            try {
+              this.config.snapshotManager.undo();
+              logger.info(`[SCHEDULER] Rolled back step ${step.order} after error`);
+            } catch {
+              // Rollback failed — log but continue
+            }
+          }
           const msg = error instanceof Error ? error.message : String(error);
           this.state.stepResults.set(step.order, {
             step,

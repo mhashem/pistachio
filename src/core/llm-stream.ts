@@ -36,6 +36,8 @@ import { getModelCapabilities } from './model-registry.js';
 import { ContextOverflowError, categorizeError } from './errors.js';
 import { TokenManager } from './token-manager.js';
 import { traceLLMCall } from './telemetry/spans.js';
+import { CircuitBreaker } from './circuit-breaker.js';
+import { config } from './config.js';
 
 // ── Types ─────────────────────────────────────────────────────────────────────
 
@@ -132,6 +134,21 @@ export interface StreamInput extends CallInput {
 
 const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
 
+// Module-level circuit breaker singleton — shared across all LLM calls
+const circuitBreaker = new CircuitBreaker(
+  (config as any).get?.('circuitBreaker') ?? undefined,
+);
+
+/** Get the circuit breaker instance (for testing/status). */
+export function getCircuitBreaker(): CircuitBreaker {
+  return circuitBreaker;
+}
+
+/** Reset the circuit breaker state (for testing). */
+export function resetCircuitBreaker(): void {
+  circuitBreaker.reset();
+}
+
 /**
  * Returns true for transient API errors that are safe to retry.
  * Checks Gemini-specific error structure first, then falls back to generic HTTP status codes.
@@ -163,11 +180,20 @@ export async function withRetry<T>(
   let lastError: any;
   for (let attempt = 0; attempt < maxRetries; attempt++) {
     try {
-      return await fn();
+      // Circuit breaker gate — throws CircuitOpenError if open
+      circuitBreaker.canProceed();
+
+      const result = await fn();
+      circuitBreaker.recordSuccess();
+      return result;
     } catch (error: any) {
       const classified = categorizeError(error, providerId);
 
       if (!classified.retryable) {
+        // Record failure for circuit breaker (unless it's the circuit itself)
+        if (classified.category !== 'circuit-open') {
+          circuitBreaker.recordFailure();
+        }
         // Log details for non-retryable errors
         logger.error(
           `LLM call failed (${classified.category}): ${classified.message}${classified.suggestion ? ` — ${classified.suggestion}` : ''}`,
@@ -181,6 +207,8 @@ export async function withRetry<T>(
         throw error;
       }
 
+      // Record retryable failure for circuit breaker
+      circuitBreaker.recordFailure();
       lastError = error;
       // Rate limits get longer backoff
       const baseDelay = classified.category === 'rate-limit' ? 2000 : 1000;

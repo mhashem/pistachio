@@ -13,9 +13,12 @@ import * as path from 'path';
 import { logger } from '../core/logger.js';
 import type {
   HookCommand,
+  HookCommandUnion,
   HookEntry,
   HookEventResult,
   HookEventType,
+  HookHttpCommand,
+  HookPromptCommand,
   HookResult,
   HooksConfig,
   HookStdinPayload,
@@ -87,14 +90,14 @@ export class HookRunner {
         try {
           // Async hooks: fire and forget
           if (cmd.async) {
-            this.executeCommand(cmd, payload).catch((err: unknown) => {
+            this.executeHook(cmd, payload).catch((err: unknown) => {
               const msg = err instanceof Error ? err.message : String(err);
-              logger.warn(`Async hook error: ${cmd.command} — ${msg}`);
+              logger.warn(`Async hook error: ${JSON.stringify(cmd).slice(0, 80)} — ${msg}`);
             });
             continue;
           }
 
-          const result = await this.executeCommand(cmd, payload);
+          const result = await this.executeHook(cmd, payload);
 
           // Check for input modification via stdout JSON
           if (result.stdout.trim()) {
@@ -110,8 +113,10 @@ export class HookRunner {
 
           results.push(result);
 
+          const hookLabel = cmd.type === 'command' ? cmd.command : cmd.type === 'http' ? cmd.url : 'prompt';
+
           if (isBlocking && result.exitCode === 2) {
-            logger.info(`Hook blocked ${event}: ${cmd.command} — ${result.stderr}`);
+            logger.info(`Hook blocked ${event}: ${hookLabel} — ${result.stderr}`);
             return {
               blocked: true,
               blockReason: result.stderr || 'exit code 2',
@@ -121,12 +126,13 @@ export class HookRunner {
 
           if (result.exitCode !== 0) {
             logger.warn(
-              `Hook ${cmd.command} exited with code ${result.exitCode}: ${result.stderr}`,
+              `Hook ${hookLabel} exited with code ${result.exitCode}: ${result.stderr}`,
             );
           }
         } catch (err: unknown) {
           const msg = err instanceof Error ? err.message : String(err);
-          logger.error(`Hook execution error: ${cmd.command} — ${msg}`);
+          const hookLabel = cmd.type === 'command' ? cmd.command : cmd.type === 'http' ? cmd.url : 'prompt';
+          logger.error(`Hook execution error: ${hookLabel} — ${msg}`);
           results.push({ exitCode: 1, stdout: '', stderr: msg, timedOut: false });
         }
       }
@@ -155,6 +161,110 @@ export class HookRunner {
     } catch {
       logger.warn(`Invalid hook matcher regex: ${matcher}`);
       return false;
+    }
+  }
+
+  /** Dispatch to the correct handler based on hook command type. */
+  private executeHook(cmd: HookCommandUnion, payload: HookStdinPayload): Promise<HookResult> {
+    switch (cmd.type) {
+      case 'http':
+        return this.executeHttpHook(cmd, payload);
+      case 'prompt':
+        return this.executePromptHook(cmd, payload);
+      case 'command':
+      default:
+        return this.executeCommand(cmd as HookCommand, payload);
+    }
+  }
+
+  /** Execute an HTTP hook — sends payload to a URL and interprets JSON response. */
+  private async executeHttpHook(cmd: HookHttpCommand, payload: HookStdinPayload): Promise<HookResult> {
+    const timeout = cmd.timeout ?? 15_000;
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), timeout);
+
+    try {
+      const response = await fetch(cmd.url, {
+        method: cmd.method ?? 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          ...cmd.headers,
+        },
+        body: cmd.method === 'GET' ? undefined : JSON.stringify(payload),
+        signal: controller.signal,
+      });
+
+      clearTimeout(timer);
+      const text = await response.text();
+      let exitCode = response.ok ? 0 : 1;
+      let updatedInput: unknown;
+
+      try {
+        const parsed = JSON.parse(text);
+        if (parsed.block === true) exitCode = 2;
+        if (parsed.updatedInput !== undefined) updatedInput = parsed.updatedInput;
+      } catch {
+        // Response wasn't JSON — that's fine
+      }
+
+      return { exitCode, stdout: text, stderr: '', timedOut: false, updatedInput };
+    } catch (err: unknown) {
+      clearTimeout(timer);
+      const isTimeout = (err as any)?.name === 'AbortError';
+      const msg = err instanceof Error ? err.message : String(err);
+      logger.warn(`HTTP hook ${isTimeout ? 'timed out' : 'failed'}: ${cmd.url} — ${msg}`);
+      return { exitCode: 1, stdout: '', stderr: msg, timedOut: isTimeout };
+    }
+  }
+
+  /** Execute a prompt hook — uses LLM to evaluate whether action should proceed. */
+  private async executePromptHook(cmd: HookPromptCommand, payload: HookStdinPayload): Promise<HookResult> {
+    try {
+      // Resolve template placeholders
+      let prompt = cmd.prompt;
+      prompt = prompt.replace(/\{\{tool_name\}\}/g, payload.tool_name ?? '');
+      prompt = prompt.replace(/\{\{tool_input\}\}/g, JSON.stringify(payload.tool_input ?? ''));
+      prompt = prompt.replace(/\{\{shell_command\}\}/g, payload.shell_command ?? '');
+      prompt = prompt.replace(/\{\{event\}\}/g, payload.event);
+
+      // Dynamic import to avoid circular deps
+      const { LLMStream } = await import('../core/llm-stream.js');
+      const { createModel } = await import('../providers/ai-sdk/index.js');
+      const { config } = await import('../core/config.js');
+
+      // Use cheapest available model
+      const provider = (config.get('provider') ?? 'gemini') as 'openai' | 'claude' | 'gemini' | 'mock' | 'ollama';
+      const modelId = provider === 'gemini' ? 'gemini-2.0-flash-lite' : config.get('model');
+      const model = createModel({ provider, model: modelId });
+
+      const result = await LLMStream.generateObject<{ allow: boolean; reason: string }>({
+        model,
+        system: 'You are a code safety reviewer. Respond with JSON: {"allow": boolean, "reason": string}. Be concise.',
+        messages: [{ role: 'user', content: prompt }],
+        schema: {
+          type: 'object',
+          properties: {
+            allow: { type: 'boolean' },
+            reason: { type: 'string' },
+          },
+          required: ['allow', 'reason'],
+        },
+        schemaName: 'HookDecision',
+        turn: 0,
+      });
+
+      const decision = result.object;
+      return {
+        exitCode: decision.allow ? 0 : 2,
+        stdout: JSON.stringify(decision),
+        stderr: decision.allow ? '' : decision.reason,
+        timedOut: false,
+      };
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : String(err);
+      logger.error(`Prompt hook failed: ${msg}`);
+      // On failure, allow the action (fail-open)
+      return { exitCode: 0, stdout: '', stderr: msg, timedOut: false };
     }
   }
 

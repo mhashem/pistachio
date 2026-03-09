@@ -26,9 +26,27 @@ export interface HookCommand {
   async?: boolean; // if true, fire-and-forget (don't await result)
 }
 
+export interface HookHttpCommand {
+  type: 'http';
+  url: string;
+  method?: 'POST' | 'GET';
+  headers?: Record<string, string>;
+  timeout?: number; // ms, default 15000
+  async?: boolean;
+}
+
+export interface HookPromptCommand {
+  type: 'prompt';
+  prompt: string; // template: {{tool_name}}, {{tool_input}}, {{shell_command}}
+  timeout?: number; // ms, default 30000
+  async?: boolean;
+}
+
+export type HookCommandUnion = HookCommand | HookHttpCommand | HookPromptCommand;
+
 export interface HookEntry {
   matcher?: string; // regex pattern; omit = match all
-  hooks: HookCommand[];
+  hooks: HookCommandUnion[];
 }
 
 export type HooksConfig = {
