@@ -709,10 +709,20 @@ const startChat = async (options: ChatOptions) => {
     agentRegistry.registerDefinition(VERIFIER_DEFINITION);
 
     // I1: Load declarative agent definitions from .agent/agents/*.md
+    // Note: loadCustomProfiles() above also loads .md files synchronously.
+    // This async path is kept for backward compatibility; duplicate registers are harmless.
     const agentDefsDir = path.join(process.cwd(), '.agent', 'agents');
     const customAgentDefs = await loadAgentDefinitions(agentDefsDir);
     for (const def of customAgentDefs) {
       agentRegistry.register(def.profile);
+    }
+
+    // M1: Wire agentRegistry to SubagentTool so custom agent types are resolvable
+    const subagentToolForRegistry = coreTools.find((t) => t.name === 'task_agent') as
+      | SubagentTool
+      | undefined;
+    if (subagentToolForRegistry) {
+      subagentToolForRegistry.agentRegistry = agentRegistry;
     }
 
     // profileRef and planSessionRef declared earlier (before coreTools construction)
@@ -1008,6 +1018,8 @@ const startChat = async (options: ChatOptions) => {
         planSessionRef,
         pauseFns,
         hookRunner,
+        agentRegistry,
+        skills: contextManager.getSkills(),
       }),
     );
   } catch (error: unknown) {

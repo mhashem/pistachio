@@ -97,6 +97,10 @@ interface ConfigSchema {
   };
   /** Similarity threshold for fuzzy edit matching (0-1). Default: 0.85. */
   editSimilarityThreshold: number;
+  /** Effort/reasoning level: controls how thoroughly the agent approaches tasks. */
+  effortLevel: 'quick' | 'balanced' | 'thorough';
+  /** Fallback model ID to use when the primary model hits rate limits. */
+  fallbackModel?: string;
   /** Custom base URL for the Vertex AI endpoint (e.g. enterprise proxy). */
   geminiBaseURL?: string;
   /** Google Cloud Project ID for Vertex AI. */
@@ -262,6 +266,14 @@ const schema: any = {
   editSimilarityThreshold: {
     type: 'number',
     default: 0.85,
+  },
+  effortLevel: {
+    type: 'string',
+    default: 'balanced',
+    enum: ['quick', 'balanced', 'thorough'],
+  },
+  fallbackModel: {
+    type: 'string',
   },
   geminiBaseURL: {
     type: 'string',

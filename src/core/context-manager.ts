@@ -7,6 +7,7 @@ import ignore from 'ignore';
 import { CodebaseIndexer } from './indexer/index.js';
 import type { SemanticIndex } from './indexer/semantic-index.js';
 import { logger } from './logger.js';
+import { loadSkills } from './skill-loader.js';
 
 const execAsync = promisify(exec);
 
@@ -107,6 +108,11 @@ export class ContextManager {
         // Directory doesn't exist, skip
       }
     }
+
+    // E1: Load skills from .agent/skills/{name}/SKILL.md directories
+    const skillsDir = path.join(workspaceRoot, '.agent', 'skills');
+    const dirSkills = await loadSkills(skillsDir);
+    this.skills.push(...dirSkills);
 
     // Load instruction hierarchy (global → project root → .agent)
     const hierarchyInstructions = await this.loadInstructionHierarchy(workspaceRoot);

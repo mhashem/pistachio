@@ -13,6 +13,8 @@ import type { HookRunner } from '../hooks/hook-runner.js';
 import { session } from './session.js';
 import type { AgentProfile } from './agent-profiles.js';
 import { SessionStore } from './session-store.js';
+import * as fsSync from 'fs';
+import * as path from 'path';
 import { getModelCapabilities, selectCompactionModel } from './model-registry.js';
 import { ConversationWindow } from './conversation-window.js';
 import { traceAgentTurn } from './telemetry/spans.js';
@@ -564,10 +566,22 @@ export class AgentCoreV2 {
     // Replace full history with window-managed messages (summary + recent)
     this.messages = this.window.toMessages(this.messages);
 
+    // C3+: Re-read memory from disk before rebuilding system prompt.
+    // memory_write and user edits may have changed .agent/memory.md since startup.
+    try {
+      const memPath = path.join(process.cwd(), '.agent', 'memory.md');
+      const memContent = fsSync.readFileSync(memPath, 'utf-8');
+      if (memContent.trim()) {
+        this.context.memory = memContent.trim();
+      }
+    } catch {
+      // No memory file or read error — keep existing context.memory
+    }
+
     // C3: Re-build system prompt to ensure instructions survive compaction
     const refreshBuilder = new PromptBuilder();
     this.systemPrompt = refreshBuilder.buildSystemPrompt(this.context, this.skills, this.profile);
-    logger.info('Post-compaction: system prompt refreshed');
+    logger.info('Post-compaction: system prompt refreshed (memory re-read from disk)');
 
     const tokensAfterCompact = this.getTokenUsagePct();
     logger.info(

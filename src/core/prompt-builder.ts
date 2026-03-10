@@ -23,6 +23,23 @@ export class PromptBuilder {
         'You MUST use these tools to act on the workspace — never answer from training weights alone.',
     );
 
+    // ── Section A.5: Effort Level ──────────────────────────────────────────────
+    const effortLevel = config.get('effortLevel') ?? 'balanced';
+    if (effortLevel === 'quick') {
+      parts.push('');
+      parts.push(
+        '**Effort mode: QUICK.** Be extremely concise. Skip exploration when you are confident. ' +
+          'Minimize tool calls. Give direct answers.',
+      );
+    } else if (effortLevel === 'thorough') {
+      parts.push('');
+      parts.push(
+        '**Effort mode: THOROUGH.** Be extremely thorough. Explore deeply before acting. ' +
+          'Verify every assumption. Consider edge cases.',
+      );
+    }
+    // 'balanced' — no extra instruction (default behavior)
+
     // ── Section B: Reasoning Protocol ────────────────────────────────────────
     parts.push(`
 ## Reasoning Protocol

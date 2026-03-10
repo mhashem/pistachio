@@ -204,6 +204,35 @@ export class SnapshotManager {
     return { restored, turnIndex: redoSnapshot.turnIndex };
   }
 
+  /**
+   * Returns a read-only view of the undo stack for the /rewind checkpoint picker.
+   * Each entry includes id, turnIndex, timestamp, and the paths of affected files.
+   * If there's a current in-progress snapshot, it is included at the end.
+   */
+  getUndoStack(): ReadonlyArray<{
+    id: string;
+    turnIndex: number;
+    timestamp: number;
+    paths: string[];
+  }> {
+    const stack = this.undoStack.map((s) => ({
+      id: s.id,
+      turnIndex: s.turnIndex,
+      timestamp: s.timestamp,
+      paths: s.entries.map((e) => e.path),
+    }));
+    // Include current in-progress snapshot if it has entries
+    if (this.currentSnapshot && this.currentSnapshot.entries.length > 0) {
+      stack.push({
+        id: this.currentSnapshot.id,
+        turnIndex: this.currentSnapshot.turnIndex,
+        timestamp: this.currentSnapshot.timestamp,
+        paths: this.currentSnapshot.entries.map((e) => e.path),
+      });
+    }
+    return stack;
+  }
+
   canUndo(): boolean {
     return (
       this.undoStack.length > 0 ||
