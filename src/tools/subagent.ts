@@ -24,6 +24,7 @@ import {
   isToolAllowed,
   type AgentProfile,
 } from '../core/agent-profiles.js';
+import type { AgentRegistry } from '../core/agent-registry.js';
 import type { SessionStore } from '../core/session-store.js';
 import type { OrchestratorConfig } from '../core/orchestration/types.js';
 
@@ -60,6 +61,8 @@ export interface SubagentToolOptions {
   hitlFn?: HitlFn;
   /** T1-4: Reference to current permission mode (allows runtime checking). */
   permissionModeRef?: { current: string };
+  /** M1: Agent registry for resolving custom agent profiles by name. */
+  agentRegistry?: AgentRegistry;
 }
 
 export class SubagentTool implements Tool {
@@ -70,6 +73,7 @@ export class SubagentTool implements Tool {
     'Available subagent types:\n' +
     '- "explore": Read-only agent for codebase exploration and analysis (fast, no edits)\n' +
     '- "general": General-purpose agent for multi-step tasks (can read, write, execute)\n' +
+    '- Any custom agent name defined in .agent/agents/ (e.g. "security-reviewer")\n' +
     'Up to 3 subagents can run in parallel — emit multiple task_agent calls in one turn.';
   isSafe = true;
   parameters = {
@@ -77,9 +81,9 @@ export class SubagentTool implements Tool {
     properties: {
       subagent_type: {
         type: 'string',
-        enum: ['explore', 'general'],
         description:
-          'Type of subagent: "explore" for read-only research, "general" for broad tasks.',
+          'Type of subagent: "explore" for read-only research, "general" for broad tasks, ' +
+          'or a custom agent name defined in .agent/agents/.',
       },
       description: {
         type: 'string',
@@ -115,6 +119,8 @@ export class SubagentTool implements Tool {
   private hitlFn?: HitlFn;
   /** T1-4: Reference to current permission mode. */
   private permissionModeRef?: { current: string };
+  /** M1: Agent registry for resolving custom agent profiles. Set after construction. */
+  public agentRegistry?: AgentRegistry;
 
   constructor(model: LanguageModel, options: SubagentToolOptions) {
     this.model = model;
@@ -127,6 +133,7 @@ export class SubagentTool implements Tool {
     this.repoRoot = options.repoRoot;
     this.hitlFn = options.hitlFn;
     this.permissionModeRef = options.permissionModeRef;
+    this.agentRegistry = options.agentRegistry;
   }
 
   async execute({
@@ -163,9 +170,12 @@ export class SubagentTool implements Tool {
       return `Error: Maximum ${MAX_CONCURRENT} concurrent subagents reached. Wait for existing subagents to complete.`;
     }
 
-    // Resolve profile
+    // Resolve profile — check built-in profiles first, then custom registry
     const profileName = subagent_type || 'general';
-    const profile: AgentProfile = BUILT_IN_PROFILES[profileName] ?? GENERAL_PROFILE;
+    const profile: AgentProfile =
+      BUILT_IN_PROFILES[profileName] ??
+      this.agentRegistry?.get(profileName) ??
+      GENERAL_PROFILE;
 
     // Filter tools based on profile
     const parentTools = this.getTools();

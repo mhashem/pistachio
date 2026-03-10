@@ -2,6 +2,54 @@
 
 ---
 
+## v0.3.5 — Sprint 60: Open Platform — Extensibility, Intelligence, UI Excellence
+
+**Date:** 2026-03-09
+
+### Summary
+
+Implements **8 high-impact features** from the Tier 1 gap analysis: custom agent definitions, skills system, vim mode, @file fuzzy completion, ! bash mode, auto model fallback on rate limits, effort/reasoning level control, and /rewind checkpoint picker. Total: 1311 tests passing.
+
+### Features
+
+| ID | Feature | File(s) | Change |
+|----|---------|---------|--------|
+| **M1** | Custom agent definitions | `agent-registry.ts`, `subagent.ts`, `cli.ts`, `App.tsx` | `.agent/agents/*.md` with YAML frontmatter loaded at startup. SubagentTool accepts custom agent names via registry lookup. `/agents` command lists all profiles. |
+| **E1** | Skills system | `skill-loader.ts` (NEW), `context-manager.ts`, `App.tsx`, `cli.ts` | `.agent/skills/{name}/SKILL.md` with YAML frontmatter. `/skills` lists available skills, `/skill <name>` invokes a skill by injecting its instructions into the prompt. 8 unit tests. |
+| **U1** | Vim mode | `InputPrompt.tsx`, `App.tsx`, `slash-commands.ts` | `/vim` toggle. NORMAL mode: h/l/j/k/w/b/0/$/x/dd/i/a/A/o. INSERT mode: standard editing. Mode indicator shown below input. |
+| **U4** | @file fuzzy completion | `InputPrompt.tsx` | `@` trigger shows fuzzy file autocomplete from `git ls-files`. Tab/Enter accepts. Cached per-session. Max 10 items. |
+| **U5** | ! bash mode | `App.tsx` | `!command` executes shell directly, shows output, injects into agent context. 30s timeout, 5MB buffer. |
+| **F1** | Auto model fallback | `llm-stream.ts`, `config.ts` | New `fallbackModel` config (supports `provider:model` format). On rate-limit exhaustion, auto-retries with fallback model. Works for generate, stream, and generateObject. |
+| **A1** | Effort/reasoning levels | `config.ts`, `prompt-builder.ts`, `StatusBar.tsx`, `App.tsx` | `/effort quick\|balanced\|thorough` command. Quick minimizes tool calls, thorough explores deeply. StatusBar badge shows non-default level. |
+| **U6** | /rewind checkpoint picker | `snapshot-manager.ts`, `App.tsx`, `slash-commands.ts` | `/rewind` lists all snapshots with turn, timestamp, files. `/rewind <index>` unwinds to that point. Multi-level undo. |
+
+### New Files
+
+| File | Purpose |
+|------|---------|
+| `src/core/skill-loader.ts` | Loads skills from `.agent/skills/{name}/SKILL.md` |
+| `src/core/__tests__/skill-loader.test.ts` | 8 tests for skill loading |
+
+### New Slash Commands
+
+| Command | Description |
+|---------|-------------|
+| `/agents` | List available agent profiles (built-in + custom) |
+| `/skills` | List loaded skills |
+| `/skill <name>` | Invoke a skill |
+| `/vim` | Toggle vim mode |
+| `/effort` | Show or set effort level |
+| `/rewind` | List snapshots or rewind to a checkpoint |
+
+### New Config Options
+
+| Key | Type | Default | Description |
+|-----|------|---------|-------------|
+| `fallbackModel` | string | (none) | Fallback model for rate limit auto-switch |
+| `effortLevel` | `quick\|balanced\|thorough` | `balanced` | Controls agent thoroughness |
+
+---
+
 ## v0.3.4 — Sprint 59: Production Quality — Orchestration, Intelligence, UX Excellence
 
 **Date:** 2026-03-09

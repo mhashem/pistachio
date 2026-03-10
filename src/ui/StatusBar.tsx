@@ -32,6 +32,8 @@ interface StatusBarProps {
   lastOutputTokens?: number;
   /** T2-1: Number of running background tasks. */
   backgroundTaskCount?: number;
+  /** A1: Current effort/reasoning level. Only displayed when not 'balanced'. */
+  effortLevel?: 'quick' | 'balanced' | 'thorough';
 }
 
 /**
@@ -54,6 +56,7 @@ export const StatusBar: React.FC<StatusBarProps> = ({
   lastInputTokens,
   lastOutputTokens,
   backgroundTaskCount,
+  effortLevel,
 }) => {
   const { columns } = useTerminalSize();
   const isNarrow = columns < 80;
@@ -88,6 +91,9 @@ export const StatusBar: React.FC<StatusBarProps> = ({
         )}
         {!isVeryNarrow && (
           <Text dimColor color="gray">{`${modelName} (${providerName})`}</Text>
+        )}
+        {effortLevel && effortLevel !== 'balanced' && (
+          <Text color={effortLevel === 'quick' ? 'cyan' : 'magenta'} bold>{`[${effortLevel}]`}</Text>
         )}
       </Box>
 

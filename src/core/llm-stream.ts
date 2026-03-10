@@ -31,7 +31,7 @@ import { ProviderTransform } from '../providers/transform.js';
 import type { LLMHooks } from '../hooks/llm-hooks.js';
 import { ConfigPipeline } from './config-pipeline.js';
 import { session } from './session.js';
-import { formatGeminiError, parseGeminiError } from '../providers/ai-sdk/index.js';
+import { createModel, formatGeminiError, parseGeminiError } from '../providers/ai-sdk/index.js';
 import { getModelCapabilities } from './model-registry.js';
 import { ContextOverflowError, categorizeError } from './errors.js';
 import { TokenManager } from './token-manager.js';
@@ -164,6 +164,76 @@ export function resetCircuitBreaker(providerId?: string): void {
   } else {
     for (const cb of circuitBreakers.values()) cb.reset();
   }
+}
+
+// ── Auto-fallback helpers ─────────────────────────────────────────────────────
+
+/**
+ * Parse a fallback model spec string into provider + model ID.
+ * Format: "provider:model" (e.g. "openai:gpt-4o") or just "model" (inherits current provider).
+ * Exported for unit testing.
+ */
+export function parseFallbackSpec(spec: string, currentProvider: string): { provider: string; model: string } {
+  const colonIdx = spec.indexOf(':');
+  if (colonIdx > 0) {
+    return { provider: spec.slice(0, colonIdx), model: spec.slice(colonIdx + 1) };
+  }
+  return { provider: currentProvider, model: spec };
+}
+
+/**
+ * Create a fallback LanguageModel from the configured fallbackModel string.
+ * Returns undefined if no fallback is configured.
+ * Exported for unit testing.
+ */
+export function createFallbackModel(currentProvider: string): LanguageModel | undefined {
+  const fallbackSpec = config.get('fallbackModel');
+  if (!fallbackSpec) return undefined;
+
+  const { provider, model } = parseFallbackSpec(fallbackSpec, currentProvider);
+
+  // Resolve API key / host for the fallback provider
+  const apiKey = config.get('apiKey') || process.env.OPENAI_API_KEY || process.env.ANTHROPIC_API_KEY;
+  const host = provider === 'ollama' ? (process.env.OLLAMA_HOST ?? config.get('ollamaHost')) : undefined;
+
+  // For Gemini fallback, resolve OAuth2 config
+  let geminiOptions: any;
+  if (provider === 'gemini') {
+    const tokenUrl = process.env.GEMINI_OAUTH2_TOKEN_URL ?? config.get('geminiOAuth2')?.tokenUrl;
+    const clientId = process.env.GEMINI_OAUTH2_CLIENT_ID ?? config.get('geminiOAuth2')?.clientId;
+    const clientSecret = process.env.GEMINI_OAUTH2_CLIENT_SECRET ?? config.get('geminiOAuth2')?.clientSecret;
+    const geminiBaseURL = process.env.GEMINI_BASE_URL ?? config.get('geminiBaseURL') ?? undefined;
+    const geminiProject = process.env.GEMINI_PROJECT ?? config.get('geminiProject') ?? undefined;
+    const geminiLocation = process.env.GEMINI_LOCATION ?? config.get('geminiLocation') ?? undefined;
+    if (tokenUrl && clientId && clientSecret) {
+      geminiOptions = {
+        baseURL: geminiBaseURL,
+        project: geminiProject,
+        location: geminiLocation,
+        oauth2: { tokenUrl, clientId, clientSecret },
+      };
+    }
+  }
+
+  try {
+    return createModel({
+      provider: provider as any,
+      apiKey,
+      model,
+      host,
+      geminiOptions,
+    });
+  } catch (err) {
+    logger.warn(`Failed to create fallback model (${provider}:${model}): ${err}`);
+    return undefined;
+  }
+}
+
+/**
+ * Returns true when the given error is a rate-limit error.
+ */
+function isRateLimitError(error: unknown, providerId?: string): boolean {
+  return categorizeError(error, providerId).category === 'rate-limit';
 }
 
 /**
@@ -646,33 +716,50 @@ export const LLMStream = {
     });
     logger.info(`[Turn ${input.turn}] LLM API request: ${JSON.stringify(requestBodyLog, null, 2)}`);
 
-    const result = await withRetry(
-      () =>
-        generateObject({
-          model: model as any,
-          system,
-          messages: input.messages,
-          schema: jsonSchema(input.schema as any),
-          schemaName: input.schemaName,
-          schemaDescription: input.schemaDescription,
-          ...(input.abortSignal && { abortSignal: input.abortSignal }),
-          ...(llmOptions.temperature !== undefined && { temperature: llmOptions.temperature }),
-          ...(llmOptions.topP !== undefined && { topP: llmOptions.topP }),
-          ...(llmOptions.topK !== undefined && { topK: llmOptions.topK }),
-          ...(llmOptions.maxOutputTokens !== undefined && {
-            maxOutputTokens: llmOptions.maxOutputTokens,
-          }),
-          ...(providerOptions && { providerOptions }),
+    const makeObjectCall = (callModel: any, callProviderOptions: any) =>
+      generateObject({
+        model: callModel,
+        system,
+        messages: input.messages,
+        schema: jsonSchema(input.schema as any),
+        schemaName: input.schemaName,
+        schemaDescription: input.schemaDescription,
+        ...(input.abortSignal && { abortSignal: input.abortSignal }),
+        ...(llmOptions.temperature !== undefined && { temperature: llmOptions.temperature }),
+        ...(llmOptions.topP !== undefined && { topP: llmOptions.topP }),
+        ...(llmOptions.topK !== undefined && { topK: llmOptions.topK }),
+        ...(llmOptions.maxOutputTokens !== undefined && {
+          maxOutputTokens: llmOptions.maxOutputTokens,
         }),
-      providerId,
-    );
+        ...(callProviderOptions && { providerOptions: callProviderOptions }),
+      });
+
+    let result: Awaited<ReturnType<typeof generateObject>>;
+    let effectiveProviderId = providerId;
+    let effectiveModelId = modelId;
+
+    try {
+      result = await withRetry(() => makeObjectCall(model as any, providerOptions), providerId);
+    } catch (primaryError: any) {
+      if (!isRateLimitError(primaryError, providerId)) throw primaryError;
+      const fallbackModel = createFallbackModel(providerId);
+      if (!fallbackModel) throw primaryError;
+
+      const fbCtx = await resolveCallContext(fallbackModel);
+      effectiveProviderId = fbCtx.providerId;
+      effectiveModelId = fbCtx.modelId;
+      logger.warn(
+        `Rate limit exhausted on ${providerId}/${modelId} — falling back to ${effectiveProviderId}/${effectiveModelId}`,
+      );
+      result = await withRetry(() => makeObjectCall(fallbackModel as any, undefined), effectiveProviderId);
+    }
 
     const usage = result.usage;
     session.recordUsage(
       usage?.inputTokens ?? 0,
       usage?.outputTokens ?? 0,
-      providerId,
-      modelId,
+      effectiveProviderId,
+      effectiveModelId,
       (usage as any)?.cachedInputTokens,
     );
     session.checkBudget();
@@ -741,26 +828,44 @@ export const LLMStream = {
       input.agentRole,
     );
 
-    const result = await withRetry(
-      () =>
-        generateText({
-          model: model as any,
-          system,
-          messages: input.messages,
-          tools: resolvedTools,
-          stopWhen: stepCountIs(maxSteps),
-          onStepFinish,
-          experimental_repairToolCall: makeRepairFn(resolvedTools) as any,
-          ...(llmOptions.temperature !== undefined && { temperature: llmOptions.temperature }),
-          ...(llmOptions.topP !== undefined && { topP: llmOptions.topP }),
-          ...(llmOptions.topK !== undefined && { topK: llmOptions.topK }),
-          ...(llmOptions.maxOutputTokens !== undefined && {
-            maxOutputTokens: llmOptions.maxOutputTokens,
-          }),
-          ...(providerOptions && { providerOptions }),
+    const makeGenerateCall = (callModel: any, callProviderOptions: any) =>
+      generateText({
+        model: callModel,
+        system,
+        messages: input.messages,
+        tools: resolvedTools,
+        stopWhen: stepCountIs(maxSteps),
+        onStepFinish,
+        experimental_repairToolCall: makeRepairFn(resolvedTools) as any,
+        ...(llmOptions.temperature !== undefined && { temperature: llmOptions.temperature }),
+        ...(llmOptions.topP !== undefined && { topP: llmOptions.topP }),
+        ...(llmOptions.topK !== undefined && { topK: llmOptions.topK }),
+        ...(llmOptions.maxOutputTokens !== undefined && {
+          maxOutputTokens: llmOptions.maxOutputTokens,
         }),
-      providerId,
-    );
+        ...(callProviderOptions && { providerOptions: callProviderOptions }),
+      });
+
+    let result: Awaited<ReturnType<typeof generateText>>;
+    let effectiveProviderId = providerId;
+    let effectiveModelId = modelId;
+
+    try {
+      result = await withRetry(() => makeGenerateCall(model as any, providerOptions), providerId);
+    } catch (primaryError: any) {
+      // Auto-fallback: if rate-limited and a fallback model is configured, retry once with it
+      if (!isRateLimitError(primaryError, providerId)) throw primaryError;
+      const fallbackModel = createFallbackModel(providerId);
+      if (!fallbackModel) throw primaryError;
+
+      const fbCtx = await resolveCallContext(fallbackModel);
+      effectiveProviderId = fbCtx.providerId;
+      effectiveModelId = fbCtx.modelId;
+      logger.warn(
+        `Rate limit exhausted on ${providerId}/${modelId} — falling back to ${effectiveProviderId}/${effectiveModelId}`,
+      );
+      result = await withRetry(() => makeGenerateCall(fallbackModel as any, undefined), effectiveProviderId);
+    }
 
     const loopDetected = getLoopDetected();
     const stepCount = getStepCount();
@@ -770,8 +875,8 @@ export const LLMStream = {
     session.recordUsage(
       usage?.inputTokens ?? 0,
       usage?.outputTokens ?? 0,
-      providerId,
-      modelId,
+      effectiveProviderId,
+      effectiveModelId,
       (usage as any)?.cachedInputTokens,
     );
     session.checkBudget();
@@ -894,58 +999,115 @@ export const LLMStream = {
     let response: Awaited<ReturnType<typeof streamText>['response']> | undefined;
     let finishReason: string | undefined;
     let streamUsage: Awaited<ReturnType<typeof streamText>['usage']> | undefined;
+    let effectiveProviderId = providerId;
+    let effectiveModelId = modelId;
 
-    for (let streamAttempt = 0; streamAttempt < maxStreamRetries; streamAttempt++) {
-      try {
-        const result = streamText({
-          model: model as any,
-          system,
-          messages: input.messages,
-          tools: resolvedTools,
-          stopWhen: stepCountIs(maxSteps),
-          onStepFinish,
-          experimental_repairToolCall: makeRepairFn(resolvedTools) as any,
-          ...(llmOptions.temperature !== undefined && { temperature: llmOptions.temperature }),
-          ...(llmOptions.topP !== undefined && { topP: llmOptions.topP }),
-          ...(llmOptions.topK !== undefined && { topK: llmOptions.topK }),
-          ...(llmOptions.maxOutputTokens !== undefined && {
-            maxOutputTokens: llmOptions.maxOutputTokens,
-          }),
-          ...(providerOptions && { providerOptions }),
-        });
+    const makeStreamCall = (callModel: any, callProviderOptions: any) =>
+      streamText({
+        model: callModel,
+        system,
+        messages: input.messages,
+        tools: resolvedTools,
+        stopWhen: stepCountIs(maxSteps),
+        onStepFinish,
+        experimental_repairToolCall: makeRepairFn(resolvedTools) as any,
+        ...(llmOptions.temperature !== undefined && { temperature: llmOptions.temperature }),
+        ...(llmOptions.topP !== undefined && { topP: llmOptions.topP }),
+        ...(llmOptions.topK !== undefined && { topK: llmOptions.topK }),
+        ...(llmOptions.maxOutputTokens !== undefined && {
+          maxOutputTokens: llmOptions.maxOutputTokens,
+        }),
+        ...(callProviderOptions && { providerOptions: callProviderOptions }),
+      });
 
-        for await (const part of result.fullStream) {
-          const p = part as any;
-          if (p.type === 'text-delta') {
-            const chunk = (p.text ?? '') as string;
-            if (chunk) yield chunk;
-          } else if (p.type === 'reasoning-delta' && input.onReasoning) {
-            input.onReasoning((p.delta ?? '') as string);
+    /** Run the stream loop with retries for a given model. Returns true on success. */
+    const runStreamLoop = async function* (
+      callModel: any,
+      callProviderOptions: any,
+      callProviderId: string,
+      retries: number,
+    ): AsyncGenerator<string, boolean> {
+      for (let streamAttempt = 0; streamAttempt < retries; streamAttempt++) {
+        try {
+          const result = makeStreamCall(callModel, callProviderOptions);
+
+          for await (const part of result.fullStream) {
+            const p = part as any;
+            if (p.type === 'text-delta') {
+              const chunk = (p.text ?? '') as string;
+              if (chunk) yield chunk;
+            } else if (p.type === 'reasoning-delta' && input.onReasoning) {
+              input.onReasoning((p.delta ?? '') as string);
+            }
           }
+
+          // Stream complete — resolve final state
+          response = await result.response;
+          finishReason = await result.finishReason;
+          streamUsage = await result.usage;
+          lastStreamError = null;
+          return true; // Success
+        } catch (streamError: any) {
+          const classified = categorizeError(streamError, callProviderId);
+          if (!classified.retryable || streamAttempt >= retries - 1) {
+            lastStreamError = streamError;
+            return false; // Failed — caller decides what to do
+          }
+          lastStreamError = streamError;
+          const baseDelay = classified.category === 'rate-limit' ? 2000 : 1000;
+          const jitter = Math.random() * baseDelay * 0.5;
+          const delay = Math.min(baseDelay * 2 ** streamAttempt + jitter, 30_000);
+          logger.warn(
+            `Stream failed (attempt ${streamAttempt + 1}/${retries}, ${classified.category}), retrying in ${Math.round(delay)}ms`,
+          );
+          await sleep(delay);
+        }
+      }
+      return false;
+    };
+
+    // Run primary model stream with retries
+    const primaryStream = runStreamLoop(model as any, providerOptions, providerId, maxStreamRetries);
+    let primaryDone = false;
+    // Exhaust the async generator, yielding text chunks along the way
+    while (true) {
+      const next = await primaryStream.next();
+      if (next.done) {
+        primaryDone = next.value as boolean;
+        break;
+      }
+      yield next.value;
+    }
+
+    // If primary failed due to rate limit, attempt fallback
+    if (!primaryDone && lastStreamError && isRateLimitError(lastStreamError, providerId)) {
+      const fallbackModel = createFallbackModel(providerId);
+      if (fallbackModel) {
+        const fbCtx = await resolveCallContext(fallbackModel);
+        effectiveProviderId = fbCtx.providerId;
+        effectiveModelId = fbCtx.modelId;
+        logger.warn(
+          `Rate limit exhausted on ${providerId}/${modelId} — falling back to ${effectiveProviderId}/${effectiveModelId}`,
+        );
+
+        const fallbackStream = runStreamLoop(fallbackModel as any, undefined, effectiveProviderId, maxStreamRetries);
+        let fallbackDone = false;
+        while (true) {
+          const next = await fallbackStream.next();
+          if (next.done) {
+            fallbackDone = next.value as boolean;
+            break;
+          }
+          yield next.value;
         }
 
-        // Stream complete — resolve final state
-        response = await result.response;
-        finishReason = await result.finishReason;
-        streamUsage = await result.usage;
-        lastStreamError = null;
-        break; // Success — exit retry loop
-      } catch (streamError: any) {
-        const classified = categorizeError(streamError, providerId);
-        if (!classified.retryable || streamAttempt >= maxStreamRetries - 1) {
-          throw streamError;
-        }
-        lastStreamError = streamError;
-        const baseDelay = classified.category === 'rate-limit' ? 2000 : 1000;
-        const jitter = Math.random() * baseDelay * 0.5;
-        const delay = Math.min(baseDelay * 2 ** streamAttempt + jitter, 30_000);
-        logger.warn(
-          `Stream failed (attempt ${streamAttempt + 1}/${maxStreamRetries}, ${classified.category}), retrying in ${Math.round(delay)}ms`,
-        );
-        await sleep(delay);
+        if (!fallbackDone && lastStreamError) throw lastStreamError;
+      } else {
+        throw lastStreamError;
       }
+    } else if (!primaryDone && lastStreamError) {
+      throw lastStreamError;
     }
-    if (lastStreamError) throw lastStreamError;
 
     const loopDetected = getLoopDetected();
     const stepCount = getStepCount();
@@ -955,8 +1117,8 @@ export const LLMStream = {
     session.recordUsage(
       streamUsage?.inputTokens ?? 0,
       streamUsage?.outputTokens ?? 0,
-      providerId,
-      modelId,
+      effectiveProviderId,
+      effectiveModelId,
       (streamUsage as any)?.cachedInputTokens,
     );
     session.checkBudget();

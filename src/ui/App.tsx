@@ -52,6 +52,7 @@ import type { SnapshotManager } from '../snapshots/snapshot-manager.js';
 import type { CustomCommand } from '../core/command-loader.js';
 import { expandCommandTemplate } from '../core/command-loader.js';
 import type { AgentProfile } from '../core/agent-profiles.js';
+import type { AgentRegistry } from '../core/agent-registry.js';
 import type { SessionStore } from '../core/session-store.js';
 import chalk from 'chalk';
 import figures from 'figures';
@@ -170,6 +171,8 @@ interface AppState {
   todoListContent: string | null;
   /** T2-1: Background tasks. */
   backgroundTasks: BackgroundTask[];
+  /** U1: Vim-style keybindings for input prompt. */
+  vimMode: boolean;
 }
 
 type Action =
@@ -210,7 +213,8 @@ type Action =
   | { type: 'BACKGROUND_TASK'; task: BackgroundTask }
   | { type: 'BACKGROUND_COMPLETE'; id: string; result: string }
   | { type: 'BACKGROUND_FAIL'; id: string; error: string }
-  | { type: 'KILL_BACKGROUND_TASKS' };
+  | { type: 'KILL_BACKGROUND_TASKS' }
+  | { type: 'TOGGLE_VIM_MODE' };
 
 function reducer(state: AppState, action: Action): AppState {
   switch (action.type) {
@@ -444,6 +448,8 @@ function reducer(state: AppState, action: Action): AppState {
       };
     case 'KILL_BACKGROUND_TASKS':
       return { ...state, backgroundTasks: [] };
+    case 'TOGGLE_VIM_MODE':
+      return { ...state, vimMode: !state.vimMode };
     default:
       return state;
   }
@@ -473,6 +479,7 @@ const initialState: AppState = {
   pipelineStage: null,
   activeAgent: null,
   backgroundTasks: [],
+  vimMode: false,
 };
 
 // ---------------------------------------------------------------------------
@@ -502,6 +509,10 @@ interface AppProps {
   pauseFns?: import('./helpers.js').PauseFns;
   /** Hook runner for lifecycle events (PreUndo/PostUndo). */
   hookRunner?: import('../hooks/hook-runner.js').HookRunner;
+  /** E1: Available skills for /skills and /skill commands. */
+  skills?: import('../types/agent.js').Skill[];
+  /** M1: Agent registry for /agents command. */
+  agentRegistry?: AgentRegistry;
 }
 
 // ---------------------------------------------------------------------------
@@ -560,6 +571,8 @@ export const App: React.FC<AppProps> = ({
   planSessionRef,
   pauseFns,
   hookRunner,
+  skills = [],
+  agentRegistry,
 }) => {
   const { exit } = useApp();
   const [state, dispatch] = useReducer(reducer, initialState);
@@ -894,14 +907,79 @@ export const App: React.FC<AppProps> = ({
               `  ${chalk.green('/redo')}      Redo previously undone file changes`,
               `  ${chalk.green('/restore')}   Restore workspace to a git checkpoint`,
               `  ${chalk.green('/resume')}    Load a previously exported session`,
+              `  ${chalk.green('/rewind')}    List snapshots or rewind to a checkpoint`,
               `  ${chalk.green('/settings')}  Change provider, model, or preferences`,
+              `  ${chalk.green('/skill')}     Invoke a skill (/skill <name> [args])`,
+              `  ${chalk.green('/skills')}    List available skills`,
               `  ${chalk.green('/undo')}      Undo last turn's file changes`,
+              `  ${chalk.green('/vim')}       Toggle vim-style keybindings`,
               `  ${chalk.green('exit')}       Quit Pistachio`,
               chalk.dim('\n  Tip: Shift+Enter for a new line · Enter to submit'),
-              chalk.dim('  Tip: @path/to/file inlines a file · @https://... inlines a URL\n'),
+              chalk.dim('  Tip: @path/to/file inlines a file · @https://... inlines a URL'),
+              chalk.dim('  Tip: !command runs a shell command directly (e.g. !git status)\n'),
             ].join('\n'),
           },
         ]);
+        return;
+      }
+
+      // M1: /agents — list all registered agent profiles
+      if (lower === '/agents') {
+        const profiles = agentRegistry?.listProfiles() ?? [];
+        if (profiles.length === 0) {
+          setStaticItems((prev) => [
+            ...prev,
+            {
+              id: `agents-${Date.now()}`,
+              type: 'user' as const,
+              content: chalk.dim('\n  No agent profiles registered.\n'),
+            },
+          ]);
+        } else {
+          const builtIn = profiles.filter((p) =>
+            ['build', 'plan', 'explore', 'general'].includes(p.name),
+          );
+          const custom = profiles.filter(
+            (p) => !['build', 'plan', 'explore', 'general'].includes(p.name),
+          );
+
+          const lines: string[] = ['', chalk.bold('Agent Profiles:')];
+          if (builtIn.length > 0) {
+            lines.push('', chalk.underline('  Built-in:'));
+            for (const p of builtIn) {
+              const steps = p.maxSteps ? chalk.dim(` (${p.maxSteps} steps)`) : '';
+              lines.push(
+                `  ${chalk.green(p.name.padEnd(16))} ${p.description}${steps}`,
+              );
+            }
+          }
+          if (custom.length > 0) {
+            lines.push('', chalk.underline('  Custom (.agent/agents/):'));
+            for (const p of custom) {
+              const steps = p.maxSteps ? chalk.dim(` (${p.maxSteps} steps)`) : '';
+              const access = p.defaultToolAccess === 'deny'
+                ? chalk.yellow(' [restricted]')
+                : '';
+              lines.push(
+                `  ${chalk.cyan(p.name.padEnd(16))} ${p.description}${steps}${access}`,
+              );
+            }
+          }
+          lines.push(
+            '',
+            chalk.dim('  Use custom agents via task_agent with subagent_type set to the agent name.'),
+            '',
+          );
+
+          setStaticItems((prev) => [
+            ...prev,
+            {
+              id: `agents-${Date.now()}`,
+              type: 'user' as const,
+              content: lines.join('\n'),
+            },
+          ]);
+        }
         return;
       }
 
@@ -1009,6 +1087,83 @@ export const App: React.FC<AppProps> = ({
             ...prev,
             { id: `redo-${Date.now()}`, type: 'user' as const, content: chalk.dim('\n  Nothing to redo.\n') },
           ]);
+        }
+        return;
+      }
+
+      // U6: /rewind — checkpoint picker
+      if (lower === '/rewind' || lower.startsWith('/rewind ')) {
+        if (!snapshotManager) {
+          setStaticItems((prev) => [
+            ...prev,
+            { id: `rewind-${Date.now()}`, type: 'user' as const, content: chalk.dim('\n  Rewind not available.\n') },
+          ]);
+          return;
+        }
+        const undoStack = snapshotManager.getUndoStack();
+        if (undoStack.length === 0) {
+          setStaticItems((prev) => [
+            ...prev,
+            { id: `rewind-${Date.now()}`, type: 'user' as const, content: chalk.dim('\n  No snapshots available to rewind to.\n') },
+          ]);
+          return;
+        }
+        const arg = trimmed.slice('/rewind'.length).trim();
+        if (!arg) {
+          // List all available snapshots
+          const lines = ['\n' + chalk.bold('  Available snapshots:'), ''];
+          undoStack.forEach((snap, i) => {
+            const idx = i + 1;
+            const time = new Date(snap.timestamp).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+            const files = snap.paths.map((p) => chalk.cyan(p)).join(', ');
+            lines.push(`  ${chalk.yellow(`[${idx}]`)} Turn ${snap.turnIndex} ${chalk.dim(`(${time})`)} — ${files}`);
+          });
+          lines.push('');
+          lines.push(chalk.dim(`  Usage: /rewind <index> to undo back to that snapshot`));
+          lines.push('');
+          setStaticItems((prev) => [
+            ...prev,
+            { id: `rewind-${Date.now()}`, type: 'user' as const, content: lines.join('\n') },
+          ]);
+        } else {
+          const targetIdx = parseInt(arg, 10);
+          if (isNaN(targetIdx) || targetIdx < 1 || targetIdx > undoStack.length) {
+            setStaticItems((prev) => [
+              ...prev,
+              { id: `rewind-${Date.now()}`, type: 'user' as const, content: chalk.red(`\n  Invalid index: ${arg}. Use /rewind to list available snapshots (1-${undoStack.length}).\n`) },
+            ]);
+            return;
+          }
+          // Undo repeatedly from the top of the stack back to the target level
+          const undoCount = undoStack.length - targetIdx + 1;
+          const allReverted: string[] = [];
+          let lastTurnIndex = 0;
+          for (let i = 0; i < undoCount; i++) {
+            const result = await snapshotManager.undo();
+            if (result) {
+              allReverted.push(...result.reverted);
+              lastTurnIndex = result.turnIndex;
+            } else {
+              break;
+            }
+          }
+          if (allReverted.length > 0) {
+            const uniqueFiles = [...new Set(allReverted)];
+            const fileList = uniqueFiles.map((f) => chalk.cyan(f)).join(', ');
+            setStaticItems((prev) => [
+              ...prev,
+              {
+                id: `rewind-${Date.now()}`,
+                type: 'user' as const,
+                content: `\n  ${chalk.green(figures.tick)} Rewound ${undoCount} snapshot(s) back to turn ${lastTurnIndex}. Reverted ${uniqueFiles.length} file(s): ${fileList}\n`,
+              },
+            ]);
+          } else {
+            setStaticItems((prev) => [
+              ...prev,
+              { id: `rewind-${Date.now()}`, type: 'user' as const, content: chalk.dim('\n  Nothing was reverted.\n') },
+            ]);
+          }
         }
         return;
       }
@@ -1422,6 +1577,44 @@ export const App: React.FC<AppProps> = ({
         return;
       }
 
+      // A1: /effort — show or set effort level
+      if (lower === '/effort' || lower.startsWith('/effort ')) {
+        const arg = trimmed.slice('/effort'.length).trim().toLowerCase();
+        const validLevels = ['quick', 'balanced', 'thorough'] as const;
+        if (!arg) {
+          // Show current level
+          const current = config.get('effortLevel') ?? 'balanced';
+          setStaticItems((prev) => [
+            ...prev,
+            {
+              id: `effort-${Date.now()}`,
+              type: 'user' as const,
+              content: `\n  ${chalk.bold('Effort level:')} ${chalk.green(current)}\n  ${chalk.dim('Usage: /effort quick | balanced | thorough')}\n`,
+            },
+          ]);
+        } else if (validLevels.includes(arg as any)) {
+          config.set('effortLevel', arg as 'quick' | 'balanced' | 'thorough');
+          setStaticItems((prev) => [
+            ...prev,
+            {
+              id: `effort-${Date.now()}`,
+              type: 'user' as const,
+              content: chalk.green(`\n  ${figures.tick} Effort level set to ${chalk.bold(arg)}\n`),
+            },
+          ]);
+        } else {
+          setStaticItems((prev) => [
+            ...prev,
+            {
+              id: `effort-${Date.now()}`,
+              type: 'user' as const,
+              content: chalk.red(`\n  ${figures.cross} Invalid effort level "${arg}". Use: quick, balanced, thorough\n`),
+            },
+          ]);
+        }
+        return;
+      }
+
       if (lower === '/compact' || lower.startsWith('/compact ')) {
         const focusText = trimmed.slice('/compact'.length).trim() || undefined;
         const pct = Math.round(agent.getTokenUsagePct() * 100);
@@ -1553,6 +1746,23 @@ export const App: React.FC<AppProps> = ({
       }
 
       // Sprint 35 / S48: Toggle plan mode
+      // U1: /vim — toggle vim-style keybindings
+      if (lower === '/vim') {
+        dispatch({ type: 'TOGGLE_VIM_MODE' });
+        const newMode = !state.vimMode;
+        setStaticItems((prev) => [
+          ...prev,
+          {
+            id: `vim-${Date.now()}`,
+            type: 'user' as const,
+            content: newMode
+              ? chalk.yellow(`\n  ${figures.arrowRight} Vim mode ON — h/j/k/l navigation, i/a/o to insert, Esc for normal mode\n`)
+              : chalk.green(`\n  ${figures.arrowRight} Vim mode OFF — standard keybindings restored\n`),
+          },
+        ]);
+        return;
+      }
+
       if (lower === '/plan') {
         dispatch({ type: 'TOGGLE_PLAN_MODE' });
         const newMode = !state.planMode;
@@ -1635,6 +1845,119 @@ export const App: React.FC<AppProps> = ({
         return;
       }
 
+      // E1: /skills — list available skills
+      if (lower === '/skills') {
+        if (skills.length === 0) {
+          setStaticItems((prev) => [
+            ...prev,
+            {
+              id: `skills-${Date.now()}`,
+              type: 'user' as const,
+              content:
+                chalk.dim('\n  No skills loaded.\n') +
+                chalk.dim('  Add skills in .agent/skills/<name>/SKILL.md\n'),
+            },
+          ]);
+        } else {
+          const lines = ['\n' + chalk.bold('Available skills:')];
+          for (const skill of skills) {
+            lines.push(`  ${chalk.green(skill.name)}  ${chalk.dim(skill.description)}`);
+          }
+          lines.push('');
+          lines.push(chalk.dim('  Use /skill <name> to invoke a skill.'));
+          lines.push('');
+          setStaticItems((prev) => [
+            ...prev,
+            {
+              id: `skills-${Date.now()}`,
+              type: 'user' as const,
+              content: lines.join('\n'),
+            },
+          ]);
+        }
+        return;
+      }
+
+      // E1: /skill <name> [args] — invoke a skill by injecting its instructions
+      if (lower.startsWith('/skill ')) {
+        const skillInput = trimmed.slice('/skill '.length).trim();
+        const spIdx = skillInput.indexOf(' ');
+        const skillName = spIdx !== -1 ? skillInput.slice(0, spIdx) : skillInput;
+        const skillArgs = spIdx !== -1 ? skillInput.slice(spIdx + 1).trim() : '';
+
+        const skill = skills.find((s) => s.name.toLowerCase() === skillName.toLowerCase());
+        if (!skill) {
+          const available = skills.length > 0 ? skills.map((s) => s.name).join(', ') : 'none';
+          setStaticItems((prev) => [
+            ...prev,
+            {
+              id: `skill-err-${Date.now()}`,
+              type: 'user' as const,
+              content:
+                chalk.red(`\n  ${figures.cross} Unknown skill: ${skillName}\n`) +
+                chalk.dim(`  Available: ${available}\n`),
+            },
+          ]);
+          return;
+        }
+
+        // Build the prompt: skill instructions + any user args
+        const skillPrompt = skillArgs
+          ? `[SKILL: ${skill.name}]\n${skill.instructions}\n\n${skillArgs}`
+          : `[SKILL: ${skill.name}]\n${skill.instructions}`;
+
+        // Submit as an agent turn (same pattern as custom commands)
+        ctrlCCount.current = 0;
+        turnCounter.current++;
+        const turnId = turnCounter.current;
+        dispatch({ type: 'ADD_USER_MESSAGE', content: trimmed });
+        setStaticItems((prev) => [
+          ...prev,
+          {
+            id: `user-${turnId}`,
+            type: 'user-badge',
+            text: trimmed,
+          },
+        ]);
+        dispatch({ type: 'START_RUN' });
+        snapshotManager?.startTurn();
+        const startTime = Date.now();
+        let fullResponse = '';
+        try {
+          if (state.planMode) {
+            fullResponse = await agent.chat(
+              `[PLAN MODE — read-only exploration, do NOT modify files]\n${skillPrompt}`,
+            );
+          } else if (isStreaming) {
+            const stream = agent.streamChat(skillPrompt);
+            for await (const chunk of stream) {
+              fullResponse += chunk;
+              dispatch({ type: 'STREAM_CHUNK', chunk });
+            }
+          } else {
+            fullResponse = await agent.chat(skillPrompt);
+          }
+        } catch (error: unknown) {
+          logError(error, 'Skill');
+          dispatch({
+            type: 'SET_ERROR',
+            message: formatErrorMessage(error),
+            isAuth: isAuthError(error),
+          });
+          return;
+        }
+        const elapsed = ((Date.now() - startTime) / 1000).toFixed(1);
+        if (fullResponse) {
+          setStaticItems((prev) => [
+            ...prev,
+            { id: `assistant-${turnId}`, type: 'assistant', content: fullResponse },
+            { id: `timing-${turnId}`, type: 'timing', elapsed },
+          ]);
+        }
+        dispatch({ type: 'FINISH_RUN', response: fullResponse });
+        return;
+      }
+
       // Sprint 34: Handle custom slash commands
       if (trimmed.startsWith('/')) {
         const spaceIdx = trimmed.indexOf(' ');
@@ -1702,6 +2025,68 @@ export const App: React.FC<AppProps> = ({
               chalk.dim('  Type /help or use the arrow keys to see available commands.\n'),
           },
         ]);
+        return;
+      }
+
+      // U5: ! Bash Mode — run shell command directly, show output, inject into context
+      if (trimmed.startsWith('!')) {
+        const cmd = trimmed.slice(1).trim();
+        if (!cmd) return;
+
+        turnCounter.current++;
+        const turnId = turnCounter.current;
+
+        // Show the user's bash command as a badge
+        setStaticItems((prev) => [
+          ...prev,
+          {
+            id: `user-${turnId}`,
+            type: 'user-badge',
+            text: trimmed,
+          },
+        ]);
+
+        let output: string;
+        let success = true;
+        try {
+          const { execSync } = await import('child_process');
+          output = execSync(cmd, {
+            encoding: 'utf-8',
+            maxBuffer: 5 * 1024 * 1024,
+            timeout: 30_000,
+            cwd: process.cwd(),
+          });
+        } catch (err: unknown) {
+          success = false;
+          // execSync throws on non-zero exit — capture stderr + stdout from the error
+          const execErr = err as { stdout?: string; stderr?: string; message?: string };
+          output = (execErr.stdout || '') + (execErr.stderr || '') || execErr.message || String(err);
+        }
+
+        // Truncate very long output for display
+        const displayOutput = output.length > 10_000
+          ? output.slice(0, 10_000) + `\n... (truncated, ${output.length.toLocaleString()} chars total)`
+          : output;
+
+        // Show output in static items
+        const statusIcon = success ? chalk.green(figures.tick) : chalk.red(figures.cross);
+        setStaticItems((prev) => [
+          ...prev,
+          {
+            id: `bash-${turnId}`,
+            type: 'user' as const,
+            content: `\n  ${statusIcon} ${chalk.dim('$')} ${chalk.bold(cmd)}\n${chalk.dim(displayOutput)}\n`,
+          },
+        ]);
+
+        // Inject command + output into agent context so it knows what happened
+        const contextOutput = output.length > 50_000
+          ? output.slice(0, 50_000) + '\n[...truncated]'
+          : output;
+        agent.injectSyntheticContext(
+          `[User ran shell command directly]\n$ ${cmd}\n\nExit: ${success ? 0 : 'non-zero'}\nOutput:\n${contextOutput}`,
+        );
+
         return;
       }
 
@@ -2309,6 +2694,7 @@ export const App: React.FC<AppProps> = ({
         lastInputTokens={state.lastInputTokens}
         lastOutputTokens={state.lastOutputTokens}
         backgroundTaskCount={state.backgroundTasks.filter(t => t.status === 'running').length}
+        effortLevel={config.get('effortLevel') ?? 'balanced'}
       />
 
       {(state.phase.type === 'idle' || state.phase.type === 'running') && (
@@ -2317,6 +2703,7 @@ export const App: React.FC<AppProps> = ({
             onSubmit={handleSubmit}
             extraCommands={customCommands}
             dimmed={state.phase.type === 'running'}
+            vimMode={state.vimMode}
           />
         </Box>
       )}
