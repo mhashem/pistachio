@@ -173,7 +173,10 @@ export function resetCircuitBreaker(providerId?: string): void {
  * Format: "provider:model" (e.g. "openai:gpt-4o") or just "model" (inherits current provider).
  * Exported for unit testing.
  */
-export function parseFallbackSpec(spec: string, currentProvider: string): { provider: string; model: string } {
+export function parseFallbackSpec(
+  spec: string,
+  currentProvider: string,
+): { provider: string; model: string } {
   const colonIdx = spec.indexOf(':');
   if (colonIdx > 0) {
     return { provider: spec.slice(0, colonIdx), model: spec.slice(colonIdx + 1) };
@@ -193,15 +196,18 @@ export function createFallbackModel(currentProvider: string): LanguageModel | un
   const { provider, model } = parseFallbackSpec(fallbackSpec, currentProvider);
 
   // Resolve API key / host for the fallback provider
-  const apiKey = config.get('apiKey') || process.env.OPENAI_API_KEY || process.env.ANTHROPIC_API_KEY;
-  const host = provider === 'ollama' ? (process.env.OLLAMA_HOST ?? config.get('ollamaHost')) : undefined;
+  const apiKey =
+    config.get('apiKey') || process.env.OPENAI_API_KEY || process.env.ANTHROPIC_API_KEY;
+  const host =
+    provider === 'ollama' ? (process.env.OLLAMA_HOST ?? config.get('ollamaHost')) : undefined;
 
   // For Gemini fallback, resolve OAuth2 config
   let geminiOptions: any;
   if (provider === 'gemini') {
     const tokenUrl = process.env.GEMINI_OAUTH2_TOKEN_URL ?? config.get('geminiOAuth2')?.tokenUrl;
     const clientId = process.env.GEMINI_OAUTH2_CLIENT_ID ?? config.get('geminiOAuth2')?.clientId;
-    const clientSecret = process.env.GEMINI_OAUTH2_CLIENT_SECRET ?? config.get('geminiOAuth2')?.clientSecret;
+    const clientSecret =
+      process.env.GEMINI_OAUTH2_CLIENT_SECRET ?? config.get('geminiOAuth2')?.clientSecret;
     const geminiBaseURL = process.env.GEMINI_BASE_URL ?? config.get('geminiBaseURL') ?? undefined;
     const geminiProject = process.env.GEMINI_PROJECT ?? config.get('geminiProject') ?? undefined;
     const geminiLocation = process.env.GEMINI_LOCATION ?? config.get('geminiLocation') ?? undefined;
@@ -751,7 +757,10 @@ export const LLMStream = {
       logger.warn(
         `Rate limit exhausted on ${providerId}/${modelId} — falling back to ${effectiveProviderId}/${effectiveModelId}`,
       );
-      result = await withRetry(() => makeObjectCall(fallbackModel as any, undefined), effectiveProviderId);
+      result = await withRetry(
+        () => makeObjectCall(fallbackModel as any, undefined),
+        effectiveProviderId,
+      );
     }
 
     const usage = result.usage;
@@ -864,7 +873,10 @@ export const LLMStream = {
       logger.warn(
         `Rate limit exhausted on ${providerId}/${modelId} — falling back to ${effectiveProviderId}/${effectiveModelId}`,
       );
-      result = await withRetry(() => makeGenerateCall(fallbackModel as any, undefined), effectiveProviderId);
+      result = await withRetry(
+        () => makeGenerateCall(fallbackModel as any, undefined),
+        effectiveProviderId,
+      );
     }
 
     const loopDetected = getLoopDetected();
@@ -1067,7 +1079,12 @@ export const LLMStream = {
     };
 
     // Run primary model stream with retries
-    const primaryStream = runStreamLoop(model as any, providerOptions, providerId, maxStreamRetries);
+    const primaryStream = runStreamLoop(
+      model as any,
+      providerOptions,
+      providerId,
+      maxStreamRetries,
+    );
     let primaryDone = false;
     // Exhaust the async generator, yielding text chunks along the way
     while (true) {
@@ -1090,7 +1107,12 @@ export const LLMStream = {
           `Rate limit exhausted on ${providerId}/${modelId} — falling back to ${effectiveProviderId}/${effectiveModelId}`,
         );
 
-        const fallbackStream = runStreamLoop(fallbackModel as any, undefined, effectiveProviderId, maxStreamRetries);
+        const fallbackStream = runStreamLoop(
+          fallbackModel as any,
+          undefined,
+          effectiveProviderId,
+          maxStreamRetries,
+        );
         let fallbackDone = false;
         while (true) {
           const next = await fallbackStream.next();

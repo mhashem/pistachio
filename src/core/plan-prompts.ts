@@ -36,9 +36,6 @@ export function generatePlanFileStub(title: string): string {
 
 ## Risks
 <!-- Potential issues and mitigations -->
-
-## Alternatives Considered
-<!-- Other approaches that were evaluated and why they were rejected -->
 `;
 }
 
@@ -55,7 +52,7 @@ export function buildPlanSyntheticMessage(session: PlanSession): string {
     })
     .join('\n');
 
-  return `[PLAN MODE — Phase ${session.phase}/5: ${phase.name}]
+  return `[PLAN MODE — Phase ${session.phase}/2: ${phase.name}]
 
 You are working on plan: "${session.title}"
 Plan file: ${session.filePath}
@@ -85,31 +82,12 @@ function getPhaseInstructions(phase: PlanPhase): string {
       );
     case 2:
       return (
-        'DESIGN: Draft your implementation approach.\n' +
-        '- Based on your exploration findings, outline 1-3 possible approaches.\n' +
-        '- For each approach, list the files to create/modify and the key changes.\n' +
-        '- Write the Approach section of the plan file.'
-      );
-    case 3:
-      return (
-        'SYNTHESIZE: Evaluate trade-offs and select the best approach.\n' +
-        '- Compare approaches on: complexity, risk, maintainability, and scope.\n' +
-        '- Document the chosen approach and why alternatives were rejected.\n' +
-        '- Write the Alternatives Considered section of the plan file.'
-      );
-    case 4:
-      return (
-        'WRITE: Finalize the plan with detailed implementation steps.\n' +
-        '- Write the Steps section with specific file paths and changes.\n' +
-        '- Include the Risks section with mitigations.\n' +
-        '- Ensure the plan is complete enough for another agent to execute it.'
-      );
-    case 5:
-      return (
-        'EXIT: Present the plan for user approval.\n' +
-        '- Summarize the key points of the plan.\n' +
-        '- Call the plan_exit tool to transition back to build mode.\n' +
-        '- The plan file will remain in .agent/plans/ for reference.'
+        'PLAN: Draft a complete implementation plan.\n' +
+        '- Based on your exploration findings, outline the approach and rationale.\n' +
+        '- Write detailed Steps with specific file paths and changes.\n' +
+        '- Include Risks with mitigations.\n' +
+        '- Ensure the plan is complete enough for another agent to execute it.\n' +
+        '- When done, call plan_exit to present the plan for user approval.'
       );
   }
 }
@@ -121,13 +99,10 @@ export function buildPlanEnterResponse(session: PlanSession): string {
   return `Plan session started: "${session.title}"
 Plan file created: ${session.filePath}
 
-You are now in Plan Mode with a 5-phase workflow:
+You are now in Plan Mode with a 2-phase workflow:
 
-  Phase 1: Explore — Map relevant code with explore sub-agents
-  Phase 2: Design — Draft approach and identify options
-  Phase 3: Synthesize — Weigh trade-offs and select approach
-  Phase 4: Write — Persist structured plan to file
-  Phase 5: Exit — Present plan for user approval
+  Phase 1: Explore — Read relevant code, map dependencies
+  Phase 2: Plan — Draft implementation plan with steps and risks
 
 You are currently in Phase 1 (Explore). Begin by reading relevant files and using task_agent with subagent_type="explore" to map the codebase.
 

@@ -415,7 +415,12 @@ export class SessionStore {
    */
   persistSnapshots(
     sessionId: string,
-    snapshots: Array<{ id: string; turnIndex: number; entries: Array<{ path: string; content: string | null }>; timestamp: number }>,
+    snapshots: Array<{
+      id: string;
+      turnIndex: number;
+      entries: Array<{ path: string; content: string | null }>;
+      timestamp: number;
+    }>,
   ): void {
     try {
       const insert = this.db.prepare(
@@ -427,7 +432,13 @@ export class SessionStore {
 
       const tx = this.db.transaction(() => {
         for (const snap of snapshots) {
-          insert.run(snap.id, sessionId, snap.turnIndex, JSON.stringify(snap.entries), snap.timestamp);
+          insert.run(
+            snap.id,
+            sessionId,
+            snap.turnIndex,
+            JSON.stringify(snap.entries),
+            snap.timestamp,
+          );
         }
         deleteOld.run(sessionId, sessionId);
       });
@@ -441,13 +452,18 @@ export class SessionStore {
   /**
    * Restore snapshots from SQLite for a session.
    */
-  restoreSnapshots(
-    sessionId: string,
-  ): Array<{ id: string; turnIndex: number; entries: Array<{ path: string; content: string | null }>; timestamp: number }> {
+  restoreSnapshots(sessionId: string): Array<{
+    id: string;
+    turnIndex: number;
+    entries: Array<{ path: string; content: string | null }>;
+    timestamp: number;
+  }> {
     try {
-      const rows = this.db.prepare(
-        'SELECT id, turn_index, entries, timestamp FROM snapshots WHERE session_id = ? ORDER BY timestamp ASC',
-      ).all(sessionId) as any[];
+      const rows = this.db
+        .prepare(
+          'SELECT id, turn_index, entries, timestamp FROM snapshots WHERE session_id = ? ORDER BY timestamp ASC',
+        )
+        .all(sessionId) as any[];
 
       return rows.map((r: any) => ({
         id: r.id,

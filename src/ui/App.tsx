@@ -45,7 +45,7 @@ import { ClarificationPrompt } from './ClarificationPrompt.js';
 import { PauseMenu } from './PauseMenu.js';
 import { ContinuationGate } from './ContinuationGate.js';
 import { Onboarding } from './Onboarding.js';
-import { AgentCoreV2, COMPACTION_WARN_PCT } from '../core/agent.js';
+import { AgentCoreV2, COMPACTION_STAGE1_PCT } from '../core/agent.js';
 import type { StepLimitSummary, StepLogEntry } from '../core/llm-stream.js';
 import type { SpinnerFns } from '../tools/ai-sdk-adapter.js';
 import type { SnapshotManager } from '../snapshots/snapshot-manager.js';
@@ -513,6 +513,8 @@ interface AppProps {
   skills?: import('../types/agent.js').Skill[];
   /** M1: Agent registry for /agents command. */
   agentRegistry?: AgentRegistry;
+  /** S60.5: Mutable ref to todo store for periodic reminder injection. */
+  todoStoreRef?: { current: import('../tools/todo.js').TodoStore };
 }
 
 // ---------------------------------------------------------------------------
@@ -573,6 +575,7 @@ export const App: React.FC<AppProps> = ({
   hookRunner,
   skills = [],
   agentRegistry,
+  todoStoreRef,
 }) => {
   const { exit } = useApp();
   const [state, dispatch] = useReducer(reducer, initialState);
@@ -2155,6 +2158,12 @@ export const App: React.FC<AppProps> = ({
         agentInput = `${contextPrefix}${expandedInput}`;
       }
 
+      // S60.5: Periodic todo reminder every 5 turns
+      if (todoStoreRef?.current && turnCounter.current % 5 === 0 && turnCounter.current > 0) {
+        const reminder = todoStoreRef.current.reminderText();
+        if (reminder) agentInput = `${reminder}\n\n${agentInput}`;
+      }
+
       try {
         if (isStreaming) {
           const stream = agent.streamChat(agentInput);
@@ -2220,7 +2229,7 @@ export const App: React.FC<AppProps> = ({
         const usageItems: StaticItem[] = [];
 
         // Show context window usage warning when approaching the limit
-        if (usagePct >= COMPACTION_WARN_PCT) {
+        if (usagePct >= COMPACTION_STAGE1_PCT) {
           const pctStr = Math.round(usagePct * 100);
           const barLen = 20;
           const filled = Math.round(usagePct * barLen);
@@ -2686,7 +2695,7 @@ export const App: React.FC<AppProps> = ({
         planPhase={planSessionRef?.current?.phase}
         planPhaseName={
           planSessionRef?.current
-            ? (() => { const phases: Record<number, string> = { 1: 'Explore', 2: 'Design', 3: 'Synthesize', 4: 'Write', 5: 'Exit' }; return phases[planSessionRef.current.phase]; })()
+            ? (() => { const phases: Record<number, string> = { 1: 'Explore', 2: 'Plan' }; return phases[planSessionRef.current.phase]; })()
             : undefined
         }
         autoApprove={state.autoApprove}

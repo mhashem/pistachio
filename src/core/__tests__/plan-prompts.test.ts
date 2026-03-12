@@ -19,6 +19,7 @@ function makeSession(overrides: Partial<PlanSession> = {}): PlanSession {
     filePath: '/project/.agent/plans/test-plan.md',
     phase: 1,
     createdAt: new Date(),
+    approved: false,
     ...overrides,
   };
 }
@@ -36,7 +37,11 @@ describe('generatePlanFileStub', () => {
     expect(stub).toContain('## Approach');
     expect(stub).toContain('## Steps');
     expect(stub).toContain('## Risks');
-    expect(stub).toContain('## Alternatives Considered');
+  });
+
+  it('does not include Alternatives Considered section', () => {
+    const stub = generatePlanFileStub('Test');
+    expect(stub).not.toContain('Alternatives Considered');
   });
 
   it('includes creation date', () => {
@@ -54,7 +59,7 @@ describe('generatePlanFileStub', () => {
 describe('buildPlanSyntheticMessage', () => {
   it('includes phase number and name', () => {
     const msg = buildPlanSyntheticMessage(makeSession({ phase: 1 }));
-    expect(msg).toContain('Phase 1/5: Explore');
+    expect(msg).toContain('Phase 1/2: Explore');
   });
 
   it('includes plan title', () => {
@@ -71,7 +76,7 @@ describe('buildPlanSyntheticMessage', () => {
 
   it('marks current phase with arrow indicator', () => {
     const msg = buildPlanSyntheticMessage(makeSession({ phase: 2 }));
-    expect(msg).toContain('► Phase 2: Design');
+    expect(msg).toContain('► Phase 2: Plan');
   });
 
   it('includes phase-specific instructions', () => {
@@ -79,9 +84,9 @@ describe('buildPlanSyntheticMessage', () => {
     expect(msg1).toContain('EXPLORE');
     expect(msg1).toContain('task_agent');
 
-    const msg4 = buildPlanSyntheticMessage(makeSession({ phase: 4 }));
-    expect(msg4).toContain('WRITE');
-    expect(msg4).toContain('Steps section');
+    const msg2 = buildPlanSyntheticMessage(makeSession({ phase: 2 }));
+    expect(msg2).toContain('PLAN');
+    expect(msg2).toContain('Steps');
   });
 
   it('reminds about read-only constraints', () => {
@@ -109,13 +114,13 @@ describe('buildPlanEnterResponse', () => {
     expect(resp).toContain('/project/.agent/plans/auth-feature.md');
   });
 
-  it('lists all 5 phases', () => {
+  it('lists 2 phases', () => {
     const resp = buildPlanEnterResponse(makeSession());
     expect(resp).toContain('Phase 1: Explore');
-    expect(resp).toContain('Phase 2: Design');
-    expect(resp).toContain('Phase 3: Synthesize');
-    expect(resp).toContain('Phase 4: Write');
-    expect(resp).toContain('Phase 5: Exit');
+    expect(resp).toContain('Phase 2: Plan');
+    expect(resp).not.toContain('Phase 3');
+    expect(resp).not.toContain('Phase 4');
+    expect(resp).not.toContain('Phase 5');
   });
 
   it('indicates Phase 1 is active', () => {

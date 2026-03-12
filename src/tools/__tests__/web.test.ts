@@ -279,7 +279,7 @@ describe('htmlToMarkdown', () => {
 
   it('decodes common HTML entities', () => {
     const result = htmlToMarkdown('&amp; &lt; &gt; &quot; &#39; &nbsp;');
-    expect(result).toBe("& < > \" '");
+    expect(result).toBe('& < > " \'');
   });
 
   it('collapses excessive blank lines', () => {

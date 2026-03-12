@@ -32,9 +32,7 @@ export interface AgentDefinitionFile {
  * Load agent definitions from a directory of .md files.
  * Returns an array of AgentProfile objects ready to merge into BUILT_IN_PROFILES.
  */
-export async function loadAgentDefinitions(
-  agentsDir: string,
-): Promise<AgentDefinitionFile[]> {
+export async function loadAgentDefinitions(agentsDir: string): Promise<AgentDefinitionFile[]> {
   const results: AgentDefinitionFile[] = [];
 
   try {
@@ -90,8 +88,7 @@ function parseAgentDefinition(content: string, filename: string): AgentProfile |
   }
 
   const defaultToolAccess: ToolAccess =
-    frontmatter.defaultToolAccess === 'deny' ? 'deny' :
-    frontmatter.tools ? 'deny' : 'allow';
+    frontmatter.defaultToolAccess === 'deny' ? 'deny' : frontmatter.tools ? 'deny' : 'allow';
 
   return {
     name,

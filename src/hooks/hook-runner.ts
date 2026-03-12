@@ -113,7 +113,8 @@ export class HookRunner {
 
           results.push(result);
 
-          const hookLabel = cmd.type === 'command' ? cmd.command : cmd.type === 'http' ? cmd.url : 'prompt';
+          const hookLabel =
+            cmd.type === 'command' ? cmd.command : cmd.type === 'http' ? cmd.url : 'prompt';
 
           if (isBlocking && result.exitCode === 2) {
             logger.info(`Hook blocked ${event}: ${hookLabel} — ${result.stderr}`);
@@ -125,13 +126,12 @@ export class HookRunner {
           }
 
           if (result.exitCode !== 0) {
-            logger.warn(
-              `Hook ${hookLabel} exited with code ${result.exitCode}: ${result.stderr}`,
-            );
+            logger.warn(`Hook ${hookLabel} exited with code ${result.exitCode}: ${result.stderr}`);
           }
         } catch (err: unknown) {
           const msg = err instanceof Error ? err.message : String(err);
-          const hookLabel = cmd.type === 'command' ? cmd.command : cmd.type === 'http' ? cmd.url : 'prompt';
+          const hookLabel =
+            cmd.type === 'command' ? cmd.command : cmd.type === 'http' ? cmd.url : 'prompt';
           logger.error(`Hook execution error: ${hookLabel} — ${msg}`);
           results.push({ exitCode: 1, stdout: '', stderr: msg, timedOut: false });
         }
@@ -178,7 +178,10 @@ export class HookRunner {
   }
 
   /** Execute an HTTP hook — sends payload to a URL and interprets JSON response. */
-  private async executeHttpHook(cmd: HookHttpCommand, payload: HookStdinPayload): Promise<HookResult> {
+  private async executeHttpHook(
+    cmd: HookHttpCommand,
+    payload: HookStdinPayload,
+  ): Promise<HookResult> {
     const timeout = cmd.timeout ?? 15_000;
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), timeout);
@@ -218,7 +221,10 @@ export class HookRunner {
   }
 
   /** Execute a prompt hook — uses LLM to evaluate whether action should proceed. */
-  private async executePromptHook(cmd: HookPromptCommand, payload: HookStdinPayload): Promise<HookResult> {
+  private async executePromptHook(
+    cmd: HookPromptCommand,
+    payload: HookStdinPayload,
+  ): Promise<HookResult> {
     try {
       // Resolve template placeholders
       let prompt = cmd.prompt;
@@ -233,13 +239,19 @@ export class HookRunner {
       const { config } = await import('../core/config.js');
 
       // Use cheapest available model
-      const provider = (config.get('provider') ?? 'gemini') as 'openai' | 'claude' | 'gemini' | 'mock' | 'ollama';
+      const provider = (config.get('provider') ?? 'gemini') as
+        | 'openai'
+        | 'claude'
+        | 'gemini'
+        | 'mock'
+        | 'ollama';
       const modelId = provider === 'gemini' ? 'gemini-2.0-flash-lite' : config.get('model');
       const model = createModel({ provider, model: modelId });
 
       const result = await LLMStream.generateObject<{ allow: boolean; reason: string }>({
         model,
-        system: 'You are a code safety reviewer. Respond with JSON: {"allow": boolean, "reason": string}. Be concise.',
+        system:
+          'You are a code safety reviewer. Respond with JSON: {"allow": boolean, "reason": string}. Be concise.',
         messages: [{ role: 'user', content: prompt }],
         schema: {
           type: 'object',

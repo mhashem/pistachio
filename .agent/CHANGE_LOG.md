@@ -2,6 +2,189 @@
 
 ---
 
+## v0.3.7 — Sprint 61: OpenDev Gap Closure (G1-G14)
+
+**Date:** 2026-03-10
+
+### Summary
+
+Implements 14 enhancements identified from the OpenDev paper gap analysis (arXiv:2603.05344). Adds tool result summarization, graduated compaction, system reminders, conditional prompt composition, stale-read detection, edit fuzzy matching depth, server detection, multi-model routing, provider-specific prompts, prompt cache splitting, completion validation, and adaptive memory scoring.
+
+### Paper Study
+
+- `.agent/studies/opendev-paper-analysis.md` — Full gap analysis comparing Pistachio vs OpenDev across 14 dimensions with tiered prioritization.
+
+### G1: Tool Result Summarization (`src/tools/ai-sdk-adapter.ts`)
+
+| Change | Before | After |
+|--------|--------|-------|
+| Tool output handling | Raw output truncated at char limit | `summarizeToolResult()` generates compact summaries per tool type (read_file, search_files, find_files, list_directory) before truncation. Summaries include match counts, line counts, file counts. |
+
+### G2: System Reminders (`src/core/doom-loop-detector.ts`, `src/core/agent.ts`)
+
+| Change | Before | After |
+|--------|--------|-------|
+| Behavioral steering | Only doom loop escalation (L0-L3) | 4 new reminder types: exploration spiral (5+ consecutive reads), todo completion nudge (max 2), plan follow-through (one-shot), empty completion (max 2) |
+| Tool type tracking | Not tracked | `recordToolType()` tracks consecutive read-only calls; `recordToolTypesFromResponse()` in agent.ts extracts tool types from responses |
+| Exploration reminder | N/A | Injected after tool type recording when 5+ consecutive reads detected |
+
+### G3: Conditional System Prompt (`src/core/prompt-builder.ts`)
+
+| Change | Before | After |
+|--------|--------|-------|
+| Git & Deployment rules | Always included | Only included when `context.gitContext` is present |
+| Memory subsection | Always included | Only included when `autoMemory.enabled !== false` (already was) |
+
+### G4: Graduated Compaction (`src/core/agent.ts`)
+
+| Change | Before | After |
+|--------|--------|-------|
+| Compaction stages | 2 stages: microcompact at >50%, full LLM compaction at ≥90% | 4 stages: microcompact at >50%, Stage 1 (microcompact) at ≥70%, Stage 2 (aggressive microcompact, 20k protection) at ≥80%, Stage 3 (full LLM) at ≥90% |
+| `COMPACTION_WARN_PCT` | 0.7 (unused constant) | Renamed to `COMPACTION_STAGE1_PCT` (0.7), now active |
+| New constant | N/A | `COMPACTION_STAGE2_PCT` = 0.8 |
+| `microcompact()` | No parameter | Accepts optional `protectRecentTokens` (default 40k, Stage 2 uses 20k) |
+
+### G5: Dual-Memory for Thinking
+
+Already satisfied by `ConversationWindow` (summary + recent verbatim). No additional changes needed.
+
+### G6: Adaptive Memory (`src/tools/memory.ts`)
+
+| Change | Before | After |
+|--------|--------|-------|
+| Memory entries | Plain date-tagged bullets | Optional `effectiveness` parameter (`helpful`/`harmful`/`neutral`) tags entries for adaptive curation |
+| Description | No effectiveness tracking | Updated description mentions effectiveness rating |
+
+### G7: Multi-Model Routing (`src/cli.ts`)
+
+| Change | Before | After |
+|--------|--------|-------|
+| Compaction model | Always uses primary model | Auto-selects cheaper model via `selectCompactionModel()` — Haiku for Anthropic, GPT-4o-mini for OpenAI, Gemini Flash for Google |
+| Import | `selectCompactionModel` imported but unused | Now used to create `compactionModel` and pass to `AgentCoreV2` |
+
+### G8: Stale-Read Detection (`src/core/file-utils.ts`)
+
+| Change | Before | After |
+|--------|--------|-------|
+| File read tracking | N/A | `StaleReadTracker` class with `recordRead()`, `checkStale()`, `clear()` methods |
+| Detection | N/A | Compares file mtime against read timestamp; returns warning if file modified after read |
+| Export | N/A | Singleton `staleReadTracker` exported for use by read/edit tools |
+
+### G9: Edit Fuzzy Matching (`src/core/file-utils.ts`)
+
+| Change | Before | After |
+|--------|--------|-------|
+| Match passes | 3 passes: exact → normalize → Levenshtein | 4 passes: exact → normalize → deep normalize → Levenshtein |
+| Deep normalize | N/A | Handles escape sequences (`\\n`, `\\t`, `\\"`), line endings (`\r\n` → `\n`), tab-to-space conversion |
+
+### G10: Shell Server Detection (`src/tools/shell.ts`)
+
+| Change | Before | After |
+|--------|--------|-------|
+| Server commands | Fixed 30s timeout for all commands | 16 regex patterns detect server/dev commands (npm start, vite, flask, rails, nodemon, etc.) and auto-increase timeout to 120s |
+
+### G11: Batch Tool Execution
+
+Already handled by AI SDK's native parallel tool call support. No additional changes needed.
+
+### G12: Provider-Specific Prompts (`src/core/prompt-builder.ts`, `src/types/agent.ts`, `src/cli.ts`)
+
+| Change | Before | After |
+|--------|--------|-------|
+| Provider awareness | System prompt is provider-agnostic | `ProjectContext.providerId` field; `getProviderHints()` returns provider-specific guidance (Anthropic: extended thinking; OpenAI/Google: feature unavailability notes) |
+| CLI wiring | N/A | `contextManager.getProjectContext().providerId = providerName` after model creation |
+
+### G13: Prompt Caching — Two-Part Split (`src/core/prompt-builder.ts`)
+
+| Change | Before | After |
+|--------|--------|-------|
+| Prompt structure | Single monolithic string | `buildSplitPrompt()` returns `{ stable, dynamic }` — stable part (Identity, Rules, Tools) cacheable; dynamic part (Context, Memory, Git, Skills) changes per session |
+
+### G14: Completion Validation (`src/core/agent.ts`)
+
+| Change | Before | After |
+|--------|--------|-------|
+| Todo enforcement | No validation at turn completion | `looksLikeCompletion()` heuristic detects completion phrases; triggers `getTodoCompletionReminder()` if pending todos remain |
+| TodoStore access | Agent had no reference to TodoStore | `AgentOptions.todoStore` field; wired in `cli.ts` |
+
+### Tier 3 Decision: Plan Mode
+
+Kept Pistachio's 4-tool state machine + prompt-level heuristics (matches Claude Code pattern). OpenDev's subagent approach not adopted — Sprint 60.5's 2-phase simplification already addressed brittleness. Documented in `.agent/studies/opendev-paper-analysis.md`.
+
+### Test Updates (`src/core/__tests__/prompt-builder.test.ts`)
+
+- Updated commit discipline test to require `gitContext` in context
+- Added G3 test: git rules omitted when no git context
+- Added G12 test: provider hints for anthropic, omitted for unknown
+- Added G13 test: split prompt separates stable/dynamic parts
+
+### Verification
+
+- `tsc`: zero errors
+- `vitest run`: 73 tests pass across changed files (5 pre-existing failures in unrelated dist/ test files)
+
+---
+
+## v0.3.6 — Sprint 60.5: Prompt Rewrite & Plan Mode Alignment
+
+**Date:** 2026-03-10
+
+### Summary
+
+Rewrites the system prompt from ~4.5k to ~2.5k tokens (47% reduction), simplifies plan mode from 5 phases to 2, and adds periodic todo reminders. Aligns prompt architecture with Claude Code's proven patterns: flat MUST/NEVER rules, conciseness enforcement, anti-over-engineering guidance, and prompt-level plan approval.
+
+### Prompt Builder Rewrite (`src/core/prompt-builder.ts`)
+
+| Change | Before | After |
+|--------|--------|-------|
+| **Reasoning Protocol (Section B)** | 4-step TOAAS loop (Thought/Action/Observation/Summary) forced on every step | **Deleted** — frontier models don't need explicit CoT forcing; bloated output 20-30% |
+| **Agentic Loop (Section C)** | 4-phase loop (Explore/Plan/Implement/Verify) with detailed sub-bullets | Collapsed into flat **Mandatory Rules** with MUST/NEVER constraints: Reading, Scope, Code Style, Verification, Git & Deployment |
+| **Verification Mandate (Section D)** | Separate section with `VERY IMPORTANT` emphasis and `npm test`/`npm run typecheck` | **Deleted** — merged into Mandatory Rules → Verification subsection |
+| **Task-Type Workflows (Section E)** | 5 workflow templates (Design/Bug Fix/Feature/Refactor/Explain) | **Deleted** — any frontier model already knows these patterns |
+| **Tool Selection Guide (Section C)** | Large markdown table with 17 rows | Compact 7-line bullet list |
+| **Safety (Section B.5)** | 4 subsections (Confirmation, Deletion, Safety Nets, Transparency) | Trimmed to 5 flat rules |
+| **Conciseness** | Not enforced | New output rules: "fewer than 4 lines", no preamble/postamble, minimize output tokens |
+| **Anti-over-engineering** | Not present | "SMALLEST change", "Do NOT add features", "Three similar lines > premature abstraction" |
+| **Commit discipline** | Scattered across safety section | Explicit: "NEVER commit/push unless user asks", no force-push/hard-reset |
+| **Memory subsection** | 10-line block with categories and format rules | 2-line compact version |
+
+### Plan Mode Simplification (5 → 2 phases)
+
+| File | Before | After |
+|------|--------|-------|
+| `src/core/plan-session.ts` | `PlanPhase = 1 \| 2 \| 3 \| 4 \| 5` with 5 phase entries | `PlanPhase = 1 \| 2` — Explore + Plan. Added `approved: boolean` field to `PlanSession`. |
+| `src/core/plan-prompts.ts` | 5-phase instructions, "Alternatives Considered" in stub, `Phase N/5` format | 2-phase instructions, removed "Alternatives Considered", `Phase N/2` format |
+| `src/tools/plan-advance.ts` | Boundary at `>= 5`, "5-phase" description | Boundary at `>= 2`, "2-phase" description |
+| `src/tools/plan-enter.ts` | "5-phase workflow" description, no `approved` field | "2-phase workflow", session created with `approved: false` |
+| `src/tools/plan-exit.ts` | "Call this when finalized in Phase 5", generic exit message | "Call this when finalized in Phase 2", exit message includes "Do NOT begin implementation until the user explicitly approves" |
+| `src/core/agent-profiles.ts` | `PLAN_PROFILE.systemPromptExtension`: 4-step planning workflow | Rewritten for 2-phase workflow (Explore, Plan) |
+| `src/ui/App.tsx` | StatusBar phase names: 5 entries (Explore/Design/Synthesize/Write/Exit) | 2 entries (Explore/Plan) |
+
+### Todo Reminder System
+
+| File | Change |
+|------|--------|
+| `src/tools/todo.ts` | Added `reminderText(): string \| null` to `TodoStore` — returns `[Todo: N/M done. Pending: ...]` or null |
+| `src/cli.ts` | Created `todoStoreRef: { current: TodoStore }`, passed to App component |
+| `src/ui/App.tsx` | Accepts `todoStoreRef` prop. Every 5 turns, injects todo reminder into agent input if pending items exist. |
+
+### Test Updates
+
+| File | Change |
+|------|--------|
+| `src/core/__tests__/prompt-builder.test.ts` | Removed: Section B (TOAAS), D (Verification Mandate), E (Task-Type Workflows) tests. Added: Conciseness, Anti-over-engineering, Commit discipline, Tool Usage tests. |
+| `src/core/__tests__/plan-session.test.ts` | `PLAN_PHASES` length: 5 → 2. Phase range: `[1,2,3,4,5]` → `[1,2]`. Session creation includes `approved: false`. |
+| `src/core/__tests__/plan-prompts.test.ts` | `Phase 1/5` → `Phase 1/2`. Removed Phase 3/4/5 checks. Removed "Alternatives Considered" check. Added Phase 2 "PLAN" instruction test. |
+| `src/tools/__tests__/plan-tools.test.ts` | All sessions include `approved: false`. Phase boundary tests: 5 → 2. Sequential advance test removed (only 1→2 now). Exit message checks approval instruction. |
+| `src/tools/__tests__/todo.test.ts` | Added 3 `reminderText()` tests: null when empty, null when all done, returns pending summary. |
+
+### Verification
+
+- `tsc`: zero errors
+- `vitest`: 2636 tests pass, 204 test files pass
+
+---
+
 ## v0.3.5 — Sprint 60: Open Platform — Extensibility, Intelligence, UI Excellence
 
 **Date:** 2026-03-09

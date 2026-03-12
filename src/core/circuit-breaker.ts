@@ -51,9 +51,7 @@ export class CircuitBreaker {
         this.state = 'half-open';
         this.successCount = 0;
       } else {
-        throw new CircuitOpenError(
-          this.config.cooldownMs - (Date.now() - this.lastFailureTime),
-        );
+        throw new CircuitOpenError(this.config.cooldownMs - (Date.now() - this.lastFailureTime));
       }
     }
   }
@@ -96,9 +94,7 @@ export class CircuitBreaker {
 
 export class CircuitOpenError extends Error {
   constructor(public readonly cooldownRemainingMs: number) {
-    super(
-      `Circuit breaker open — retry in ${Math.ceil(cooldownRemainingMs / 1000)}s`,
-    );
+    super(`Circuit breaker open — retry in ${Math.ceil(cooldownRemainingMs / 1000)}s`);
     this.name = 'CircuitOpenError';
   }
 }

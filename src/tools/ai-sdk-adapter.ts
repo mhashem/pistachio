@@ -22,6 +22,60 @@ const DEFAULT_MAX_TOOL_TOKENS = 5_000;
 const HEAD_RATIO = 0.6;
 const TAIL_RATIO = 0.3;
 
+/**
+ * G1: Per-tool-type summarization at ingestion.
+ *
+ * Creates compact summaries for tool outputs BEFORE they enter conversation history.
+ * This prevents context bloat from ever occurring, rather than cleaning it up post-hoc.
+ *
+ * Strategy by tool type:
+ * - File reads → metadata only ("Read file (142 lines, 4831 chars)")
+ * - Searches → match count ("23 matches found")
+ * - Directory listings → item count ("Listed 47 items")
+ * - Commands → short kept verbatim, long → line count
+ * - Errors → truncated with prefix
+ */
+function summarizeToolResult(toolName: string, result: string): string | null {
+  // Only summarize large outputs (>500 chars)
+  if (result.length <= 500) return null;
+
+  const lines = result.split('\n').length;
+  const chars = result.length;
+
+  switch (toolName) {
+    case 'read_file':
+    case 'read_file_window':
+      return `[Summary: Read file — ${lines} lines, ${chars.toLocaleString()} chars. Use read_file again to see full content.]`;
+
+    case 'search_files': {
+      const matchCount = (result.match(/^\d+:/gm) || []).length;
+      return matchCount > 0
+        ? `[Summary: Search completed — ${matchCount} matches found across ${chars.toLocaleString()} chars of output. Full results available if needed.]`
+        : null;
+    }
+
+    case 'find_files': {
+      const fileCount = result.split('\n').filter((l) => l.trim()).length;
+      return `[Summary: Found ${fileCount} files. Full listing available if needed.]`;
+    }
+
+    case 'list_directory': {
+      const itemCount = result.split('\n').filter((l) => l.trim()).length;
+      return `[Summary: Listed ${itemCount} items. Full listing available if needed.]`;
+    }
+
+    case 'run_shell_command':
+      // Keep short outputs verbatim; summarize long ones
+      if (lines > 50) {
+        return null; // Let truncateToolOutput handle long shell output (preserves head+tail)
+      }
+      return null;
+
+    default:
+      return null;
+  }
+}
+
 export type HitlFn = (
   toolName: string,
   args: unknown,
@@ -72,7 +126,13 @@ function truncateToolOutput(raw: unknown, toolName: string): string {
  * Preserves isSafe/HITL semantics, hook lifecycle, spinner management, and output truncation.
  */
 /** Tools that modify files — snapshot capture happens before these execute. */
-const SNAPSHOT_TOOLS = new Set(['write_file', 'delete_file', 'move_file', 'edit_file', 'multi_edit']);
+const SNAPSHOT_TOOLS = new Set([
+  'write_file',
+  'delete_file',
+  'move_file',
+  'edit_file',
+  'multi_edit',
+]);
 
 export function adaptTool(
   t: Tool,
@@ -314,10 +374,12 @@ export function adaptTool(
         // 5. Resume global spinner
         spinnerFns?.start('Thinking...');
 
-        // 6. Truncate output and log result summary
-        const output = truncateToolOutput(result, t.name);
+        // 6. Summarize + truncate output
+        const raw = typeof result === 'string' ? result : JSON.stringify(result);
+        const summary = summarizeToolResult(t.name, raw);
+        const output = summary ?? truncateToolOutput(result, t.name);
         logger.info(
-          `[Tool] ${t.name} — output (${output.length} chars): ${output.slice(0, 300)}${output.length > 300 ? '…' : ''}`,
+          `[Tool] ${t.name} — output (${output.length} chars${summary ? ', summarized' : ''}): ${output.slice(0, 300)}${output.length > 300 ? '…' : ''}`,
         );
         return output;
       } catch (error: any) {

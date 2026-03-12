@@ -80,7 +80,14 @@ const TOOL_CATEGORIES: Record<string, ToolCategory> = {
 
 /** Categories allowed in plan mode. */
 const PLAN_MODE_CATEGORIES: Set<ToolCategory> = new Set([
-  'read', 'search', 'memory', 'agent', 'web', 'git', 'code-intel', 'plan',
+  'read',
+  'search',
+  'memory',
+  'agent',
+  'web',
+  'git',
+  'code-intel',
+  'plan',
 ]);
 
 export interface FilterOptions {

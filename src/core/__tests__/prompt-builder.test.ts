@@ -25,63 +25,76 @@ describe('PromptBuilder', () => {
     });
   });
 
-  describe('Section B — The Agentic Loop', () => {
-    it('includes the four loop phases', () => {
+  describe('Conciseness', () => {
+    it('enforces concise output rules', () => {
       const prompt = builder.buildSystemPrompt(emptyContext, noSkills);
-      expect(prompt).toContain('Phase 1');
-      expect(prompt).toContain('Phase 2');
-      expect(prompt).toContain('Phase 3');
-      expect(prompt).toContain('Phase 4');
+      expect(prompt).toContain('fewer than 4 lines');
+      expect(prompt).toContain('No preamble');
+      expect(prompt).toContain('Minimize output tokens');
     });
+  });
 
-    it('uses NEVER for file-content guessing', () => {
+  describe('Approach Selection', () => {
+    it('includes approach classification guidance', () => {
+      const prompt = builder.buildSystemPrompt(emptyContext, noSkills);
+      expect(prompt).toContain('Just do it');
+      expect(prompt).toContain('Research first');
+      expect(prompt).toContain('Enter plan mode');
+      expect(prompt).toContain('plan_enter');
+    });
+  });
+
+  describe('Mandatory Rules', () => {
+    it('includes reading rules', () => {
       const prompt = builder.buildSystemPrompt(emptyContext, noSkills);
       expect(prompt).toContain('NEVER guess file contents');
-    });
-
-    it('requires stating a plan before writing', () => {
-      const prompt = builder.buildSystemPrompt(emptyContext, noSkills);
-      expect(prompt).toContain('State your plan');
-    });
-
-    it('enforces narration and summary for each step', () => {
-      const prompt = builder.buildSystemPrompt(emptyContext, noSkills);
-      expect(prompt).toContain('ONE-SENTENCE update');
-    });
-  });
-
-  describe('Section C — Tool Selection Guide', () => {
-    it('includes tool selection table', () => {
-      const prompt = builder.buildSystemPrompt(emptyContext, noSkills);
-      expect(prompt).toContain('Tool Selection Guide');
+      expect(prompt).toContain('NEVER edit a file you have not read');
       expect(prompt).toContain('search_files');
-      expect(prompt).toContain('read_file');
+    });
+
+    it('includes anti-over-engineering rules', () => {
+      const prompt = builder.buildSystemPrompt(emptyContext, noSkills);
+      expect(prompt).toContain('SMALLEST change');
+      expect(prompt).toContain('Do NOT add features');
+      expect(prompt).toContain('premature abstraction');
+    });
+
+    it('includes commit discipline when git context present', () => {
+      const context: ProjectContext = { gitContext: 'Branch: main' };
+      const prompt = builder.buildSystemPrompt(context, noSkills);
+      expect(prompt).toContain('NEVER commit unless the user explicitly asks');
+      expect(prompt).toContain('NEVER push unless the user explicitly asks');
+      expect(prompt).toContain('git push --force');
+    });
+
+    it('omits git rules when no git context (G3)', () => {
+      const prompt = builder.buildSystemPrompt(emptyContext, noSkills);
+      expect(prompt).not.toContain('NEVER commit unless');
+      expect(prompt).not.toContain('git push --force');
+    });
+
+    it('includes verification rules', () => {
+      const prompt = builder.buildSystemPrompt(emptyContext, noSkills);
+      expect(prompt).toContain('Run type checker');
+      expect(prompt).toContain('Fix every failure');
+    });
+  });
+
+  describe('Tool Usage', () => {
+    it('includes tool usage guidelines', () => {
+      const prompt = builder.buildSystemPrompt(emptyContext, noSkills);
       expect(prompt).toContain('edit_file');
+      expect(prompt).toContain('search_files');
       expect(prompt).toContain('write_file');
+      expect(prompt).toContain('todo_write');
     });
   });
 
-  describe('Section D — Verification Mandate', () => {
-    it('includes VERY IMPORTANT typecheck mandate', () => {
+  describe('Safety', () => {
+    it('includes HITL rules', () => {
       const prompt = builder.buildSystemPrompt(emptyContext, noSkills);
-      expect(prompt).toContain('VERY IMPORTANT');
-      expect(prompt).toContain('typecheck');
-    });
-
-    it('requires tests to pass', () => {
-      const prompt = builder.buildSystemPrompt(emptyContext, noSkills);
-      expect(prompt).toContain('npm test');
-    });
-  });
-
-  describe('Section E — Task-Type Workflows', () => {
-    it('includes all five workflow types', () => {
-      const prompt = builder.buildSystemPrompt(emptyContext, noSkills);
-      expect(prompt).toContain('Bug Fix');
-      expect(prompt).toContain('New Feature');
-      expect(prompt).toContain('Refactor');
-      expect(prompt).toContain('Explain');
-      expect(prompt).toContain('Design');
+      expect(prompt).toContain('NEVER bypass HITL');
+      expect(prompt).toContain('do NOT retry');
     });
   });
 
@@ -136,6 +149,32 @@ describe('PromptBuilder', () => {
       const prompt = builder.buildSystemPrompt(context, noSkills);
       expect(prompt).toContain('Custom Instructions');
       expect(prompt).toContain('Always use tabs.');
+    });
+  });
+
+  describe('G12 — Provider-specific sections', () => {
+    it('includes provider hints for anthropic', () => {
+      const context: ProjectContext = { providerId: 'anthropic' };
+      const prompt = builder.buildSystemPrompt(context, noSkills);
+      expect(prompt).toContain('Provider Notes');
+      expect(prompt).toContain('Extended thinking');
+    });
+
+    it('omits provider hints for unknown providers', () => {
+      const context: ProjectContext = { providerId: 'unknown' };
+      const prompt = builder.buildSystemPrompt(context, noSkills);
+      expect(prompt).not.toContain('Provider Notes');
+    });
+  });
+
+  describe('G13 — Split prompt', () => {
+    it('splits into stable and dynamic parts', () => {
+      const context: ProjectContext = { name: 'TestProject', gitContext: 'Branch: main' };
+      const { stable, dynamic } = builder.buildSplitPrompt(context, noSkills);
+      expect(stable).toContain('Approach Selection');
+      expect(stable).toContain('Mandatory Rules');
+      expect(dynamic).toContain('Project Context');
+      expect(dynamic).toContain('Git Context');
     });
   });
 

@@ -103,9 +103,7 @@ export class MultiEditTool implements Tool {
         updated = applyEdits(original, file.edits, file.path);
       } catch (err: unknown) {
         const msg = err instanceof Error ? err.message : String(err);
-        throw new Error(
-          `multi_edit failed on "${file.path}": ${msg}. No files were modified.`,
-        );
+        throw new Error(`multi_edit failed on "${file.path}": ${msg}. No files were modified.`);
       }
 
       // Syntax validation
@@ -126,7 +124,10 @@ export class MultiEditTool implements Tool {
     }
 
     const summary = results
-      .map((r) => `  "${r.filePath}": ${files.find((f) => f.path === r.filePath)?.edits.length ?? 0} edit(s)`)
+      .map(
+        (r) =>
+          `  "${r.filePath}": ${files.find((f) => f.path === r.filePath)?.edits.length ?? 0} edit(s)`,
+      )
       .join('\n');
     return `Successfully applied edits across ${results.length} file(s):\n${summary}`;
   }

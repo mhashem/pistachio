@@ -142,7 +142,8 @@ export class DoomLoopDetector {
     // Check last 10 entries for repeats
     const checkLen = Math.min(w.length, 10);
     for (let i = w.length - checkLen; i < w.length - 1; i++) {
-      const a = w[i], b = w[i + 1];
+      const a = w[i],
+        b = w[i + 1];
       if (a.tool === b.tool && a.argsHash === b.argsHash) {
         score += 1.0; // Exact repeat
       } else if (a.tool === b.tool && this.argsSimilarity(a.argsHash, b.argsHash) > 0.8) {
@@ -187,10 +188,97 @@ export class DoomLoopDetector {
     return matches / Math.max(checkLen, 1);
   }
 
+  // ── G2: System Reminders Beyond Doom Loops ──────────────────────────────────
+
+  private consecutiveReads = 0;
+  private todoNudgeCount = 0;
+  private planApprovedNudged = false;
+  private completionNudgeCount = 0;
+  private static readonly MAX_TODO_NUDGES = 2;
+  private static readonly MAX_COMPLETION_NUDGES = 2;
+  private static readonly EXPLORATION_SPIRAL_THRESHOLD = 5;
+
+  /**
+   * Record a tool call for exploration spiral detection.
+   * Tracks consecutive read-only tool calls.
+   */
+  recordToolType(toolName: string): void {
+    const readTools = new Set([
+      'read_file',
+      'read_file_window',
+      'search_files',
+      'find_files',
+      'list_directory',
+      'get_file_info',
+    ]);
+    if (readTools.has(toolName)) {
+      this.consecutiveReads++;
+    } else {
+      this.consecutiveReads = 0;
+    }
+  }
+
+  /**
+   * Returns a reminder about exploration spirals (5+ consecutive reads).
+   */
+  getExplorationReminder(): string {
+    if (this.consecutiveReads >= DoomLoopDetector.EXPLORATION_SPIRAL_THRESHOLD) {
+      this.consecutiveReads = 0; // Reset after firing
+      return (
+        '[SYSTEM REMINDER] You have read 5+ files consecutively without taking action. ' +
+        'You likely have enough context. State your plan in 3-5 bullets, then begin implementation.'
+      );
+    }
+    return '';
+  }
+
+  /**
+   * Returns a reminder when the agent tries to stop with incomplete todos.
+   * @param pendingTodos - Number of incomplete todo items
+   * @param todoSummary - Brief description of pending items
+   */
+  getTodoCompletionReminder(pendingTodos: number, todoSummary: string): string {
+    if (pendingTodos <= 0) return '';
+    if (this.todoNudgeCount >= DoomLoopDetector.MAX_TODO_NUDGES) return '';
+    this.todoNudgeCount++;
+    return (
+      `[SYSTEM REMINDER] You have ${pendingTodos} incomplete todo item(s): ${todoSummary}. ` +
+      'Finish all outstanding work before reporting done.'
+    );
+  }
+
+  /**
+   * Returns a reminder when a plan was approved but no implementation started.
+   */
+  getPlanFollowThroughReminder(): string {
+    if (this.planApprovedNudged) return '';
+    this.planApprovedNudged = true;
+    return (
+      '[SYSTEM REMINDER] Plan was approved by the user. ' +
+      'Begin implementation now — work through each step systematically.'
+    );
+  }
+
+  /**
+   * Returns a reminder when the agent produces an empty completion.
+   */
+  getEmptyCompletionReminder(): string {
+    if (this.completionNudgeCount >= DoomLoopDetector.MAX_COMPLETION_NUDGES) return '';
+    this.completionNudgeCount++;
+    return (
+      '[SYSTEM REMINDER] Your last response was empty or uninformative. ' +
+      'Provide a clear summary of what was accomplished or what remains to be done.'
+    );
+  }
+
   /** Reset the detector state. */
   reset(): void {
     this.consecutiveInterrupted = 0;
     this.toolCallWindow = [];
     this.fuzzyScore = 0;
+    this.consecutiveReads = 0;
+    this.todoNudgeCount = 0;
+    this.planApprovedNudged = false;
+    this.completionNudgeCount = 0;
   }
 }

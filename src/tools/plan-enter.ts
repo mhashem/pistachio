@@ -1,7 +1,7 @@
 /**
  * S48 — plan_enter tool.
  *
- * Transitions the session into plan mode with a structured 5-phase workflow.
+ * Transitions the session into plan mode with a structured 2-phase workflow.
  * Creates a plan file stub in .agent/plans/ and switches the active
  * agent profile to PLAN_PROFILE.
  */
@@ -24,9 +24,20 @@ export interface PlanEnterToolOptions {
 export class PlanEnterTool implements Tool {
   name = 'plan_enter';
   description =
-    'Enter plan mode with a structured 5-phase workflow. ' +
-    'Creates a plan file in .agent/plans/ and switches to read-only exploration mode. ' +
-    'Use this when you need to design an implementation before coding.';
+    'Enter plan mode to explore the codebase and design an implementation before coding. ' +
+    'Use this PROACTIVELY for non-trivial tasks — getting user sign-off on approach prevents wasted effort.\n\n' +
+    'WHEN TO USE:\n' +
+    '- New feature implementation (where should it go? what patterns to follow?)\n' +
+    '- Multiple valid approaches exist (caching strategy, auth method, state management)\n' +
+    '- Architectural decisions or changes affecting multiple modules\n' +
+    '- Multi-file changes touching more than 2-3 files\n' +
+    '- Unclear requirements — explore first, then present options\n' +
+    '- Refactoring existing systems (map all call-sites before changing)\n\n' +
+    'WHEN NOT TO USE:\n' +
+    '- Single-line or few-line fixes (typos, obvious bugs, small tweaks)\n' +
+    '- Adding a single function with clear requirements\n' +
+    '- The user gave very specific, detailed instructions\n' +
+    '- Pure research/exploration (use task_agent with subagent_type="explore" instead)';
   isSafe = true;
   parameters = {
     type: 'object',
@@ -77,6 +88,7 @@ export class PlanEnterTool implements Tool {
       filePath,
       phase: 1 as const,
       createdAt: new Date(),
+      approved: false,
     };
 
     // Activate plan mode

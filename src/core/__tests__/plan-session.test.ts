@@ -63,8 +63,8 @@ describe('buildPlanFilePath', () => {
 });
 
 describe('PLAN_PHASES', () => {
-  it('has 5 phases', () => {
-    expect(Object.keys(PLAN_PHASES)).toHaveLength(5);
+  it('has 2 phases', () => {
+    expect(Object.keys(PLAN_PHASES)).toHaveLength(2);
   });
 
   it('each phase has name and description', () => {
@@ -74,9 +74,9 @@ describe('PLAN_PHASES', () => {
     }
   });
 
-  it('phases are numbered 1–5', () => {
+  it('phases are numbered 1–2', () => {
     const keys = Object.keys(PLAN_PHASES).map(Number).sort();
-    expect(keys).toEqual([1, 2, 3, 4, 5]);
+    expect(keys).toEqual([1, 2]);
   });
 });
 
@@ -88,8 +88,10 @@ describe('PlanSession type', () => {
       filePath: '/project/.agent/plans/test-plan.md',
       phase: 1,
       createdAt: new Date(),
+      approved: false,
     };
     expect(session.phase).toBe(1);
+    expect(session.approved).toBe(false);
   });
 
   it('phase can be incremented', () => {
@@ -99,6 +101,7 @@ describe('PlanSession type', () => {
       filePath: '/tmp/test.md',
       phase: 1,
       createdAt: new Date(),
+      approved: false,
     };
     session.phase = (session.phase + 1) as PlanPhase;
     expect(session.phase).toBe(2);

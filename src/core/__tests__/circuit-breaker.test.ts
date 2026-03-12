@@ -5,7 +5,11 @@ describe('CircuitBreaker', () => {
   let breaker: CircuitBreaker;
 
   beforeEach(() => {
-    breaker = new CircuitBreaker({ failureThreshold: 3, cooldownMs: 1000, halfOpenSuccessThreshold: 2 });
+    breaker = new CircuitBreaker({
+      failureThreshold: 3,
+      cooldownMs: 1000,
+      halfOpenSuccessThreshold: 2,
+    });
   });
 
   it('starts in closed state', () => {

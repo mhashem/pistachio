@@ -58,10 +58,7 @@ Review the code.
   it('generates default description when frontmatter lacks it', async () => {
     const skillDir = path.join(tempDir, 'deploy');
     await fs.mkdir(skillDir, { recursive: true });
-    await fs.writeFile(
-      path.join(skillDir, 'SKILL.md'),
-      `Deploy instructions here.`,
-    );
+    await fs.writeFile(path.join(skillDir, 'SKILL.md'), `Deploy instructions here.`);
 
     const skills = await loadSkills(tempDir);
     expect(skills).toHaveLength(1);

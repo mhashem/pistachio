@@ -100,7 +100,9 @@ const SUBAGENT_COLORS: Record<string, string> = {
  * Parse subagent prefix from tool output and return profile name + clean output.
  * Returns null if no subagent prefix found.
  */
-export const parseSubagentPrefix = (output: string): { profile: string; color: string; content: string } | null => {
+export const parseSubagentPrefix = (
+  output: string,
+): { profile: string; color: string; content: string } | null => {
   const match = output.match(/^\[subagent:(\w+)\]\s*/);
   if (!match) return null;
   const profile = match[1];

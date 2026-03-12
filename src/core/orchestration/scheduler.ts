@@ -25,7 +25,9 @@ export class PipelineStallError extends Error {
   public readonly remainingSteps: number[];
 
   constructor(remainingSteps: number[], message?: string) {
-    super(message ?? `Pipeline stalled: circular dependency among steps [${remainingSteps.join(', ')}]`);
+    super(
+      message ?? `Pipeline stalled: circular dependency among steps [${remainingSteps.join(', ')}]`,
+    );
     this.name = 'PipelineStallError';
     this.remainingSteps = remainingSteps;
   }
@@ -36,7 +38,9 @@ export class PipelineStallError extends Error {
  * Throws PipelineStallError if a cycle is found.
  */
 function detectCycles(steps: PlanStep[]): void {
-  const WHITE = 0, GRAY = 1, BLACK = 2;
+  const WHITE = 0,
+    GRAY = 1,
+    BLACK = 2;
   const color = new Map<number, number>();
   const adj = new Map<number, number[]>();
 
@@ -286,7 +290,9 @@ export class PipelineScheduler {
             for (const file of step.files) {
               await this.config.snapshotManager.capture(file);
             }
-            logger.info(`[SCHEDULER] Snapshot captured for step ${step.order} files: ${step.files.join(', ')}`);
+            logger.info(
+              `[SCHEDULER] Snapshot captured for step ${step.order} files: ${step.files.join(', ')}`,
+            );
           }
 
           // IMPLEMENT

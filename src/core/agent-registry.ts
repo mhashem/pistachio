@@ -161,8 +161,11 @@ export class AgentRegistry {
           }
 
           const defaultToolAccess: ToolAccess =
-            frontmatter.defaultToolAccess === 'deny' ? 'deny' :
-            frontmatter.tools ? 'deny' : 'allow';
+            frontmatter.defaultToolAccess === 'deny'
+              ? 'deny'
+              : frontmatter.tools
+                ? 'deny'
+                : 'allow';
 
           const profile: AgentProfile = {
             name,

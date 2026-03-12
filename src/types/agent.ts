@@ -11,6 +11,8 @@ export interface ProjectContext {
   gitContext?: string;
   /** Contents of .agent/memory.md — persistent project notes loaded at startup. */
   memory?: string;
+  /** G12: Provider ID for provider-specific prompt sections. */
+  providerId?: string;
 }
 
 export interface Skill {

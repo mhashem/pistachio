@@ -71,10 +71,15 @@ export class SubagentTool implements Tool {
     'Spawn a focused subagent to execute a self-contained task autonomously. ' +
     'The subagent runs in its own context window with its own tool calls. ' +
     'Available subagent types:\n' +
-    '- "explore": Read-only agent for codebase exploration and analysis (fast, no edits)\n' +
+    '- "explore": Read-only agent for codebase exploration and analysis. ' +
+    'Use this when you need to understand an unfamiliar area, map dependencies, or research before planning.\n' +
     '- "general": General-purpose agent for multi-step tasks (can read, write, execute)\n' +
     '- Any custom agent name defined in .agent/agents/ (e.g. "security-reviewer")\n' +
-    'Up to 3 subagents can run in parallel — emit multiple task_agent calls in one turn.';
+    'Up to 3 subagents can run in parallel — emit multiple task_agent calls in one turn.\n\n' +
+    'Prefer launching explore subagents BEFORE implementing when you are unsure about:\n' +
+    '- Where a feature lives in the codebase\n' +
+    '- What patterns or conventions the project uses\n' +
+    '- What dependencies exist between modules';
   isSafe = true;
   parameters = {
     type: 'object',
@@ -173,9 +178,7 @@ export class SubagentTool implements Tool {
     // Resolve profile — check built-in profiles first, then custom registry
     const profileName = subagent_type || 'general';
     const profile: AgentProfile =
-      BUILT_IN_PROFILES[profileName] ??
-      this.agentRegistry?.get(profileName) ??
-      GENERAL_PROFILE;
+      BUILT_IN_PROFILES[profileName] ?? this.agentRegistry?.get(profileName) ?? GENERAL_PROFILE;
 
     // Filter tools based on profile
     const parentTools = this.getTools();
@@ -266,9 +269,7 @@ export class SubagentTool implements Tool {
         if (await isGitRepo(this.repoRoot)) {
           worktreeManager = new WorktreeManager(this.repoRoot, `sub-${childSessionId}`);
           worktreeDir = await worktreeManager.create();
-          logger.info(
-            `SubagentTool: Created worktree for "${description}" at ${worktreeDir}`,
-          );
+          logger.info(`SubagentTool: Created worktree for "${description}" at ${worktreeDir}`);
         }
       } catch (err: unknown) {
         const msg = err instanceof Error ? err.message : String(err);

@@ -56,6 +56,30 @@ describe('TodoStore', () => {
     expect(fmt).toContain('○ [1] pending');
     expect(fmt).toContain('✔ [2] done');
   });
+
+  describe('reminderText', () => {
+    it('returns null when empty', () => {
+      expect(store.reminderText()).toBeNull();
+    });
+
+    it('returns null when all items are done', () => {
+      const a = store.add('task A');
+      store.complete(a.id);
+      expect(store.reminderText()).toBeNull();
+    });
+
+    it('returns pending summary with done count', () => {
+      store.add('task A');
+      const b = store.add('task B');
+      store.complete(b.id);
+      store.add('task C');
+      const text = store.reminderText();
+      expect(text).toContain('1/3 done');
+      expect(text).toContain('[1] task A');
+      expect(text).toContain('[3] task C');
+      expect(text).not.toContain('task B');
+    });
+  });
 });
 
 describe('TodoWriteTool', () => {

@@ -37,7 +37,9 @@ async function enforceLineCap(memPath: string): Promise<void> {
     let existing = '';
     try {
       existing = await fs.readFile(archivePath, 'utf-8');
-    } catch { /* first archive today */ }
+    } catch {
+      /* first archive today */
+    }
     await fs.writeFile(archivePath, existing + excess.join('\n') + '\n', 'utf-8');
 
     // Rewrite memory.md with kept lines
@@ -60,7 +62,8 @@ export class MemoryReadTool implements Tool {
     properties: {
       topic: {
         type: 'string',
-        description: 'Optional topic name to read from .agent/memory/{topic}.md instead of main memory.',
+        description:
+          'Optional topic name to read from .agent/memory/{topic}.md instead of main memory.',
       },
     },
     required: [],
@@ -70,7 +73,9 @@ export class MemoryReadTool implements Tool {
     try {
       const filePath = topic ? resolveTopicPath(topic) : resolveMemoryPath();
       const content = await fs.readFile(filePath, 'utf-8');
-      return content.trim() || (topic ? `(topic "${topic}" is empty)` : '(project memory is empty)');
+      return (
+        content.trim() || (topic ? `(topic "${topic}" is empty)` : '(project memory is empty)')
+      );
     } catch {
       return topic
         ? `(no topic memory for "${topic}" — use memory_write with topic to create)`
@@ -86,7 +91,8 @@ export class MemoryWriteTool implements Tool {
     'Use this to record: local dev commands, environment variables, architecture decisions, ' +
     'recurring patterns, or any fact the agent should remember next time. ' +
     'Content is APPENDED with a date header; existing memory is never overwritten. ' +
-    'Use the optional "topic" param to write to .agent/memory/{topic}.md for detail.';
+    'Use the optional "topic" param to write to .agent/memory/{topic}.md for detail. ' +
+    'Use the optional "effectiveness" param to rate how useful a previous memory was (helpful/harmful/neutral).';
   isSafe = true;
   parameters = {
     type: 'object',
@@ -98,13 +104,28 @@ export class MemoryWriteTool implements Tool {
       },
       topic: {
         type: 'string',
-        description: 'Optional topic name — writes to .agent/memory/{topic}.md instead of main memory.',
+        description:
+          'Optional topic name — writes to .agent/memory/{topic}.md instead of main memory.',
+      },
+      effectiveness: {
+        type: 'string',
+        enum: ['helpful', 'harmful', 'neutral'],
+        description:
+          'G6: Rate a previous memory entry. helpful = worked well, harmful = caused issues, neutral = no impact.',
       },
     },
     required: ['content'],
   };
 
-  async execute({ content, topic }: { content: string; topic?: string }): Promise<string> {
+  async execute({
+    content,
+    topic,
+    effectiveness,
+  }: {
+    content: string;
+    topic?: string;
+    effectiveness?: 'helpful' | 'harmful' | 'neutral';
+  }): Promise<string> {
     const filePath = topic ? resolveTopicPath(topic) : resolveMemoryPath();
     await fs.mkdir(path.dirname(filePath), { recursive: true });
 
@@ -116,7 +137,9 @@ export class MemoryWriteTool implements Tool {
     }
 
     const date = new Date().toISOString().slice(0, 10); // YYYY-MM-DD
-    const entry = `\n## ${date}\n\n${content.trim()}\n`;
+    // G6: Tag entries with effectiveness score for adaptive curation
+    const tag = effectiveness ? ` [${effectiveness}]` : '';
+    const entry = `\n## ${date}${tag}\n\n${content.trim()}\n`;
     const updated = existing + entry;
     await fs.writeFile(filePath, updated, 'utf-8');
 

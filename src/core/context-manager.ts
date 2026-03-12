@@ -258,8 +258,8 @@ export class ContextManager {
       if (!rule.paths) {
         active.push(`### Rule: ${rule.name}\n${rule.content}`);
       } else if (activePaths) {
-        const matches = activePaths.some(ap =>
-          rule.paths!.some(glob => {
+        const matches = activePaths.some((ap) =>
+          rule.paths!.some((glob) => {
             // Simple glob matching: * matches any segment, ** matches any depth
             const regex = new RegExp(
               '^' + glob.replace(/\*\*/g, '.*').replace(/\*/g, '[^/]*') + '$',
@@ -563,7 +563,10 @@ export class ContextManager {
  * Supports flat key-value pairs and string arrays (bracket syntax).
  * Exported for reuse by agent-loader.
  */
-export function parseFrontmatter(content: string): { frontmatter: Record<string, any>; body: string } {
+export function parseFrontmatter(content: string): {
+  frontmatter: Record<string, any>;
+  body: string;
+} {
   const match = content.match(/^---\s*\n([\s\S]*?)\n---\s*\n?([\s\S]*)$/);
   if (!match) return { frontmatter: {}, body: content };
 

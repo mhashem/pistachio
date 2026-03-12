@@ -57,10 +57,13 @@ describe('ContextManager.loadModularRules', () => {
   });
 
   it('loads unconditional rules', async () => {
-    await fs.writeFile(path.join(rulesDir, 'testing.md'), `---
+    await fs.writeFile(
+      path.join(rulesDir, 'testing.md'),
+      `---
 ---
 Always run tests after changes.
-`);
+`,
+    );
     const cm = new ContextManager();
     await cm.loadModularRules(tempDir);
     const rules = cm.getModularRules();
@@ -70,11 +73,14 @@ Always run tests after changes.
   });
 
   it('loads path-scoped rules', async () => {
-    await fs.writeFile(path.join(rulesDir, 'ui-rules.md'), `---
+    await fs.writeFile(
+      path.join(rulesDir, 'ui-rules.md'),
+      `---
 paths: ["src/ui/**", "src/components/**"]
 ---
 Follow React best practices.
-`);
+`,
+    );
     const cm = new ContextManager();
     await cm.loadModularRules(tempDir);
     const rules = cm.getModularRules();
@@ -95,9 +101,7 @@ Follow React best practices.
 
   it('getActiveRules includes path-scoped rules when paths match', () => {
     const cm = new ContextManager();
-    (cm as any).modularRules = [
-      { name: 'ui-only', content: 'UI rules.', paths: ['src/ui/**'] },
-    ];
+    (cm as any).modularRules = [{ name: 'ui-only', content: 'UI rules.', paths: ['src/ui/**'] }];
     const result = cm.getActiveRules(['src/ui/App.tsx']);
     expect(result).toContain('ui-only');
   });
