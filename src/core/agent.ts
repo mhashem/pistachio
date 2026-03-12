@@ -30,9 +30,12 @@ export interface BufferedImage {
   height: number;
 }
 
-/** Warn the user when token usage passes this fraction. */
-export const COMPACTION_WARN_PCT = 0.7;
-/** Auto-compact before a turn when token usage passes this fraction. */
+/** G4: Graduated compaction stages — progressive context reduction. */
+/** Stage 1: Aggressive microcompaction (lower protection threshold). */
+export const COMPACTION_STAGE1_PCT = 0.7;
+/** Stage 2: Fast pruning — drop lowest-scored message groups. */
+export const COMPACTION_STAGE2_PCT = 0.8;
+/** Stage 3: Full LLM compaction (summarization). */
 export const COMPACTION_AUTO_PCT = 0.9;
 
 /**
@@ -66,6 +69,8 @@ export interface AgentOptions {
   sessionId?: string;
   /** Optional cheaper model for compaction (summarization). Auto-selected if omitted. */
   compactionModel?: LanguageModel;
+  /** G14: Todo store reference for completion validation. */
+  todoStore?: import('../tools/todo.js').TodoStore;
   /** Optional hook runner for lifecycle events (PostCompact, etc.). */
   hookRunner?: HookRunner;
 }
@@ -116,6 +121,8 @@ export class AgentCoreV2 {
   public readonly sessionId?: string;
   /** Phase 6: Buffered images from browser_screenshot, drained before next LLM call. */
   public imageBuffer: BufferedImage[] = [];
+  /** G14: Todo store reference for completion validation. */
+  private todoStore?: import('../tools/todo.js').TodoStore;
 
   constructor(
     private model: LanguageModel,
@@ -131,6 +138,7 @@ export class AgentCoreV2 {
     this.providerId = (model as any).provider ?? 'unknown';
     this.compactionModel = options.compactionModel ?? model;
     this.hookRunner = options.hookRunner;
+    this.todoStore = options.todoStore;
     this.sharedState = {
       triageResult: {
         complexity: 'moderate',
@@ -191,10 +199,18 @@ export class AgentCoreV2 {
       this.autoTitle(userInput);
     }
 
-    // Auto-compact when context is critically full before pruning
+    // G4: Graduated compaction — progressive context reduction
     if (tokensBefore >= COMPACTION_AUTO_PCT) {
-      logger.info(`[Turn ${turn}] Token usage ≥90% — triggering auto-compaction`);
+      logger.info(`[Turn ${turn}] Token usage ≥90% — Stage 3: full LLM compaction`);
       await this.compact();
+    } else if (tokensBefore >= COMPACTION_STAGE2_PCT) {
+      logger.info(
+        `[Turn ${turn}] Token usage ≥80% — Stage 2: aggressive microcompaction + pruning`,
+      );
+      this.microcompact(20_000); // Lower protection threshold
+    } else if (tokensBefore >= COMPACTION_STAGE1_PCT) {
+      logger.info(`[Turn ${turn}] Token usage ≥70% — Stage 1: microcompaction`);
+      this.microcompact();
     }
 
     // Doom loop: inject escalation context if needed (including fuzzy detection)
@@ -294,6 +310,16 @@ export class AgentCoreV2 {
     // T2-4: Record tool calls for fuzzy loop detection
     this.recordToolCallsFromResponse(result.responseMessages);
 
+    // G2: Record tool types for exploration spiral detection
+    this.recordToolTypesFromResponse(result.responseMessages);
+
+    // G2: Inject exploration spiral reminder if triggered
+    const explorationReminder = this.doomLoopDetector.getExplorationReminder();
+    if (explorationReminder) {
+      this.messages.push({ role: 'user', content: explorationReminder });
+      logger.info(`[Turn ${turn}] Exploration spiral reminder injected`);
+    }
+
     // T2-2: Microcompaction — prune old tool outputs when context > 50%
     const postTurnUsage = this.getTokenUsagePct();
     if (postTurnUsage > 0.5) {
@@ -309,6 +335,22 @@ export class AgentCoreV2 {
       logger.info(
         `[Turn ${turn}] Assistant: ${result.text.slice(0, 300)}${result.text.length > 300 ? '…' : ''}`,
       );
+
+      // G14: Inject todo completion reminder if agent seems done but todos remain
+      if (this.todoStore) {
+        const pending = this.todoStore.list().filter((i) => !i.done);
+        if (pending.length > 0 && this.looksLikeCompletion(result.text)) {
+          const summary = pending.map((i) => `[${i.id}] ${i.text}`).join(', ');
+          const nudge = this.doomLoopDetector.getTodoCompletionReminder(pending.length, summary);
+          if (nudge) {
+            this.messages.push({ role: 'user', content: nudge });
+            logger.info(
+              `[Turn ${turn}] G14: Todo completion reminder injected (${pending.length} pending)`,
+            );
+          }
+        }
+      }
+
       return result.text;
     }
 
@@ -332,10 +374,18 @@ export class AgentCoreV2 {
       this.autoTitle(userInput);
     }
 
-    // Auto-compact when context is critically full before pruning
+    // G4: Graduated compaction — progressive context reduction (stream path)
     if (tokensBefore >= COMPACTION_AUTO_PCT) {
-      logger.info(`[Turn ${turn}] Token usage ≥90% — triggering auto-compaction`);
+      logger.info(`[Turn ${turn}] Token usage ≥90% — Stage 3: full LLM compaction`);
       await this.compact();
+    } else if (tokensBefore >= COMPACTION_STAGE2_PCT) {
+      logger.info(
+        `[Turn ${turn}] Token usage ≥80% — Stage 2: aggressive microcompaction + pruning`,
+      );
+      this.microcompact(20_000);
+    } else if (tokensBefore >= COMPACTION_STAGE1_PCT) {
+      logger.info(`[Turn ${turn}] Token usage ≥70% — Stage 1: microcompaction`);
+      this.microcompact();
     }
 
     // Doom loop: inject escalation context if needed
@@ -364,7 +414,9 @@ export class AgentCoreV2 {
       | undefined;
 
     // I4: Filter tool schemas based on agent profile context
-    const streamActiveTools = filterToolSchemas(this.tools, { planMode: this.profile?.name === 'plan' });
+    const streamActiveTools = filterToolSchemas(this.tools, {
+      planMode: this.profile?.name === 'plan',
+    });
 
     let fullContent = '';
     const makeStreamInput = (msgs: ModelMessage[]) => ({
@@ -814,13 +866,49 @@ export class AgentCoreV2 {
   /**
    * Prune old tool outputs in-place to delay expensive full compaction.
    * Converts to legacy format, prunes, and converts back.
+   * @param protectRecentTokens — tokens of recent tool output to protect (default 40k, G4 Stage 2 uses 20k)
    */
-  private microcompact(): void {
+  private microcompact(protectRecentTokens?: number): void {
     const legacy = this.coreToLegacyMessages(this.messages);
-    const pruned = this.tokenManager.pruneToolOutputs(legacy);
+    const pruned = this.tokenManager.pruneToolOutputs(legacy, protectRecentTokens);
     if (pruned !== legacy) {
       this.messages = this.legacyToModelMessages(pruned);
-      logger.info('Microcompaction: pruned old tool outputs');
+      logger.info(
+        `Microcompaction: pruned old tool outputs (protect: ${protectRecentTokens ?? 40_000} tokens)`,
+      );
+    }
+  }
+
+  // ─── G14: Completion detection ────────────────────────────────────────
+
+  /**
+   * Heuristic: does the assistant text look like it's declaring the task done?
+   */
+  private looksLikeCompletion(text: string): boolean {
+    const completionPhrases = [
+      /\ball\s+(changes?|tasks?|steps?)\s+(are\s+)?(done|complete|finished)/i,
+      /\bI'?ve\s+(finished|completed|done)/i,
+      /\bthat'?s\s+(everything|all|it)\b/i,
+      /\blet me know if\b/i,
+      /\bwork is (done|complete)/i,
+      /\bimplementation is (done|complete|finished)/i,
+    ];
+    return completionPhrases.some((pat) => pat.test(text));
+  }
+
+  // ─── G2: Exploration Spiral Detection ─────────────────────────────────
+
+  /**
+   * Extract tool types from response messages and feed to doom loop detector.
+   */
+  private recordToolTypesFromResponse(responseMessages: ModelMessage[]): void {
+    for (const msg of responseMessages) {
+      if (msg.role !== 'assistant' || !Array.isArray(msg.content)) continue;
+      for (const part of msg.content as any[]) {
+        if (part.type === 'tool-call') {
+          this.doomLoopDetector.recordToolType(part.toolName);
+        }
+      }
     }
   }
 
@@ -835,10 +923,7 @@ export class AgentCoreV2 {
       for (const part of msg.content as any[]) {
         if (part.type === 'tool-call') {
           const args = part.args ?? part.input ?? {};
-          this.doomLoopDetector.recordToolCall(
-            part.toolName,
-            typeof args === 'object' ? args : {},
-          );
+          this.doomLoopDetector.recordToolCall(part.toolName, typeof args === 'object' ? args : {});
         }
       }
     }

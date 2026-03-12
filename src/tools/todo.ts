@@ -48,6 +48,13 @@ export class TodoStore {
     if (this.items.length === 0) return '(no tasks)';
     return this.items.map((i) => `${i.done ? '✔' : '○'} [${i.id}] ${i.text}`).join('\n');
   }
+
+  reminderText(): string | null {
+    const pending = this.items.filter((i) => !i.done);
+    if (pending.length === 0) return null;
+    const done = this.items.filter((i) => i.done).length;
+    return `[Todo: ${done}/${this.items.length} done. Pending: ${pending.map((i) => `[${i.id}] ${i.text}`).join(', ')}]`;
+  }
 }
 
 export class TodoWriteTool implements Tool {

@@ -72,9 +72,7 @@ describe('MultiEditTool', () => {
 
     await expect(
       tool.execute({
-        files: [
-          { path: 'missing.ts', edits: [{ old_string: 'a', new_string: 'b' }] },
-        ],
+        files: [{ path: 'missing.ts', edits: [{ old_string: 'a', new_string: 'b' }] }],
       }),
     ).rejects.toThrow(/could not read/);
 

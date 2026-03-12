@@ -1,7 +1,7 @@
 /**
  * S48 — plan_advance tool.
  *
- * Advances the current plan session to the next phase (1→2→3→4→5).
+ * Advances the current plan session to the next phase (1→2).
  * Provides phase-specific instructions for each transition.
  */
 
@@ -17,7 +17,7 @@ export class PlanAdvanceTool implements Tool {
   name = 'plan_advance';
   description =
     'Advance the plan session to the next phase. ' +
-    'Phases: 1 (Explore) → 2 (Design) → 3 (Synthesize) → 4 (Write) → 5 (Exit). ' +
+    'Phases: 1 (Explore) → 2 (Plan). ' +
     'Call this when you have completed the current phase objectives.';
   isSafe = true;
   parameters = {
@@ -43,8 +43,8 @@ export class PlanAdvanceTool implements Tool {
       return 'Not currently in plan mode. Use plan_enter to start a plan first.';
     }
 
-    if (session.phase >= 5) {
-      return 'Already at Phase 5 (Exit). Call plan_exit to complete the plan.';
+    if (session.phase >= 2) {
+      return 'Already at Phase 2 (Plan). Call plan_exit to complete the plan.';
     }
 
     const prevPhase = session.phase;
@@ -63,14 +63,9 @@ export class PlanAdvanceTool implements Tool {
       '',
       `Advancing to Phase ${nextPhase}: ${next.name}`,
       `→ ${next.description}`,
+      '',
+      'This is the final phase. Draft the plan, then call plan_exit to present it.',
     ];
-
-    if (nextPhase === 5) {
-      lines.push(
-        '',
-        'This is the final phase. Review the plan file, then call plan_exit to present it.',
-      );
-    }
 
     return lines.join('\n');
   }

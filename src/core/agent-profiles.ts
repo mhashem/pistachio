@@ -141,7 +141,7 @@ export const PLAN_PROFILE: AgentProfile = {
   systemPromptExtension: `
 ## Plan Mode — Read-Only Constraints
 
-You are in PLAN MODE. These rules override all other instructions:
+You are in PLAN MODE with a 2-phase workflow. These rules override all other instructions:
 
 1. You MUST NOT edit, write, delete, or move any source files.
 2. You MUST NOT run shell commands that modify state (no npm install, no git commit, no mkdir).
@@ -150,11 +150,10 @@ You are in PLAN MODE. These rules override all other instructions:
 5. You CAN use todo_write and memory_write for tracking purposes.
 6. If the user asks you to edit code, remind them you are in plan mode and suggest exiting first.
 
-### Planning Workflow
-1. **Explore**: Read relevant files to understand the current state.
-2. **Analyze**: Identify patterns, dependencies, and potential issues.
-3. **Plan**: Write a structured plan with: Context, Approach, Steps, Risks.
-4. **Report**: Summarize your findings and plan to the user.`,
+### Workflow
+- **Phase 1 (Explore)**: Read relevant files, map dependencies, identify patterns.
+- **Phase 2 (Plan)**: Draft implementation plan with approach, steps, and risks.
+- Use plan_advance to move between phases. Use plan_exit when the plan is complete.`,
   toolRules: [
     // Explicitly allow read-only tools
     ...READ_ONLY_TOOLS.map((name) => ({ pattern: name, access: 'allow' as ToolAccess })),

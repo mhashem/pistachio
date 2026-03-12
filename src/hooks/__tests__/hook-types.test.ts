@@ -1,5 +1,10 @@
 import { describe, expect, it } from 'vitest';
-import type { HookCommandUnion, HookHttpCommand, HookPromptCommand, HookCommand } from '../types.js';
+import type {
+  HookCommandUnion,
+  HookHttpCommand,
+  HookPromptCommand,
+  HookCommand,
+} from '../types.js';
 
 describe('Hook command types', () => {
   it('HookCommand is assignable to HookCommandUnion', () => {

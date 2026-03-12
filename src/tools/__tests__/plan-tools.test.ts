@@ -69,6 +69,7 @@ describe('PlanEnterTool', () => {
     expect(planSessionRef.current).not.toBeNull();
     expect(planSessionRef.current!.title).toBe('Add Authentication');
     expect(planSessionRef.current!.phase).toBe(1);
+    expect(planSessionRef.current!.approved).toBe(false);
 
     // Plan file created
     const filePath = planSessionRef.current!.filePath;
@@ -88,6 +89,7 @@ describe('PlanEnterTool', () => {
       filePath: '/tmp/existing.md',
       phase: 2,
       createdAt: new Date(),
+      approved: false,
     };
     const tool = new PlanEnterTool({
       profileRef: makeProfileRef(PLAN_PROFILE),
@@ -123,8 +125,9 @@ describe('PlanExitTool', () => {
       id: 'plan-exit-test',
       title: 'Test Exit',
       filePath: planFile,
-      phase: 5,
+      phase: 2,
       createdAt: new Date(),
+      approved: false,
     };
 
     const profileRef = makeProfileRef(PLAN_PROFILE);
@@ -144,6 +147,7 @@ describe('PlanExitTool', () => {
     expect(result).toContain('Test Exit');
     expect(result).toContain('Three-step authentication');
     expect(result).toContain('build mode');
+    expect(result).toContain('Do NOT begin implementation until the user explicitly approves');
   });
 
   it('returns error when not in plan mode', async () => {
@@ -174,6 +178,7 @@ describe('PlanAdvanceTool', () => {
       filePath: '/tmp/test.md',
       phase: 1,
       createdAt: new Date(),
+      approved: false,
     };
     const planSessionRef = makePlanSessionRef(session);
     const tool = new PlanAdvanceTool({ planSessionRef });
@@ -184,46 +189,23 @@ describe('PlanAdvanceTool', () => {
     expect(result).toContain('Phase 1');
     expect(result).toContain('complete');
     expect(result).toContain('Phase 2');
-    expect(result).toContain('Design');
+    expect(result).toContain('Plan');
   });
 
-  it('advances through all phases sequentially', async () => {
-    const session: PlanSession = {
-      id: 'plan-seq',
-      title: 'Sequential Test',
-      filePath: '/tmp/test.md',
-      phase: 1,
-      createdAt: new Date(),
-    };
-    const ref = makePlanSessionRef(session);
-    const tool = new PlanAdvanceTool({ planSessionRef: ref });
-
-    await tool.execute({}); // 1 → 2
-    expect(session.phase).toBe(2);
-
-    await tool.execute({}); // 2 → 3
-    expect(session.phase).toBe(3);
-
-    await tool.execute({}); // 3 → 4
-    expect(session.phase).toBe(4);
-
-    await tool.execute({}); // 4 → 5
-    expect(session.phase).toBe(5);
-  });
-
-  it('cannot advance past phase 5', async () => {
+  it('cannot advance past phase 2', async () => {
     const session: PlanSession = {
       id: 'plan-max',
       title: 'Max Phase',
       filePath: '/tmp/test.md',
-      phase: 5,
+      phase: 2,
       createdAt: new Date(),
+      approved: false,
     };
     const tool = new PlanAdvanceTool({ planSessionRef: makePlanSessionRef(session) });
 
     const result = await tool.execute({});
-    expect(result).toContain('Already at Phase 5');
-    expect(session.phase).toBe(5);
+    expect(result).toContain('Already at Phase 2');
+    expect(session.phase).toBe(2);
   });
 
   it('returns error when not in plan mode', async () => {
@@ -238,8 +220,9 @@ describe('PlanAdvanceTool', () => {
       id: 'plan-notes',
       title: 'Notes Test',
       filePath: '/tmp/test.md',
-      phase: 2,
+      phase: 1,
       createdAt: new Date(),
+      approved: false,
     };
     const tool = new PlanAdvanceTool({ planSessionRef: makePlanSessionRef(session) });
 
@@ -247,13 +230,14 @@ describe('PlanAdvanceTool', () => {
     expect(result).toContain('Drafted two approaches');
   });
 
-  it('mentions plan_exit when reaching phase 5', async () => {
+  it('mentions plan_exit when reaching phase 2', async () => {
     const session: PlanSession = {
       id: 'plan-final',
       title: 'Final Phase',
       filePath: '/tmp/test.md',
-      phase: 4,
+      phase: 1,
       createdAt: new Date(),
+      approved: false,
     };
     const tool = new PlanAdvanceTool({ planSessionRef: makePlanSessionRef(session) });
 

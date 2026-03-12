@@ -323,14 +323,11 @@ export class SnapshotManager {
   /**
    * Persist the undo stack to a SessionStore.
    */
-  persist(
-    store: import('../core/session-store.js').SessionStore,
-    sessionId: string,
-  ): void {
-    const snapshots = this.undoStack.map(s => ({
+  persist(store: import('../core/session-store.js').SessionStore, sessionId: string): void {
+    const snapshots = this.undoStack.map((s) => ({
       id: s.id,
       turnIndex: s.turnIndex,
-      entries: s.entries.map(e => ({ path: e.path, content: e.content })),
+      entries: s.entries.map((e) => ({ path: e.path, content: e.content })),
       timestamp: s.timestamp,
     }));
     store.persistSnapshots(sessionId, snapshots);
@@ -339,12 +336,9 @@ export class SnapshotManager {
   /**
    * Restore the undo stack from a SessionStore.
    */
-  restore(
-    store: import('../core/session-store.js').SessionStore,
-    sessionId: string,
-  ): void {
+  restore(store: import('../core/session-store.js').SessionStore, sessionId: string): void {
     const restored = store.restoreSnapshots(sessionId);
-    this.undoStack = restored.map(r => ({
+    this.undoStack = restored.map((r) => ({
       id: r.id,
       turnIndex: r.turnIndex,
       entries: r.entries,

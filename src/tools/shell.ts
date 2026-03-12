@@ -8,6 +8,33 @@ const execPromise = promisify(exec);
 
 const DEFAULT_TIMEOUT_MS = 30_000;
 
+/**
+ * G10: Patterns that indicate a long-running server process.
+ * When detected, the tool suggests using a higher timeout or backgrounding.
+ */
+const SERVER_PATTERNS = [
+  /\b(npm|yarn|pnpm|bun)\s+(start|dev|serve)\b/,
+  /\bnpx\s+(next|vite|nuxt|remix)\b/,
+  /\bnode\s+.*server/i,
+  /\b(flask|uvicorn|gunicorn|django)\s+run/i,
+  /\b(rails|ruby)\s+.*server/i,
+  /\b(cargo\s+run|go\s+run)\b/,
+  /\bdocker[\s-]compose\s+up\b/,
+  /\b(nginx|httpd|apache)\b.*-[gk]/,
+  /\bpython\s+-m\s+(http\.server|flask)/,
+  /\b(nest|express|fastify|hono)\s+start/i,
+  /\b(php\s+(-S|artisan\s+serve))\b/,
+  /\btailwindcss\s+.*--watch\b/,
+  /\bwebpack\s+(serve|dev)/i,
+  /\btsc\s+--watch\b/,
+  /\bnodemon\b/,
+  /\bconcurrently\b/,
+];
+
+function isServerCommand(command: string): boolean {
+  return SERVER_PATTERNS.some((pat) => pat.test(command));
+}
+
 export class RunShellCommandTool implements Tool {
   name = 'run_shell_command';
   description =
@@ -43,6 +70,11 @@ export class RunShellCommandTool implements Tool {
     command: string;
     timeout_ms?: number;
   }): Promise<string> {
+    // G10: Detect server commands and auto-increase timeout
+    if (isServerCommand(command) && timeout_ms <= DEFAULT_TIMEOUT_MS) {
+      timeout_ms = 120_000; // 2 minutes for server startup
+    }
+
     if (this.session) {
       const { stdout, stderr, exitCode } = await this.session.execute(command, timeout_ms);
       if (exitCode === -1) {

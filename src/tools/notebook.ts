@@ -97,7 +97,9 @@ export class NotebookTool implements Tool {
             const errorIdx = stdout.indexOf(ERROR_MARKER);
             const beforeError = stdout.slice(0, errorIdx).trim();
             const errorMsg = stdout.slice(errorIdx + ERROR_MARKER.length).trim();
-            const output = beforeError ? `Output:\n${beforeError}\n\nError: ${errorMsg}` : `Error: ${errorMsg}`;
+            const output = beforeError
+              ? `Output:\n${beforeError}\n\nError: ${errorMsg}`
+              : `Error: ${errorMsg}`;
             resolve(output);
           } else {
             const resultIdx = stdout.indexOf(RESULT_MARKER);
@@ -109,7 +111,9 @@ export class NotebookTool implements Tool {
             if (resultValue && resultValue !== 'undefined') {
               parts.push(`Result: ${resultValue}`);
             }
-            resolve(parts.length > 0 ? parts.join('\n') : 'Code executed successfully (no output).');
+            resolve(
+              parts.length > 0 ? parts.join('\n') : 'Code executed successfully (no output).',
+            );
           }
         }
       };

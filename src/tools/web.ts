@@ -52,7 +52,10 @@ export function htmlToMarkdown(html: string): string {
   md = md.replace(/<code[^>]*>([\s\S]*?)<\/code>/gi, (_m, inner: string) => '`' + inner + '`');
 
   // Links
-  md = md.replace(/<a[^>]+href="([^"]*)"[^>]*>([\s\S]*?)<\/a>/gi, (_m, href: string, text: string) => '[' + text + '](' + href + ')');
+  md = md.replace(
+    /<a[^>]+href="([^"]*)"[^>]*>([\s\S]*?)<\/a>/gi,
+    (_m, href: string, text: string) => '[' + text + '](' + href + ')',
+  );
 
   // Bold — (?![a-z]) prevents matching <body>, <br>, <blockquote>, etc.
   md = md.replace(/<(?:strong|b(?![a-z]))[^>]*>([\s\S]*?)<\/(?:strong|b)>/gi, '**$1**');

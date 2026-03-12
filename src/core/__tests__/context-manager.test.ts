@@ -80,10 +80,7 @@ describe('ContextManager', () => {
       // Create: tmpDir/PISTACHIO.md and tmpDir/child/
       const childDir = path.join(tmpDir, 'child');
       await fs.mkdir(childDir, { recursive: true });
-      await fs.writeFile(
-        path.join(tmpDir, 'PISTACHIO.md'),
-        'Parent-level instructions here',
-      );
+      await fs.writeFile(path.join(tmpDir, 'PISTACHIO.md'), 'Parent-level instructions here');
 
       const manager = new ContextManager();
       await manager.loadContext(childDir);

@@ -70,7 +70,10 @@ Safe agent body.
 `;
     await fs.writeFile(path.join(tempDir, 'safe.md'), content);
     const results = await loadAgentDefinitions(tempDir);
-    expect(results[0].profile.toolRules).toContainEqual({ pattern: 'run_shell_command', access: 'deny' });
+    expect(results[0].profile.toolRules).toContainEqual({
+      pattern: 'run_shell_command',
+      access: 'deny',
+    });
     expect(results[0].profile.toolRules).toContainEqual({ pattern: 'delete_file', access: 'deny' });
   });
 });

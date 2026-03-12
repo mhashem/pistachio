@@ -22,7 +22,7 @@ export class PlanExitTool implements Tool {
   description =
     'Exit plan mode and return to build mode. ' +
     'Presents the completed plan to the user and switches back to the build agent profile. ' +
-    'Call this when the plan is finalized in Phase 5.';
+    'Call this when the plan is finalized in Phase 2.';
   isSafe = true;
   parameters = {
     type: 'object',
@@ -74,7 +74,7 @@ export class PlanExitTool implements Tool {
       `Summary: ${summary}`,
       '',
       'Switched back to build mode. You now have full tool access.',
-      'To implement this plan, review the plan file and begin execution.',
+      'Present this plan to the user and ask for approval. Do NOT begin implementation until the user explicitly approves.',
     ];
 
     if (planContent) {

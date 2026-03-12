@@ -1,6 +1,54 @@
 import * as fs from 'fs/promises';
+import * as fsSync from 'fs';
 import * as path from 'path';
 import { config } from './config.js';
+import { logger } from './logger.js';
+
+// ── G8: Stale-read detection ────────────────────────────────────────────────
+
+/**
+ * Tracks when files were last read by the agent.
+ * Used to warn when editing a file that may have been modified externally since read.
+ */
+class StaleReadTracker {
+  private readTimestamps = new Map<string, number>();
+
+  /** Record that a file was read at the current time. */
+  recordRead(filePath: string): void {
+    const resolved = path.resolve(filePath);
+    this.readTimestamps.set(resolved, Date.now());
+  }
+
+  /**
+   * Check if a file has been modified since it was last read.
+   * Returns null if not stale or not tracked. Returns warning message if stale.
+   */
+  checkStale(filePath: string): string | null {
+    const resolved = path.resolve(filePath);
+    const readTime = this.readTimestamps.get(resolved);
+    if (!readTime) return null; // Never read — can't detect staleness
+
+    try {
+      const stat = fsSync.statSync(resolved);
+      const mtime = stat.mtimeMs;
+      if (mtime > readTime) {
+        const elapsed = Math.round((mtime - readTime) / 1000);
+        return `File "${path.basename(filePath)}" was modified ${elapsed}s after your last read. Re-read before editing to avoid overwriting changes.`;
+      }
+    } catch {
+      // File may not exist — that's fine
+    }
+    return null;
+  }
+
+  /** Clear tracking for a file (e.g., after successful edit). */
+  clear(filePath: string): void {
+    this.readTimestamps.delete(path.resolve(filePath));
+  }
+}
+
+/** Singleton stale-read tracker. */
+export const staleReadTracker = new StaleReadTracker();
 
 /**
  * Normalizes content for fuzzy matching (strips indentation and trailing whitespace).
@@ -9,6 +57,25 @@ function normalize(text: string): string {
   return text
     .split('\n')
     .map((line) => line.trim())
+    .join('\n')
+    .trim();
+}
+
+/**
+ * G9: Deep normalization — handles escape sequences and line endings.
+ * Applied as a fallback when standard normalize fails.
+ */
+function deepNormalize(text: string): string {
+  return text
+    .replace(/\r\n/g, '\n') // Normalize line endings
+    .replace(/\r/g, '\n')
+    .replace(/\\n/g, '\n') // Unescape escaped newlines
+    .replace(/\\t/g, '\t') // Unescape escaped tabs
+    .replace(/\\"/g, '"') // Unescape escaped quotes
+    .replace(/\\'/g, "'")
+    .replace(/\t/g, '  ') // Normalize tabs to spaces
+    .split('\n')
+    .map((line) => line.trimEnd()) // Trim trailing whitespace only (preserve indentation structure)
     .join('\n')
     .trim();
 }
@@ -144,6 +211,23 @@ export function applyEdits(
       }
     }
 
+    // 2c. G9: Deep normalization fallback (escape sequences, line endings)
+    if (!found) {
+      const deepOld = deepNormalize(old_string);
+      for (let s = 0; s <= lines.length - oldLinesCount; s++) {
+        const slice = lines.slice(s, s + oldLinesCount);
+        const deepSlice = deepNormalize(slice.join('\n'));
+        if (deepSlice === deepOld) {
+          const matchedIndent = detectIndentation(lines[s]);
+          const reindented = reindent(new_string, matchedIndent);
+          lines.splice(s, oldLinesCount, reindented);
+          updated = lines.join('\n');
+          found = true;
+          break;
+        }
+      }
+    }
+
     // 3. Levenshtein fallback — line-by-line similarity > 85%
     if (!found) {
       let bestSimilarity = 0;
@@ -171,7 +255,10 @@ export function applyEdits(
         const pathInfo = filePath ? ` in "${filePath}"` : '';
         const similarityInfo =
           bestSimilarity > 0
-            ? `\nClosest match (${Math.round(bestSimilarity * 100)}% similar) at line ${bestStart + 1}:\n${lines.slice(bestStart, bestStart + Math.min(oldLinesCount, 5)).join('\n').slice(0, 200)}`
+            ? `\nClosest match (${Math.round(bestSimilarity * 100)}% similar) at line ${bestStart + 1}:\n${lines
+                .slice(bestStart, bestStart + Math.min(oldLinesCount, 5))
+                .join('\n')
+                .slice(0, 200)}`
             : '';
         throw new Error(
           `Edit ${i + 1}/${edits.length}: old_string not found${pathInfo} (exact, fuzzy, or similarity match).` +

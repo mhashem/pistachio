@@ -4,6 +4,7 @@ import chalk from 'chalk';
 import { AgentCoreV2 } from './core/agent.js';
 import { ContextManager } from './core/context-manager.js';
 import { createModel } from './providers/ai-sdk/index.js';
+import { selectCompactionModel } from './core/model-registry.js';
 import { adaptTools, type SpinnerFns } from './tools/ai-sdk-adapter.js';
 import {
   CreateDirectoryTool,
@@ -309,6 +310,9 @@ const startChat = async (options: ChatOptions) => {
       process.exit(1);
     }
 
+    // G12: Set provider ID on context for provider-specific prompt sections
+    contextManager.getProjectContext().providerId = providerName;
+
     // -------------------------------------------------------------------
     // Global spinner — shared across the session
     // -------------------------------------------------------------------
@@ -504,6 +508,7 @@ const startChat = async (options: ChatOptions) => {
     }
 
     const todoStore = new TodoStore();
+    const todoStoreRef: { current: TodoStore } = { current: todoStore };
 
     // S51: LSP client ref — lazily initialized when a language server is detected
     const lspClientRef: LspClientRef = { current: null };
@@ -796,6 +801,25 @@ const startChat = async (options: ChatOptions) => {
       sessionStore = undefined;
     }
 
+    // G7: Auto-select cheaper model for compaction/summarization
+    let compactionModel;
+    const compactionModelId = selectCompactionModel(providerName);
+    if (compactionModelId && compactionModelId !== modelName) {
+      try {
+        compactionModel = createModel({
+          provider: providerName as any,
+          apiKey,
+          model: compactionModelId,
+          geminiOptions,
+          host,
+        });
+        logger.info(`G7: Using ${compactionModelId} for compaction (cheaper than ${modelName})`);
+      } catch {
+        // Fall back to primary model if cheaper model creation fails
+        logger.info(`G7: Compaction model ${compactionModelId} unavailable, using primary model`);
+      }
+    }
+
     const agent = new AgentCoreV2(
       model,
       contextManager.getProjectContext(),
@@ -808,6 +832,8 @@ const startChat = async (options: ChatOptions) => {
         sessionStore,
         sessionId,
         hookRunner,
+        compactionModel,
+        todoStore,
       },
     );
     rootAgentRef.current = agent;
@@ -1020,6 +1046,7 @@ const startChat = async (options: ChatOptions) => {
         hookRunner,
         agentRegistry,
         skills: contextManager.getSkills(),
+        todoStoreRef,
       }),
     );
   } catch (error: unknown) {

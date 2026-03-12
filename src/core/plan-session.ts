@@ -5,7 +5,7 @@
  * and phase metadata. Shared via mutable ref between tools and UI.
  */
 
-export type PlanPhase = 1 | 2 | 3 | 4 | 5;
+export type PlanPhase = 1 | 2;
 
 export interface PlanPhaseInfo {
   name: string;
@@ -13,11 +13,8 @@ export interface PlanPhaseInfo {
 }
 
 export const PLAN_PHASES: Record<PlanPhase, PlanPhaseInfo> = {
-  1: { name: 'Explore', description: 'Map relevant code with explore sub-agents' },
-  2: { name: 'Design', description: 'Draft approach and identify options' },
-  3: { name: 'Synthesize', description: 'Weigh trade-offs and select approach' },
-  4: { name: 'Write', description: 'Persist structured plan to file' },
-  5: { name: 'Exit', description: 'Present plan for user approval' },
+  1: { name: 'Explore', description: 'Read relevant code, map dependencies' },
+  2: { name: 'Plan', description: 'Draft implementation plan with steps and risks' },
 };
 
 export interface PlanSession {
@@ -27,10 +24,12 @@ export interface PlanSession {
   title: string;
   /** Absolute path to the plan Markdown file */
   filePath: string;
-  /** Current phase (1–5) */
+  /** Current phase (1–2) */
   phase: PlanPhase;
   /** When the plan session started */
   createdAt: Date;
+  /** Whether the user has approved the plan */
+  approved: boolean;
 }
 
 /** Mutable ref shared between tools and UI. */
