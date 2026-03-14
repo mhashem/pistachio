@@ -88,6 +88,12 @@ export class AgentCoreV2 {
   public onDoomLoopPause?: () => void;
   /** Fires after stream completes with final token counts. */
   public onTokens?: (inputTokens: number, outputTokens: number) => void;
+  /** Fires after each tool-call step with progress. */
+  public onStepProgress?: (step: number, maxSteps: number, toolName?: string) => void;
+  /** Fires at the start of each turn with context usage. */
+  public onTurnStart?: (turn: number, agentRole?: string, contextPct?: number) => void;
+  /** Fires for granular feedback events (compaction, doom loop, etc.). */
+  public onFeedback?: (event: import('../ui/state/types.js').FeedbackEvent) => void;
   /** Fires for orchestration/pipeline events (S46+). */
   public onPipelineEvent?: (event: import('./orchestration/types.js').PipelineEvent) => void;
   private sharedState: import('./orchestration/types.js').SharedState;
@@ -199,17 +205,23 @@ export class AgentCoreV2 {
       this.autoTitle(userInput);
     }
 
+    // Emit turn-start event
+    this.onTurnStart?.(turn, this.profile?.name, Math.round(tokensBefore * 100));
+
     // G4: Graduated compaction — progressive context reduction
     if (tokensBefore >= COMPACTION_AUTO_PCT) {
       logger.info(`[Turn ${turn}] Token usage ≥90% — Stage 3: full LLM compaction`);
+      this.onFeedback?.({ type: 'compaction-triggered', stage: 3, contextPct: Math.round(tokensBefore * 100), timestamp: Date.now() });
       await this.compact();
     } else if (tokensBefore >= COMPACTION_STAGE2_PCT) {
       logger.info(
         `[Turn ${turn}] Token usage ≥80% — Stage 2: aggressive microcompaction + pruning`,
       );
+      this.onFeedback?.({ type: 'compaction-triggered', stage: 2, contextPct: Math.round(tokensBefore * 100), timestamp: Date.now() });
       this.microcompact(20_000); // Lower protection threshold
     } else if (tokensBefore >= COMPACTION_STAGE1_PCT) {
       logger.info(`[Turn ${turn}] Token usage ≥70% — Stage 1: microcompaction`);
+      this.onFeedback?.({ type: 'compaction-triggered', stage: 1, contextPct: Math.round(tokensBefore * 100), timestamp: Date.now() });
       this.microcompact();
     }
 
@@ -220,6 +232,7 @@ export class AgentCoreV2 {
       logger.info(
         `[Turn ${turn}] Doom loop escalation (level ${this.doomLoopDetector.getLevel()}, fuzzyScore: ${this.doomLoopDetector.getFuzzyScore().toFixed(1)})`,
       );
+      this.onFeedback?.({ type: 'doom-loop-escalation', level: this.doomLoopDetector.getLevel(), fuzzyScore: this.doomLoopDetector.getFuzzyScore(), timestamp: Date.now() });
     }
 
     const pruned = this.pruneForAISDK();
@@ -266,6 +279,7 @@ export class AgentCoreV2 {
           agentRole: this.profile?.name,
           onReasoning: this.onReasoning,
           onMaxStepsReached: this.onMaxStepsReached,
+          onStepProgress: this.onStepProgress,
           hooks: this.llmHooks,
         }),
       );
@@ -285,6 +299,7 @@ export class AgentCoreV2 {
             agentRole: this.profile?.name,
             onReasoning: this.onReasoning,
             onMaxStepsReached: this.onMaxStepsReached,
+            onStepProgress: this.onStepProgress,
             hooks: this.llmHooks,
           }),
         );
@@ -374,17 +389,23 @@ export class AgentCoreV2 {
       this.autoTitle(userInput);
     }
 
+    // Emit turn-start event
+    this.onTurnStart?.(turn, this.profile?.name, Math.round(tokensBefore * 100));
+
     // G4: Graduated compaction — progressive context reduction (stream path)
     if (tokensBefore >= COMPACTION_AUTO_PCT) {
       logger.info(`[Turn ${turn}] Token usage ≥90% — Stage 3: full LLM compaction`);
+      this.onFeedback?.({ type: 'compaction-triggered', stage: 3, contextPct: Math.round(tokensBefore * 100), timestamp: Date.now() });
       await this.compact();
     } else if (tokensBefore >= COMPACTION_STAGE2_PCT) {
       logger.info(
         `[Turn ${turn}] Token usage ≥80% — Stage 2: aggressive microcompaction + pruning`,
       );
+      this.onFeedback?.({ type: 'compaction-triggered', stage: 2, contextPct: Math.round(tokensBefore * 100), timestamp: Date.now() });
       this.microcompact(20_000);
     } else if (tokensBefore >= COMPACTION_STAGE1_PCT) {
       logger.info(`[Turn ${turn}] Token usage ≥70% — Stage 1: microcompaction`);
+      this.onFeedback?.({ type: 'compaction-triggered', stage: 1, contextPct: Math.round(tokensBefore * 100), timestamp: Date.now() });
       this.microcompact();
     }
 
@@ -395,6 +416,7 @@ export class AgentCoreV2 {
       logger.info(
         `[Turn ${turn}] Doom loop escalation (level ${this.doomLoopDetector.getLevel()})`,
       );
+      this.onFeedback?.({ type: 'doom-loop-escalation', level: this.doomLoopDetector.getLevel(), fuzzyScore: this.doomLoopDetector.getFuzzyScore(), timestamp: Date.now() });
     }
 
     const pruned = this.pruneForAISDK();
@@ -429,6 +451,7 @@ export class AgentCoreV2 {
       agentRole: this.profile?.name,
       onReasoning: this.onReasoning,
       onMaxStepsReached: this.onMaxStepsReached,
+      onStepProgress: this.onStepProgress,
       onComplete: (meta: import('./llm-stream.js').StreamMeta) => {
         streamMeta = meta;
         if (meta.inputTokens !== undefined && meta.outputTokens !== undefined) {
@@ -639,6 +662,7 @@ export class AgentCoreV2 {
     logger.info(
       `Compaction complete — ctx: ${(tokensAfterCompact * 100).toFixed(1)}%. Summary: ${summary.slice(0, 120)}…`,
     );
+    this.onFeedback?.({ type: 'compaction-complete', beforePct: Math.round(tokensBeforeCompact * 100), afterPct: Math.round(tokensAfterCompact * 100), timestamp: Date.now() });
 
     // Fire PostCompact hook (fire-and-forget)
     this.hookRunner?.runHooks('PostCompact').catch((err: unknown) => {

@@ -2,12 +2,12 @@
  * @component ProgressStatus
  * @part Feedback & Status
  * @description A high-density status component that mirrors the ClaudeCode "Flower" state.
- * Displays the current agent action, rationale, and live metrics (time, tokens).
+ * Displays the current agent action, rationale, live metrics, tool detail, and recent feedback events.
  */
 import React, { useEffect, useState } from 'react';
 import { Box, Text } from 'ink';
 import { theme } from './theme.js';
-import chalk from 'chalk';
+import type { FeedbackEvent } from './state/types.js';
 
 interface ProgressStatusProps {
   elapsedMs: number;
@@ -18,7 +18,64 @@ interface ProgressStatusProps {
   pipelineStage?: string | null;
   activeAgent?: string | null;
   rationale?: string | null;
+  /** Current tool detail line, e.g. "reading src/core/agent.ts" */
+  toolDetail?: string;
+  /** Recent feedback events to display below the spinner */
+  recentEvents?: FeedbackEvent[];
+  stepProgress?: { step: number; maxSteps: number } | null;
+  activeSubagent?: { profileName: string; description: string } | null;
   children?: React.ReactNode;
+}
+
+function formatFeedbackLine(event: FeedbackEvent): string {
+  switch (event.type) {
+    case 'hook-fired':
+      return `${event.blocked ? '✗' : '✓'} ${event.hook} hook ${event.blocked ? 'blocked' : 'passed'}`;
+    case 'snapshot-captured':
+      return `snapshot captured: ${event.path}`;
+    case 'auto-approved':
+      return `auto-approved (${event.reason} mode)`;
+    case 'tool-detail':
+      return event.detail;
+    case 'checkpoint-created':
+      return `checkpoint created`;
+    case 'destructive-warning':
+      return `⚠ destructive pattern detected`;
+    case 'step-progress':
+      return `step ${event.step}/${event.maxSteps}${event.toolName ? ` (${event.toolName})` : ''}`;
+    case 'subagent-start':
+      return `subagent [${event.profileName}] started: ${event.description}`;
+    case 'subagent-end':
+      return `subagent [${event.profileName}] done (${(event.durationMs / 1000).toFixed(1)}s)`;
+    case 'reasoning-available':
+      return `reasoning: ${event.reasoningLength.toLocaleString()} chars`;
+    case 'turn-start':
+      return `turn ${event.turn}${event.agentRole ? ` [${event.agentRole}]` : ''}${event.contextPct !== undefined ? ` (${event.contextPct}% context)` : ''}`;
+    case 'compaction-triggered':
+      return `compaction stage ${event.stage} triggered (${event.contextPct}% context)`;
+    case 'compaction-complete':
+      return `compacted: ${event.beforePct}% → ${event.afterPct}%`;
+    case 'doom-loop-escalation':
+      return `⚠ doom loop L${event.level} (score: ${event.fuzzyScore.toFixed(1)})`;
+    case 'tool-blocked':
+      return `✗ tool blocked (${event.reason})`;
+    case 'hitl-requested':
+      return `awaiting approval: ${event.toolName}`;
+    case 'hitl-resolved':
+      return `${event.approved ? 'approved' : 'denied'}: ${event.toolName}`;
+    case 'output-truncated':
+      return `output truncated: ${(event.originalChars / 1000).toFixed(0)}k → ${(event.keptChars / 1000).toFixed(0)}k chars`;
+    case 'gate-result':
+      return `${event.passed ? '✓' : '✗'} ${event.gate} gate ${event.passed ? 'passed' : 'failed'}`;
+    case 'retry-cycle':
+      return `retry ${event.cycle}/${event.maxCycles} (${event.gate} gate)`;
+    case 'budget-warning':
+      return `⚠ budget: ${event.role} at ${Math.round((event.actual / event.limit) * 100)}% ${event.budgetType}`;
+    case 'strategy-selected':
+      return `strategy: ${event.strategy}`;
+    default:
+      return '';
+  }
 }
 
 export const ProgressStatus: React.FC<ProgressStatusProps> = ({
@@ -30,6 +87,10 @@ export const ProgressStatus: React.FC<ProgressStatusProps> = ({
   pipelineStage,
   activeAgent,
   rationale,
+  toolDetail,
+  recentEvents,
+  stepProgress,
+  activeSubagent,
   children,
 }) => {
   const [flowerIdx, setFlowerIdx] = useState(0);
@@ -43,13 +104,6 @@ export const ProgressStatus: React.FC<ProgressStatusProps> = ({
   }, []);
 
   const turnSec = Math.round(elapsedMs / 1000);
-  
-  const formatWorkTime = (ms: number) => {
-    const totalSec = Math.floor(ms / 1000);
-    const min = Math.floor(totalSec / 60);
-    const sec = totalSec % 60;
-    return min > 0 ? `${min}m ${sec}s` : `${sec}s`;
-  };
 
   // Build metrics fragments
   const parts: string[] = [];
@@ -63,10 +117,18 @@ export const ProgressStatus: React.FC<ProgressStatusProps> = ({
     parts.push(`thought for ${Math.round(thinkingDurationMs / 1000)}s`);
   }
 
-  const metrics = parts.join(' · ');
+  if (stepProgress) {
+    parts.push(`Step ${stepProgress.step}/${stepProgress.maxSteps}`);
+  }
 
-  // Determine the primary action text
+  const metrics = parts.join(' · ');
   const action = pipelineStage || 'Thinking';
+
+  // Filter visible feedback lines (exclude tool-detail since we show it separately)
+  const feedbackLines = (recentEvents ?? [])
+    .filter(e => e.type !== 'tool-detail')
+    .map(formatFeedbackLine)
+    .filter(Boolean);
 
   return (
     <Box flexDirection="column" marginY={1}>
@@ -75,7 +137,14 @@ export const ProgressStatus: React.FC<ProgressStatusProps> = ({
         <Text bold>{action}… </Text>
         <Text dimColor color="gray">{`(${metrics})`}</Text>
       </Box>
-      
+
+      {/* Active tool detail line */}
+      {toolDetail && (
+        <Box marginLeft={2}>
+          <Text dimColor color="gray">{theme.geometric.treeCorner} {toolDetail}</Text>
+        </Box>
+      )}
+
       {rationale && (
         <Box marginLeft={2} marginTop={0}>
           <Text dimColor color="gray">{theme.geometric.treeCorner} <Text italic>why: {rationale}</Text></Text>
@@ -85,6 +154,21 @@ export const ProgressStatus: React.FC<ProgressStatusProps> = ({
       {activeAgent && (
         <Box marginLeft={2}>
           <Text dimColor color="cyan">running as {activeAgent.toUpperCase()}</Text>
+        </Box>
+      )}
+
+      {activeSubagent && (
+        <Box marginLeft={2}>
+          <Text dimColor color="magenta">{theme.geometric.treeCorner} subagent [{activeSubagent.profileName}]: {activeSubagent.description}</Text>
+        </Box>
+      )}
+
+      {/* Recent feedback events */}
+      {feedbackLines.length > 0 && (
+        <Box flexDirection="column" marginLeft={2}>
+          {feedbackLines.map((line, i) => (
+            <Text key={i} dimColor color="gray">{theme.geometric.treeCorner} {line}</Text>
+          ))}
         </Box>
       )}
 

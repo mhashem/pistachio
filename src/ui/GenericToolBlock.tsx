@@ -39,6 +39,21 @@ export const GenericToolBlock: React.FC<GenericToolBlockProps> = ({ toolStatus }
   // For diff_files, show inline diff viewer
   const showDiff = !!(output && isDiffOutput(output));
 
+  // Compute match/file counts for search tools
+  let countBadge = '';
+  if (output && status === 'success') {
+    if (name === 'search_files') {
+      const matchCount = (output.match(/^\d+:/gm) || []).length;
+      if (matchCount > 0) countBadge = `${matchCount} matches`;
+    } else if (name === 'find_files') {
+      const fileCount = output.split('\n').filter(l => l.trim()).length;
+      if (fileCount > 0) countBadge = `${fileCount} files`;
+    } else if (name === 'list_directory') {
+      const itemCount = output.split('\n').filter(l => l.trim()).length;
+      if (itemCount > 0) countBadge = `${itemCount} items`;
+    }
+  }
+
   let outputLines: string[] = [];
   if (output && !showDiff) {
     if (name === 'web_search' || name === 'web_fetch') {
@@ -66,6 +81,13 @@ export const GenericToolBlock: React.FC<GenericToolBlockProps> = ({ toolStatus }
 
   return (
     <ToolCallBlock toolName={name} args={argSummary} variant={variant} durationMs={durationMs} rationale={rationale}>
+      {/* Count badge for search/find tools */}
+      {countBadge && (
+        <TreeConnector>
+          <Text dimColor color="cyan">{countBadge}</Text>
+        </TreeConnector>
+      )}
+
       {/* Inline diff viewer for diff_files */}
       {showDiff && <DiffViewer diff={output!} />}
 

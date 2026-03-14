@@ -36,13 +36,14 @@ export const ReadBlock: React.FC<ReadBlockProps> = ({ toolStatus }) => {
 
   // Build summary
   let summary = '';
+  const wasTruncated = output?.includes('[…truncated') || output?.includes('[...truncated');
   if (output) {
     if (name === 'web_fetch') {
-      summary = `Fetched ${output.length} chars`;
+      summary = `Fetched ${(output.length / 1024).toFixed(1)} KB`;
     } else {
       const lines = output.split('\n').length;
-      const bytes = output.length;
-      summary = `Read ${lines} lines (${bytes} bytes)`;
+      const kb = (output.length / 1024).toFixed(1);
+      summary = `Read ${lines} lines (${kb} KB)${wasTruncated ? ' [truncated]' : ''}`;
     }
   }
 

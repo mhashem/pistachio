@@ -267,6 +267,8 @@ export interface ToolStatusFns {
     output?: string,
     extra?: Record<string, any>,
   ) => void;
+  /** Granular feedback events for enhanced UI display. */
+  onEvent?: (event: import('./state/types.js').FeedbackEvent) => void;
   /** Populated by the tool wrapper when a test command fails; cleared on next successful test. */
   lastTestFailure?: string;
 }

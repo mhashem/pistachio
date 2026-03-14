@@ -98,6 +98,16 @@ export const BashBlock: React.FC<BashBlockProps> = ({ toolStatus }) => {
         </Box>
       )}
 
+      {/* Exit code and truncation indicator */}
+      {status === 'success' && (
+        <Box marginLeft={4}>
+          <Text dimColor color="gray">
+            {`exit 0`}
+            {isTruncated ? ` · ${outputLines.length} lines total` : ''}
+          </Text>
+        </Box>
+      )}
+
       {/* Error message */}
       {status === 'error' && errorMessage && (
         <Box flexDirection="column">
@@ -110,6 +120,9 @@ export const BashBlock: React.FC<BashBlockProps> = ({ toolStatus }) => {
               <Text key={i} color="red">{`    ${line}`}</Text>
             )
           ))}
+          <Box marginLeft={4}>
+            <Text dimColor color="red">exit non-zero</Text>
+          </Box>
         </Box>
       )}
     </ToolCallBlock>

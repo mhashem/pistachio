@@ -63,6 +63,8 @@ export interface SubagentToolOptions {
   permissionModeRef?: { current: string };
   /** M1: Agent registry for resolving custom agent profiles by name. */
   agentRegistry?: AgentRegistry;
+  /** Callback for granular feedback events (subagent start/end/step). */
+  emitFeedback?: (event: import('../ui/state/types.js').FeedbackEvent) => void;
 }
 
 export class SubagentTool implements Tool {
@@ -126,6 +128,8 @@ export class SubagentTool implements Tool {
   private permissionModeRef?: { current: string };
   /** M1: Agent registry for resolving custom agent profiles. Set after construction. */
   public agentRegistry?: AgentRegistry;
+  /** Callback for feedback events. */
+  private emitFeedback?: (event: import('../ui/state/types.js').FeedbackEvent) => void;
 
   constructor(model: LanguageModel, options: SubagentToolOptions) {
     this.model = model;
@@ -139,6 +143,7 @@ export class SubagentTool implements Tool {
     this.hitlFn = options.hitlFn;
     this.permissionModeRef = options.permissionModeRef;
     this.agentRegistry = options.agentRegistry;
+    this.emitFeedback = options.emitFeedback;
   }
 
   async execute({
@@ -297,6 +302,14 @@ export class SubagentTool implements Tool {
     );
 
     activeSubagents++;
+    const startMs = Date.now();
+    this.emitFeedback?.({ type: 'subagent-start', profileName: profile.name, description, childSessionId, timestamp: Date.now() });
+
+    // Wire step progress on child agent
+    subAgent.onStepProgress = (step, max, toolName) => {
+      this.emitFeedback?.({ type: 'step-progress', step, maxSteps: max, toolName, agentRole: profile.name, timestamp: Date.now() });
+    };
+
     try {
       // T3-7: Enforce timeout per profile (default 5 minutes)
       const timeoutMs = profile.timeout ?? 300_000;
@@ -329,6 +342,7 @@ export class SubagentTool implements Tool {
       logger.info(
         `SubagentTool: "${profile.name}" subagent "${description}" done — ${result.length} chars returned`,
       );
+      this.emitFeedback?.({ type: 'subagent-end', profileName: profile.name, description, success: true, durationMs: Date.now() - startMs, timestamp: Date.now() });
 
       // Append worktree info to result if worktree has changes
       if (worktreeManager) {
@@ -352,6 +366,7 @@ export class SubagentTool implements Tool {
     } catch (error: unknown) {
       const errorMsg = error instanceof Error ? error.message : String(error);
       logger.error(`SubagentTool: "${profile.name}" subagent "${description}" failed: ${errorMsg}`);
+      this.emitFeedback?.({ type: 'subagent-end', profileName: profile.name, description, success: false, durationMs: Date.now() - startMs, timestamp: Date.now() });
 
       // Clean up worktree on error
       if (worktreeManager) {

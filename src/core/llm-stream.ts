@@ -83,6 +83,8 @@ interface CallInput {
    * Runs system/params/headers transforms before each LLM call.
    */
   hooks?: LLMHooks;
+  /** Fires after each step with current progress. */
+  onStepProgress?: (step: number, maxSteps: number, toolName?: string) => void;
 }
 
 /** Metadata resolved after any LLM call completes. */
@@ -501,7 +503,7 @@ async function resolveCallContext(
  *   3. If inputs match but outputs differ → progress, not a loop
  *   4. Non-tool steps (text-only) reset the consecutive counter
  */
-function makeStepHandler(turn: number, agentRole?: string) {
+function makeStepHandler(turn: number, agentRole?: string, onStepProgress?: (step: number, maxSteps: number, toolName?: string) => void, maxStepsLimit?: number) {
   let lastInputSig = '';
   let lastOutputSig = '';
   let consecutiveCount = 0;
@@ -513,6 +515,7 @@ function makeStepHandler(turn: number, agentRole?: string) {
 
   function onStepFinish({ toolCalls, toolResults }: { toolCalls?: any[]; toolResults?: any[] }) {
     stepCount++;
+    onStepProgress?.(stepCount, maxStepsLimit ?? 25, toolCalls?.[0]?.toolName);
     if (!toolCalls || toolCalls.length === 0) {
       logger.debug(
         `${rolePrefix}[Turn ${turn} / Step ${stepCount}] No tool calls — generating final response`,
@@ -835,6 +838,8 @@ export const LLMStream = {
     const { onStepFinish, getLoopDetected, getStepCount, getStepLog } = makeStepHandler(
       input.turn,
       input.agentRole,
+      input.onStepProgress,
+      maxSteps,
     );
 
     const makeGenerateCall = (callModel: any, callProviderOptions: any) =>
@@ -1003,6 +1008,8 @@ export const LLMStream = {
     const { onStepFinish, getLoopDetected, getStepCount, getStepLog } = makeStepHandler(
       input.turn,
       input.agentRole,
+      input.onStepProgress,
+      maxSteps,
     );
 
     // Retry loop for stream — wraps streamText + fullStream iteration
