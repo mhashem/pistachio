@@ -18,8 +18,8 @@ describe('UpdateBlock', () => {
     const frame = lastFrame() ?? '';
     expect(frame).toContain('Update');
     expect(frame).toContain('src/app.ts');
-    expect(frame).toContain('Added 5 lines');
-    expect(frame).toContain('removed 2 lines');
+    expect(frame).toContain('+5');
+    expect(frame).toContain('-2');
   });
 
   it('renders Write label for write_file', () => {

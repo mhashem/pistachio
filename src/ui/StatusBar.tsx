@@ -34,6 +34,10 @@ interface StatusBarProps {
   backgroundTaskCount?: number;
   /** A1: Current effort/reasoning level. Only displayed when not 'balanced'. */
   effortLevel?: 'quick' | 'balanced' | 'thorough';
+  /** Current tool name being executed during running phase. */
+  currentTool?: string;
+  /** Whether hooks are configured (shows H badge). */
+  hasHooks?: boolean;
 }
 
 /**
@@ -57,6 +61,8 @@ export const StatusBar: React.FC<StatusBarProps> = ({
   lastOutputTokens,
   backgroundTaskCount,
   effortLevel,
+  currentTool,
+  hasHooks,
 }) => {
   const { columns } = useTerminalSize();
   const isNarrow = columns < 80;
@@ -98,6 +104,12 @@ export const StatusBar: React.FC<StatusBarProps> = ({
       </Box>
 
       <Box gap={2}>
+        {currentTool && phase === 'running' && (
+          <Text dimColor color="cyan">{currentTool}</Text>
+        )}
+        {hasHooks && phase === 'running' && (
+          <Text color="magenta" bold>H</Text>
+        )}
         {permissionMode === 'acceptEdits' && (
           <Text color="green" bold>AUTO-EDIT</Text>
         )}

@@ -441,6 +441,14 @@ export function recordAgentUsage(
       );
       return true;
     }
+
+    // Emit budget-warning at 80% of role budget
+    if (roleBudget.maxTokens && roleTokens > roleBudget.maxTokens * 0.8) {
+      config.emitFeedback?.({ type: 'budget-warning', role, budgetType: 'tokens', actual: roleTokens, limit: roleBudget.maxTokens, timestamp: Date.now() });
+    }
+    if (roleBudget.maxCost && roleCost > roleBudget.maxCost * 0.8) {
+      config.emitFeedback?.({ type: 'budget-warning', role, budgetType: 'cost', actual: roleCost, limit: roleBudget.maxCost, timestamp: Date.now() });
+    }
   }
 
   // Check global pipeline budget
@@ -662,15 +670,18 @@ async function executePlanImplementReview(
 
     if (codeReview.approved && schedulerResult.success) {
       emit(onEvent, 'gate-pass', { agentRole: 'reviewer', data: { gate: 'code' } });
+      config.emitFeedback?.({ type: 'gate-result', gate: 'code', passed: true, timestamp: Date.now() });
       return state.implementationSummary;
     }
 
     emit(onEvent, 'gate-fail', { agentRole: 'reviewer', data: { gate: 'code' } });
+    config.emitFeedback?.({ type: 'gate-result', gate: 'code', passed: false, feedback: codeReview.summary, timestamp: Date.now() });
 
     // Reflexion for implementer
     addReflection(state.reflections, reflectionFromReview('implementer', cycle + 1, codeReview));
 
     if (cycle < maxCycles) {
+      config.emitFeedback?.({ type: 'retry-cycle', gate: 'code', cycle: cycle + 1, maxCycles: maxCycles + 1, timestamp: Date.now() });
       logger.info(
         `↺ Self-Correcting: Pipeline rejected (cycle ${cycle + 1}/${maxCycles + 1}) — retrying implementation loop`,
       );
@@ -720,11 +731,14 @@ async function executeFullPipeline(
 
       if (planReview.approved) {
         emit(onEvent, 'gate-pass', { agentRole: 'reviewer', data: { gate: 'plan' } });
+        config.emitFeedback?.({ type: 'gate-result', gate: 'plan', passed: true, timestamp: Date.now() });
         planApproved = true;
         break;
       }
 
       emit(onEvent, 'gate-fail', { agentRole: 'reviewer', data: { gate: 'plan' } });
+      config.emitFeedback?.({ type: 'gate-result', gate: 'plan', passed: false, feedback: planReview.summary, timestamp: Date.now() });
+      config.emitFeedback?.({ type: 'retry-cycle', gate: 'plan', cycle: planCycle + 1, maxCycles: maxCycles + 1, timestamp: Date.now() });
       addReflection(state.reflections, reflectionFromReview('planner', planCycle + 1, planReview));
 
       if (planCycle === maxCycles) {
@@ -815,11 +829,13 @@ async function executeFullPipeline(
 
       if (codeReview.approved && schedulerResult.success) {
         emit(onEvent, 'gate-pass', { agentRole: 'reviewer', data: { gate: 'code' } });
+        config.emitFeedback?.({ type: 'gate-result', gate: 'code', passed: true, timestamp: Date.now() });
         codeApproved = true;
         return state.implementationSummary;
       }
 
       emit(onEvent, 'gate-fail', { agentRole: 'reviewer', data: { gate: 'code' } });
+      config.emitFeedback?.({ type: 'gate-result', gate: 'code', passed: false, feedback: codeReview.summary, timestamp: Date.now() });
 
       if (codeReview.requiresReplan) {
         addReflection(
@@ -849,6 +865,7 @@ async function executeFullPipeline(
       );
 
       if (codeCycle < maxCycles) {
+        config.emitFeedback?.({ type: 'retry-cycle', gate: 'code', cycle: codeCycle + 1, maxCycles: maxCycles + 1, timestamp: Date.now() });
         logger.info(
           `↺ Self-Correcting: Pipeline rejected (cycle ${codeCycle + 1}/${maxCycles + 1}) — retrying implementation loop`,
         );
@@ -893,6 +910,7 @@ export async function orchestrate(
 
     emit(onEvent, 'triage-complete', { data: triageResult });
     emit(onEvent, 'state-update', { data: state });
+    config.emitFeedback?.({ type: 'strategy-selected', strategy: triageResult.strategy, rationale: triageResult.rationale, timestamp: Date.now() });
 
     let result: string;
     try {

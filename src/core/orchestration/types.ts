@@ -166,6 +166,8 @@ export interface OrchestratorConfig {
   rollbackOnFailure?: boolean;
   /** I5: Snapshot manager for atomic rollback on step failure. */
   snapshotManager?: import('../../snapshots/snapshot-manager.js').SnapshotManager;
+  /** Callback for granular feedback events (strategy, gate, retry, budget). */
+  emitFeedback?: (event: import('../../ui/state/types.js').FeedbackEvent) => void;
 }
 
 // ── Observability ─────────────────────────────────────────────────────────────

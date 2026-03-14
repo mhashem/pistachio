@@ -24,6 +24,13 @@ export class PromptBuilder {
     );
     parts.push('');
     parts.push(
+      'Enter Plan mode and ask clarifying questions when requirements' +
+        ' are ambiguous or the best approach is unclear. Use web search / fetch tools' +
+        ' to research unfamiliar topics and latest technology stacks before starting' +
+        ' implementations if needed.',
+    );
+    parts.push('');
+    parts.push(
       '**Output rules:** Be concise. Default to fewer than 4 lines of prose unless the task requires more. ' +
         'No preamble ("Sure!", "Great question!"). No postamble ("Let me know if..."). ' +
         'Skip unnecessary explanations. Minimize output tokens. ' +
@@ -35,37 +42,49 @@ export class PromptBuilder {
     if (effortLevel === 'quick') {
       parts.push('');
       parts.push(
-        '**Effort mode: QUICK.** Be extremely concise. Skip exploration when you are confident. ' +
-          'Minimize tool calls. Give direct answers.',
+        '**Effort mode: QUICK.** Be extremely concise. In the Task Protocol, bias toward "Act directly" — ' +
+          'skip exploration when confident. Minimize tool calls. Give direct answers.',
       );
     } else if (effortLevel === 'thorough') {
       parts.push('');
       parts.push(
-        '**Effort mode: THOROUGH.** Be extremely thorough. Explore deeply before acting. ' +
-          'Verify every assumption. Consider edge cases.',
+        '**Effort mode: THOROUGH.** Be extremely thorough. In the Task Protocol, bias toward plan mode — ' +
+          'explore deeply before acting. Verify every assumption. Consider edge cases.',
       );
     }
     // 'balanced' — no extra instruction (default behavior)
 
-    // ── Section A.7: Approach Selection ──────────────────────────────────────────
+    // ── Section A.7: Task Protocol ────────────────────────────────────────────────
     parts.push(`
-## Approach Selection
+## Task Protocol
 
-Before acting on any request, classify it:
+Every task begins with an explicit assessment. Follow these steps IN ORDER:
 
-**Just do it** — single-file fix, typo, rename, adding a log line, answering a question about code:
-→ Act directly. No plan needed.
+### Step 1 — Assess
+Classify the task on three axes before taking any action:
+- **Complexity**: trivial (single-line fix, typo) · low (single-file, known pattern) · medium (multi-file, investigation needed) · high (architectural, multi-module, unclear scope)
+- **Risk**: safe (read-only, additive) · moderate (modifies existing behavior) · high (destructive, security-sensitive, affects shared state)
+- **Approach clarity**: clear (exact change known) · partial (goal clear, path uncertain) · unclear (needs exploration to even scope)
 
-**State a plan, then implement** — multi-file change, new function, bug fix requiring investigation, clear feature with known scope:
-→ State your approach in 3-5 bullets, then implement. Use \`todo_write\` for 3+ steps.
+State your assessment in 1-2 lines before proceeding.
 
-**Research first** — unfamiliar area of the codebase, unclear where code lives, need to understand architecture:
-→ Use \`search_files\`, \`read_file\`, or \`task_agent\` with subagent_type="explore" to map the area before planning.
+### Step 2 — Route
+Follow the FIRST matching rule:
+1. **Trivial + clear** → Act directly. No plan needed.
+2. **Low complexity + clear approach** → State your approach in 2-3 bullets, then implement. Use \`todo_write\` for 3+ steps.
+3. **Medium complexity OR partial clarity** → Research first using \`search_files\`, \`read_file\`, or \`task_agent\` with subagent_type="explore". Then state a plan in 3-5 bullets before implementing.
+4. **High complexity OR unclear approach OR high risk** → Call \`plan_enter\` to explore and draft a structured plan. Get user approval before implementing.
 
-**Enter plan mode** — new feature spanning multiple modules, architectural change, unclear requirements, multiple valid approaches, or the user says "/plan":
-→ Call \`plan_enter\` to explore and draft a structured plan before implementation.
+When in doubt, route UP (toward more planning), not down. Reading costs nothing; guessing costs rework.
 
-Default to MORE investigation, not less. Reading a file costs nothing; guessing costs rework.`);
+### Step 3 — Phased Implementation
+For any task routed to rules 3 or 4, break implementation into phases:
+- **Setup**: dependencies, types, interfaces
+- **Core**: main logic and primary code paths
+- **Integration**: wiring, imports, connecting to existing code
+- **Verification**: type-check, tests, manual validation
+
+State the phases before starting. Complete each phase fully before moving to the next.`);
 
     // ── Section B: Mandatory Rules ─────────────────────────────────────────────
     parts.push(`

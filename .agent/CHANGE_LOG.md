@@ -2,6 +2,35 @@
 
 ---
 
+## v0.3.8 — Mandatory Task Protocol: Complexity-First Assessment
+
+**Date:** 2026-03-14
+
+### Summary
+
+Replaces the passive "Approach Selection" prompt section with a mandatory 3-step "Task Protocol" that forces explicit complexity assessment before every task. Medium-to-hard tasks now require research and plan mode before implementation, preventing the LLM from skipping straight to coding.
+
+### Task Protocol (`src/core/prompt-builder.ts`)
+
+| Change | Before | After |
+|--------|--------|-------|
+| Section A.7 | "Approach Selection" — 4 informal suggestions (Just do it, State a plan, Research first, Enter plan mode) with no enforcement | "Task Protocol" — 3 mandatory ordered steps: **Assess** (complexity × risk × clarity), **Route** (4 rules matched in priority order), **Phased Implementation** (setup → core → integration → verification) |
+| Complexity model | None — single dimension ("classify it") | Three axes: complexity (trivial/low/medium/high), risk (safe/moderate/high), approach clarity (clear/partial/unclear) |
+| Routing | LLM chooses freely | First-match rule table; "when in doubt, route UP" |
+| Phased execution | Not mentioned | Required for rules 3 & 4: setup → core → integration → verification |
+| Effort: QUICK | "Skip exploration when you are confident" | "In the Task Protocol, bias toward Act directly" |
+| Effort: THOROUGH | "Explore deeply before acting" | "In the Task Protocol, bias toward plan mode" |
+
+### Tests (`src/core/__tests__/prompt-builder.test.ts`)
+
+| Change | Before | After |
+|--------|--------|-------|
+| Describe block | `'Approach Selection'` | `'Task Protocol'` |
+| Assertions | Checked for "Just do it", "Research first", "Enter plan mode" | Checks for "Step 1 — Assess", "Step 2 — Route", "Step 3 — Phased Implementation", "plan_enter" |
+| Split-prompt test | Asserted stable part contains "Approach Selection" | Asserts stable part contains "Task Protocol" |
+
+---
+
 ## v0.3.7 — Sprint 61: OpenDev Gap Closure (G1-G14)
 
 **Date:** 2026-03-10

@@ -43,13 +43,17 @@ export const UpdateBlock: React.FC<UpdateBlockProps> = ({ toolStatus }) => {
   // Build summary text
   const hasDiffSummary = (addedLines !== undefined && addedLines > 0) || (removedLines !== undefined && removedLines > 0);
   const summaryParts: string[] = [];
-  if (addedLines && addedLines > 0) summaryParts.push(`Added ${addedLines} lines`);
-  if (removedLines && removedLines > 0) summaryParts.push(`removed ${removedLines} lines`);
-  
-  let summaryText = summaryParts.join(', ');
+  if (addedLines && addedLines > 0) summaryParts.push(`+${addedLines}`);
+  if (removedLines && removedLines > 0) summaryParts.push(`-${removedLines}`);
+
+  let summaryText = summaryParts.length > 0 ? summaryParts.join(' ') + ' lines' : '';
   if (name === 'write_file' && status === 'success' && args?.content) {
     const lines = args.content.split('\n').length;
     summaryText = `Wrote ${lines} lines to ${filePath}`;
+    // Warn on large overwrites
+    if (addedLines === 0 && removedLines && removedLines > 20) {
+      summaryText += ` (⚠ ${removedLines} lines removed)`;
+    }
   }
 
   // Show inline diff if output is unified diff

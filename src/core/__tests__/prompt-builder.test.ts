@@ -34,12 +34,12 @@ describe('PromptBuilder', () => {
     });
   });
 
-  describe('Approach Selection', () => {
-    it('includes approach classification guidance', () => {
+  describe('Task Protocol', () => {
+    it('includes mandatory complexity assessment', () => {
       const prompt = builder.buildSystemPrompt(emptyContext, noSkills);
-      expect(prompt).toContain('Just do it');
-      expect(prompt).toContain('Research first');
-      expect(prompt).toContain('Enter plan mode');
+      expect(prompt).toContain('Step 1 — Assess');
+      expect(prompt).toContain('Step 2 — Route');
+      expect(prompt).toContain('Step 3 — Phased Implementation');
       expect(prompt).toContain('plan_enter');
     });
   });
@@ -171,7 +171,7 @@ describe('PromptBuilder', () => {
     it('splits into stable and dynamic parts', () => {
       const context: ProjectContext = { name: 'TestProject', gitContext: 'Branch: main' };
       const { stable, dynamic } = builder.buildSplitPrompt(context, noSkills);
-      expect(stable).toContain('Approach Selection');
+      expect(stable).toContain('Task Protocol');
       expect(stable).toContain('Mandatory Rules');
       expect(dynamic).toContain('Project Context');
       expect(dynamic).toContain('Git Context');

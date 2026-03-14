@@ -5,7 +5,8 @@ import { AgentCoreV2 } from './core/agent.js';
 import { ContextManager } from './core/context-manager.js';
 import { createModel } from './providers/ai-sdk/index.js';
 import { selectCompactionModel } from './core/model-registry.js';
-import { adaptTools, type SpinnerFns } from './tools/ai-sdk-adapter.js';
+import { adaptTools } from './tools/adapter/index.js';
+import type { SpinnerFns } from './tools/ai-sdk-adapter.js';
 import {
   CreateDirectoryTool,
   DeleteFileTool,
@@ -577,12 +578,14 @@ const startChat = async (options: ChatOptions) => {
           sessionStore,
           parentSessionId: sessionId,
           snapshotManager,
+          emitFeedback: (event: import('./ui/state/types.js').FeedbackEvent) => (toolStatusFns as any).onEvent?.(event),
         }),
         onOrchestratorEvent: (event) => {
           if (rootAgentRef.current?.onPipelineEvent) {
             rootAgentRef.current.onPipelineEvent(event);
           }
         },
+        emitFeedback: (event) => (toolStatusFns as any).onEvent?.(event),
       }),
       // S48: Plan workflow tools
       new PlanEnterTool({
@@ -765,6 +768,7 @@ const startChat = async (options: ChatOptions) => {
       profileRef,
       pauseGate,
       imageBufferRef,
+      (event) => toolStatusFns.onEvent?.(event),
     );
 
     // Sprint 29: Populate lazy ref so SubagentTool can access the full ToolSet at execute() time
