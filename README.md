@@ -8,12 +8,12 @@ Pistachio is an AI Code Agent CLI built with TypeScript. It is an extensible, LL
 
 For a deep dive into Pistachio's features and architecture, check out the following guides:
 
-- **[Overview](docs/OVERVIEW.md)**: Introduction and high-level purpose.
-- **[Features](docs/FEATURES.md)**: Detailed list of capabilities.
-- **[Codebase Architecture](docs/CODEBASE.md)**: Deep dive into the directory structure and design.
-- **[Usage Guide](docs/USAGE.md)**: How to install, configure, and run Pistachio.
-- **[Advanced Guide](docs/ADVANCED.md)**: MCP, LSP, Hooks, Sandboxing, and Multi-agent orchestration.
-- **[Tool Reference](docs/TOOLS.md)**: Complete list of all 30+ built-in tools.
+- **[Overview](.agent/docs/OVERVIEW.md)**: Introduction and high-level purpose.
+- **[Features](.agent/docs/FEATURES.md)**: Detailed list of capabilities.
+- **[Codebase Architecture](.agent/docs/CODEBASE.md)**: Deep dive into the directory structure and design.
+- **[Usage Guide](.agent/docs/USAGE.md)**: How to install, configure, and run Pistachio.
+- **[Advanced Guide](.agent/docs/ADVANCED.md)**: MCP, LSP, Hooks, Sandboxing, and Multi-agent orchestration.
+- **[Tool Reference](.agent/docs/TOOLS.md)**: Complete list of all 30+ built-in tools.
 
 ## Features
 
