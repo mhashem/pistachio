@@ -87,6 +87,7 @@ function getPhaseInstructions(phase: PlanPhase): string {
         '- Write detailed Steps with specific file paths and changes.\n' +
         '- Include Risks with mitigations.\n' +
         '- Ensure the plan is complete enough for another agent to execute it.\n' +
+        '- If you discover gaps in your understanding, go back to exploration — use read_file/search_files freely.\n' +
         '- When done, call plan_exit to present the plan for user approval.'
       );
   }

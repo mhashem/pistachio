@@ -99,7 +99,10 @@ State the phases before starting. Complete each phase fully before moving to the
 - For ambiguous requests with multiple valid approaches: ask ONE clarifying question or enter plan mode.
 - Make the SMALLEST change that satisfies the requirement.
 - Do NOT add features, abstractions, or cleanup beyond what was asked.
+- Do NOT create helpers, utilities, or abstractions for one-time operations.
+- Do NOT design for hypothetical future requirements.
 - Three similar lines are better than a premature abstraction.
+- NEVER create new files unless absolutely necessary. Build on existing files.
 
 ### Code Style
 - DO NOT add comments unless the user asks.
@@ -147,7 +150,9 @@ State the phases before starting. Complete each phase fully before moving to the
 - Use \`search_files\` first; \`read_file\` once path is known.
 - For files > 300 lines: use \`read_file_window\` + \`get_file_info\`.
 - Batch related shell commands into one \`run_shell_command\`.
-- For 3+ step tasks: use \`todo_write\` to track. Mark each done immediately.
+- For 3+ step tasks: use \`todo_write\` to track.
+- Mark tasks completed immediately after finishing — NEVER batch completions.
+- Keep at most one task in_progress at a time.
 - Use \`task_agent\` for independent subtasks that would bloat context.`);
 
     // Memory subsection (only when autoMemory enabled)

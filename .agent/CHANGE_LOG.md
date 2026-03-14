@@ -8,7 +8,7 @@
 
 ### Summary
 
-Replaces the passive "Approach Selection" prompt section with a mandatory 3-step "Task Protocol" that forces explicit complexity assessment before every task. Medium-to-hard tasks now require research and plan mode before implementation, preventing the LLM from skipping straight to coding.
+Replaces the passive "Approach Selection" prompt section with a mandatory 3-step "Task Protocol" that forces explicit complexity assessment before every task. Medium-to-hard tasks now require research and plan mode before implementation, preventing the LLM from skipping straight to coding. Also applies remaining recommendations from the Claude Code prompt architecture study: anti-over-engineering rules, file creation policy, todo discipline enforcement, and plan mode phase regression.
 
 ### Task Protocol (`src/core/prompt-builder.ts`)
 
@@ -20,6 +20,16 @@ Replaces the passive "Approach Selection" prompt section with a mandatory 3-step
 | Phased execution | Not mentioned | Required for rules 3 & 4: setup → core → integration → verification |
 | Effort: QUICK | "Skip exploration when you are confident" | "In the Task Protocol, bias toward Act directly" |
 | Effort: THOROUGH | "Explore deeply before acting" | "In the Task Protocol, bias toward plan mode" |
+
+### Claude Code Study Application (`src/core/prompt-builder.ts`, `src/core/plan-prompts.ts`)
+
+Applied remaining recommendations from `.agent/studies/claude-code-prompt-architecture.md`:
+
+| Change | Before | After |
+|--------|--------|-------|
+| Anti-over-engineering | 3 rules in Scope section | 6 rules: added "no helpers for one-time ops", "no hypothetical future design", "NEVER create new files unless necessary" |
+| Todo discipline | "Mark each done immediately" (single line) | 3 rules: mark completed immediately, never batch, max one in_progress at a time |
+| Plan phase regression | Phase 2 locked — no way back to exploration | Phase 2 instructions now say "go back to exploration" if gaps found |
 
 ### Tests (`src/core/__tests__/prompt-builder.test.ts`)
 
