@@ -26,7 +26,6 @@ import {
 } from '../core/agent-profiles.js';
 import type { AgentRegistry } from '../core/agent-registry.js';
 import type { SessionStore } from '../core/session-store.js';
-import type { OrchestratorConfig } from '../core/orchestration/types.js';
 
 /** Maximum concurrent sub-agents per parent turn. */
 const MAX_CONCURRENT = 3;
@@ -49,10 +48,7 @@ export interface SubagentToolOptions {
   parentSessionId?: string;
   /** SQLite session store for child session persistence. */
   sessionStore?: SessionStore;
-  /** Optional orchestrator config factory — enables multi-agent pipeline delegation. */
-  orchestratorConfig?: () => OrchestratorConfig | undefined;
-  /** Callback for orchestration events (bubbled to UI). */
-  onOrchestratorEvent?: (event: import('../core/orchestration/types.js').PipelineEvent) => void;
+
   /** Parent project context — passed to subagents for workspace awareness. */
   parentContext?: ProjectContext;
   /** Repository root path — enables worktree isolation for general subagents. */
@@ -112,12 +108,7 @@ export class SubagentTool implements Tool {
   public parentSessionId?: string;
   /** Set after construction once SessionStore is initialized. */
   public sessionStore?: SessionStore;
-  /** Optional orchestrator config factory. */
-  private orchestratorConfig?: () => OrchestratorConfig | undefined;
-  /** Callback for orchestration events. */
-  private onOrchestratorEvent?: (
-    event: import('../core/orchestration/types.js').PipelineEvent,
-  ) => void;
+
   /** Parent project context for subagent workspace awareness. */
   private parentContext?: ProjectContext;
   /** Repository root path for worktree isolation. */
@@ -136,8 +127,7 @@ export class SubagentTool implements Tool {
     this.getTools = options.getTools;
     this.parentSessionId = options.parentSessionId;
     this.sessionStore = options.sessionStore;
-    this.orchestratorConfig = options.orchestratorConfig;
-    this.onOrchestratorEvent = options.onOrchestratorEvent;
+
     this.parentContext = options.parentContext;
     this.repoRoot = options.repoRoot;
     this.hitlFn = options.hitlFn;
@@ -155,26 +145,6 @@ export class SubagentTool implements Tool {
     description: string;
     prompt: string;
   }): Promise<string> {
-    // Orchestrator delegation path — if configured, route through multi-agent pipeline
-    if (this.orchestratorConfig) {
-      const orchConfig = this.orchestratorConfig();
-      if (orchConfig) {
-        try {
-          const { orchestrate } = await import('../core/orchestration/orchestrator.js');
-          const { result } = await orchestrate(prompt, orchConfig, (event) => {
-            if (this.onOrchestratorEvent) {
-              this.onOrchestratorEvent(event);
-            }
-          });
-          return result;
-        } catch (error: unknown) {
-          const errorMsg = error instanceof Error ? error.message : String(error);
-          logger.warn(`Orchestrator failed, falling back to simple subagent: ${errorMsg}`);
-          // Fall through to original behavior
-        }
-      }
-    }
-
     // Concurrency check
     if (activeSubagents >= MAX_CONCURRENT) {
       return `Error: Maximum ${MAX_CONCURRENT} concurrent subagents reached. Wait for existing subagents to complete.`;
@@ -303,11 +273,24 @@ export class SubagentTool implements Tool {
 
     activeSubagents++;
     const startMs = Date.now();
-    this.emitFeedback?.({ type: 'subagent-start', profileName: profile.name, description, childSessionId, timestamp: Date.now() });
+    this.emitFeedback?.({
+      type: 'subagent-start',
+      profileName: profile.name,
+      description,
+      childSessionId,
+      timestamp: Date.now(),
+    });
 
     // Wire step progress on child agent
     subAgent.onStepProgress = (step, max, toolName) => {
-      this.emitFeedback?.({ type: 'step-progress', step, maxSteps: max, toolName, agentRole: profile.name, timestamp: Date.now() });
+      this.emitFeedback?.({
+        type: 'step-progress',
+        step,
+        maxSteps: max,
+        toolName,
+        agentRole: profile.name,
+        timestamp: Date.now(),
+      });
     };
 
     try {
@@ -342,7 +325,14 @@ export class SubagentTool implements Tool {
       logger.info(
         `SubagentTool: "${profile.name}" subagent "${description}" done — ${result.length} chars returned`,
       );
-      this.emitFeedback?.({ type: 'subagent-end', profileName: profile.name, description, success: true, durationMs: Date.now() - startMs, timestamp: Date.now() });
+      this.emitFeedback?.({
+        type: 'subagent-end',
+        profileName: profile.name,
+        description,
+        success: true,
+        durationMs: Date.now() - startMs,
+        timestamp: Date.now(),
+      });
 
       // Append worktree info to result if worktree has changes
       if (worktreeManager) {
@@ -366,7 +356,14 @@ export class SubagentTool implements Tool {
     } catch (error: unknown) {
       const errorMsg = error instanceof Error ? error.message : String(error);
       logger.error(`SubagentTool: "${profile.name}" subagent "${description}" failed: ${errorMsg}`);
-      this.emitFeedback?.({ type: 'subagent-end', profileName: profile.name, description, success: false, durationMs: Date.now() - startMs, timestamp: Date.now() });
+      this.emitFeedback?.({
+        type: 'subagent-end',
+        profileName: profile.name,
+        description,
+        success: false,
+        durationMs: Date.now() - startMs,
+        timestamp: Date.now(),
+      });
 
       // Clean up worktree on error
       if (worktreeManager) {

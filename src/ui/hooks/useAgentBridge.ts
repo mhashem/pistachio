@@ -6,7 +6,13 @@
 import { useCallback, useEffect, useRef } from 'react';
 import type { AgentCoreV2 } from '../../core/agent.js';
 import type { SpinnerFns } from '../../tools/ai-sdk-adapter.js';
-import type { ToolStatusFns, HitlFns, ClarificationFns, HitlResponse, PauseFns } from '../helpers.js';
+import type {
+  ToolStatusFns,
+  HitlFns,
+  ClarificationFns,
+  HitlResponse,
+  PauseFns,
+} from '../helpers.js';
 import type { Action, StaticItem, FeedbackEvent } from '../state/types.js';
 import type { StepLimitSummary, StepLogEntry } from '../../core/llm-stream.js';
 import chalk from 'chalk';
@@ -18,19 +24,34 @@ function formatStepLine(entry: StepLogEntry, allEntries: StepLogEntry[]): string
       ? entry.resultSummary.slice(0, 57) + '...'
       : entry.resultSummary
     : '';
-  const resultDisplay = entry.error ? `\u2718 ${result}` : result ? `${result.length.toLocaleString()} chars` : '';
+  const resultDisplay = entry.error
+    ? `\u2718 ${result}`
+    : result
+      ? `${result.length.toLocaleString()} chars`
+      : '';
 
   const idx = allEntries.indexOf(entry);
   const prev = idx > 0 ? allEntries[idx - 1] : null;
   const repeated =
-    prev && prev.tool === entry.tool && prev.argsSummary === entry.argsSummary ? '  \u2190 repeated' : '';
+    prev && prev.tool === entry.tool && prev.argsSummary === entry.argsSummary
+      ? '  \u2190 repeated'
+      : '';
 
-  const argDisplay = entry.argsSummary.length > 50 ? entry.argsSummary.slice(0, 47) + '...' : entry.argsSummary;
+  const argDisplay =
+    entry.argsSummary.length > 50 ? entry.argsSummary.slice(0, 47) + '...' : entry.argsSummary;
 
   return `   ${entry.step}. ${entry.tool}(${argDisplay}) \u2192 ${resultDisplay}${repeated}`;
 }
 
-const EDIT_TOOLS = new Set(['write_file', 'edit_file', 'multi_edit', 'delete_file', 'move_file', 'create_directory', 'patch_file']);
+const EDIT_TOOLS = new Set([
+  'write_file',
+  'edit_file',
+  'multi_edit',
+  'delete_file',
+  'move_file',
+  'create_directory',
+  'patch_file',
+]);
 
 interface UseAgentBridgeParams {
   agent: AgentCoreV2;
@@ -64,12 +85,14 @@ export function useAgentBridge({
   const toolRationalesRef = useRef(new Map<string, string>());
 
   // C1: HITL batching — debounce concurrent requests within 100ms window
-  const hitlBatchBuffer = useRef<Array<{
-    toolName: string;
-    message?: string;
-    diffPreview?: string;
-    resolve: (value: HitlResponse) => void;
-  }>>([]);
+  const hitlBatchBuffer = useRef<
+    Array<{
+      toolName: string;
+      message?: string;
+      diffPreview?: string;
+      resolve: (value: HitlResponse) => void;
+    }>
+  >([]);
   const hitlBatchTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const flushHitlBatch = useCallback(() => {
@@ -119,11 +142,17 @@ export function useAgentBridge({
   useEffect(() => {
     hitlFns.request = (toolName: string, message?: string, diffPreview?: string) => {
       if (autoApproveRef.current) {
-        dispatch({ type: 'FEEDBACK_EVENT', event: { type: 'auto-approved', toolName, reason: 'allowAll', timestamp: Date.now() } });
+        dispatch({
+          type: 'FEEDBACK_EVENT',
+          event: { type: 'auto-approved', toolName, reason: 'allowAll', timestamp: Date.now() },
+        });
         return Promise.resolve({ confirmed: true });
       }
       if (acceptEditsRef.current && EDIT_TOOLS.has(toolName)) {
-        dispatch({ type: 'FEEDBACK_EVENT', event: { type: 'auto-approved', toolName, reason: 'acceptEdits', timestamp: Date.now() } });
+        dispatch({
+          type: 'FEEDBACK_EVENT',
+          event: { type: 'auto-approved', toolName, reason: 'acceptEdits', timestamp: Date.now() },
+        });
         return Promise.resolve({ confirmed: true });
       }
       return new Promise((resolve) => {
@@ -172,10 +201,20 @@ export function useAgentBridge({
       } else if (name === 'find_files' && args?.pattern) {
         detail = `finding files matching "${args.pattern}"`;
       }
-      dispatch({ type: 'FEEDBACK_EVENT', event: { type: 'tool-detail', id, detail, timestamp: Date.now() } });
+      dispatch({
+        type: 'FEEDBACK_EVENT',
+        event: { type: 'tool-detail', id, detail, timestamp: Date.now() },
+      });
     };
 
-    toolStatusFns.onEnd = (id: string, name: string, success: boolean, errorMessage?: string, output?: string, extra?: Record<string, any>) => {
+    toolStatusFns.onEnd = (
+      id: string,
+      name: string,
+      success: boolean,
+      errorMessage?: string,
+      output?: string,
+      extra?: Record<string, any>,
+    ) => {
       const rationale = toolRationalesRef.current.get(id);
       toolRationalesRef.current.delete(id);
 
@@ -214,19 +253,33 @@ export function useAgentBridge({
   useEffect(() => {
     agent.onStepProgress = (step, maxSteps, toolName) => {
       dispatch({ type: 'STEP_PROGRESS', step, maxSteps });
-      dispatch({ type: 'FEEDBACK_EVENT', event: {
-        type: 'step-progress', step, maxSteps, toolName,
-        agentRole: agent.profile?.name, timestamp: Date.now(),
-      }});
+      dispatch({
+        type: 'FEEDBACK_EVENT',
+        event: {
+          type: 'step-progress',
+          step,
+          maxSteps,
+          toolName,
+          agentRole: agent.profile?.name,
+          timestamp: Date.now(),
+        },
+      });
     };
   }, [agent, dispatch]);
 
   // Wire onTurnStart
   useEffect(() => {
     agent.onTurnStart = (turn, agentRole, contextPct) => {
-      dispatch({ type: 'FEEDBACK_EVENT', event: {
-        type: 'turn-start', turn, agentRole, contextPct, timestamp: Date.now(),
-      }});
+      dispatch({
+        type: 'FEEDBACK_EVENT',
+        event: {
+          type: 'turn-start',
+          turn,
+          agentRole,
+          contextPct,
+          timestamp: Date.now(),
+        },
+      });
     };
   }, [agent, dispatch]);
 
@@ -240,9 +293,14 @@ export function useAgentBridge({
     agent.onReasoning = (chunk: string) => {
       liveReasoningRef.current += chunk;
       dispatch({ type: 'APPEND_REASONING', chunk });
-      dispatch({ type: 'FEEDBACK_EVENT', event: {
-        type: 'reasoning-available', reasoningLength: chunk.length, timestamp: Date.now(),
-      }});
+      dispatch({
+        type: 'FEEDBACK_EVENT',
+        event: {
+          type: 'reasoning-available',
+          reasoningLength: chunk.length,
+          timestamp: Date.now(),
+        },
+      });
     };
   }, [agent, dispatch, liveReasoningRef]);
 
@@ -254,21 +312,23 @@ export function useAgentBridge({
   }, [agent, dispatch]);
 
   // Wire onPipelineEvent
-  useEffect(() => {
-    agent.onPipelineEvent = (event) => {
-      dispatch({ type: 'PIPELINE_EVENT', event });
-    };
-  }, [agent, dispatch]);
+  useEffect(() => {}, [agent, dispatch]);
 
   // C1: Wire onDoomLoopPause
   useEffect(() => {
     agent.onDoomLoopPause = () => {
       pauseFns?.pause();
       dispatch({ type: 'PAUSE_RUN' });
-      setStaticItems(prev => [...prev, {
-        id: `doom-${Date.now()}`, type: 'system' as const,
-        content: chalk.red.bold('  Doom loop detected (L3) — agent paused. Resume or type guidance.'),
-      }]);
+      setStaticItems((prev) => [
+        ...prev,
+        {
+          id: `doom-${Date.now()}`,
+          type: 'system' as const,
+          content: chalk.red.bold(
+            '  Doom loop detected (L3) — agent paused. Resume or type guidance.',
+          ),
+        },
+      ]);
     };
   }, [agent, pauseFns, dispatch, setStaticItems]);
 
@@ -300,9 +360,7 @@ export function useAgentBridge({
         `  \u26A0  Agent stopped after ${summary.stepCount}/${summary.maxSteps} steps` +
         (summary.loopDetected ? ' (loop detected)' : '') +
         '\n\n' +
-        (stepLines.length > 0
-          ? '   Steps taken:\n' + stepLines.join('\n') + '\n\n'
-          : '') +
+        (stepLines.length > 0 ? '   Steps taken:\n' + stepLines.join('\n') + '\n\n' : '') +
         `   Stop reason: ${stopReason}\n` +
         '   The agent will ask for guidance on how to proceed.';
 

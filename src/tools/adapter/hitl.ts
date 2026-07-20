@@ -27,11 +27,17 @@ export const hitlMiddleware: ToolMiddleware = async (ctx, next) => {
 
         if (modified !== existing) {
           const { createPatch } = await import('diff');
-          diffPreview = createPatch(args.path, existing, modified, 'before', 'after', { context: 3 });
+          diffPreview = createPatch(args.path, existing, modified, 'before', 'after', {
+            context: 3,
+          });
         }
       } else if (tool.name === 'write_file' && args.path && args.content !== undefined) {
         let existing = '';
-        try { existing = await fs.readFile(args.path, 'utf-8'); } catch { /* new file */ }
+        try {
+          existing = await fs.readFile(args.path, 'utf-8');
+        } catch {
+          /* new file */
+        }
 
         if (existing) {
           const existingLines = existing.split('\n').length;
@@ -45,7 +51,9 @@ export const hitlMiddleware: ToolMiddleware = async (ctx, next) => {
         }
 
         const { createPatch } = await import('diff');
-        diffPreview = createPatch(args.path, existing, args.content, 'before', 'after', { context: 3 });
+        diffPreview = createPatch(args.path, existing, args.content, 'before', 'after', {
+          context: 3,
+        });
       }
     } catch {
       // Non-critical — proceed without diff preview
@@ -53,7 +61,10 @@ export const hitlMiddleware: ToolMiddleware = async (ctx, next) => {
 
     // Destructive command detection for shell commands (chain-aware)
     if (tool.name === 'run_shell_command' && args.command) {
-      const destructiveMatches = detectDestructivePatternsChainAware(args.command, destructivePatterns);
+      const destructiveMatches = detectDestructivePatternsChainAware(
+        args.command,
+        destructivePatterns,
+      );
       if (destructiveMatches.length > 0) {
         const warning = formatDestructiveWarning(destructiveMatches);
         msg = msg ? `${warning}\n${msg}` : warning;
@@ -61,7 +72,7 @@ export const hitlMiddleware: ToolMiddleware = async (ctx, next) => {
         ctx.emitFeedback?.({
           type: 'destructive-warning',
           command: args.command,
-          patterns: destructiveMatches.map(m => m.pattern),
+          patterns: destructiveMatches.map((m) => m.pattern),
           timestamp: Date.now(),
         });
       }
@@ -69,7 +80,12 @@ export const hitlMiddleware: ToolMiddleware = async (ctx, next) => {
 
     ctx.emitFeedback?.({ type: 'hitl-requested', toolName: tool.name, timestamp: Date.now() });
     const confirmed = await hitlFn(tool.name, args, msg, diffPreview);
-    ctx.emitFeedback?.({ type: 'hitl-resolved', toolName: tool.name, approved: confirmed, timestamp: Date.now() });
+    ctx.emitFeedback?.({
+      type: 'hitl-resolved',
+      toolName: tool.name,
+      approved: confirmed,
+      timestamp: Date.now(),
+    });
     logger.info(`[HITL] ${tool.name} — user ${confirmed ? 'approved' : 'denied'}`);
     if (!confirmed) {
       ctx.spinnerFns?.start('Thinking...');

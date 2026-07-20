@@ -117,4 +117,45 @@ export class ConfigPipeline {
       return undefined;
     }
   }
+
+  /**
+   * Load Anthropic-specific provider options from config.
+   * Returns a `providerOptions.anthropic` block suitable for generateText/streamText.
+   * Includes thinking mode, effort level, and context management.
+   * Returns `undefined` if no options could be built.
+   */
+  static getAnthropicProviderOptions(): Record<string, unknown> | undefined {
+    try {
+      const opts: Record<string, unknown> = {};
+
+      // Thinking — defaults to adaptive
+      const tc = config.get('anthropicThinking');
+      const thinkingType = tc?.type ?? 'adaptive';
+      if (thinkingType === 'enabled') {
+        opts.thinking = {
+          type: 'enabled',
+          ...(tc?.budgetTokens ? { budgetTokens: tc.budgetTokens } : {}),
+        };
+      } else {
+        opts.thinking = { type: thinkingType };
+      }
+
+      // Effort: quick→low, balanced→medium, thorough→high
+      const effortMap: Record<string, string> = {
+        quick: 'low',
+        balanced: 'medium',
+        thorough: 'high',
+      };
+      opts.effort = effortMap[config.get('effortLevel') ?? 'balanced'] ?? 'medium';
+
+      // Context management — auto-clear thinking blocks
+      opts.contextManagement = {
+        edits: [{ type: 'clear_thinking_20251015', keep: 'all' }],
+      };
+
+      return Object.keys(opts).length > 0 ? opts : undefined;
+    } catch {
+      return undefined;
+    }
+  }
 }

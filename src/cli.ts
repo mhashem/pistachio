@@ -40,13 +40,8 @@ import {
   GitStashTool,
   GitStatusTool,
 } from './tools/git.js';
-import { GetSymbolDefinitionTool, FindReferencesTool } from './tools/code-intel.js';
 import { SubagentTool } from './tools/subagent.js';
 import { MultiEditTool } from './tools/multi-edit.js';
-import { NotebookTool } from './tools/notebook.js';
-import { PlanEnterTool } from './tools/plan-enter.js';
-import { PlanExitTool } from './tools/plan-exit.js';
-import { PlanAdvanceTool } from './tools/plan-advance.js';
 import {
   LspDiagnosticsTool,
   LspHoverTool,
@@ -61,15 +56,8 @@ import type { ToolSet } from 'ai';
 import { config } from './core/config.js';
 import { validateConfig } from './core/config-validator.js';
 import { AgentRegistry } from './core/agent-registry.js';
-import { BUILD_PROFILE, PLAN_PROFILE, type AgentProfile } from './core/agent-profiles.js';
+import { BUILD_PROFILE, type AgentProfile } from './core/agent-profiles.js';
 import { loadAgentDefinitions } from './core/agent-loader.js';
-import {
-  REVIEWER_PROFILE,
-  PLANNER_DEFINITION,
-  REVIEWER_DEFINITION,
-  IMPLEMENTER_DEFINITION,
-  VERIFIER_DEFINITION,
-} from './core/orchestration/profiles.js';
 import { SessionStore } from './core/session-store.js';
 import { logger, setLoggerSession } from './core/logger.js';
 import * as dotenv from 'dotenv';
@@ -81,11 +69,11 @@ import { SnapshotManager } from './snapshots/snapshot-manager.js';
 import { loadMcpConfig, buildMcpTools } from './mcp/loader.js';
 import type { McpClient } from './mcp/client.js';
 import { WorktreeManager, isGitRepo, getGitRoot } from './core/worktree.js';
+import { EnterWorktreeTool, ExitWorktreeTool } from './tools/worktree.js';
+import { InvokeSkillTool } from './tools/skill.js';
 import { PermissionManager } from './core/permissions.js';
 import { loadCustomCommands } from './core/command-loader.js';
-import { SemanticSearchTool } from './tools/semantic-search.js';
-import { createEmbeddingModel } from './providers/ai-sdk/index.js';
-import { BrowserScreenshotTool } from './tools/browser.js';
+
 import { ThinkTool } from './tools/think.js';
 import * as fs from 'fs/promises';
 import * as path from 'path';
@@ -167,24 +155,6 @@ const startChat = async (options: ChatOptions) => {
       process.chdir(workingDir);
       console.log(chalk.green(`${figures.tick} Working in isolated worktree: ${workingDir}`));
       console.log(chalk.dim(`  Branch: ${worktreeManager.getBranch()}`));
-    }
-
-    // Phase 5: OpenTelemetry tracing initialization
-    const tracingConf = config.get('tracing');
-    const tracingEnabled = process.env.PISTACHIO_TRACE_ENABLED === '1' || tracingConf?.enabled;
-    if (tracingEnabled) {
-      try {
-        const { initTracer } = await import('./core/telemetry/index.js');
-        await initTracer({
-          enabled: true,
-          endpoint: process.env.PISTACHIO_TRACE_URL || tracingConf?.endpoint || '',
-          serviceName: tracingConf?.serviceName || 'pistachio',
-          headers: tracingConf?.headers || {},
-        });
-      } catch (err: unknown) {
-        const msg = err instanceof Error ? err.message : String(err);
-        logger.debug(`Tracing init skipped: ${msg}`);
-      }
     }
 
     // S52: Config validation at startup
@@ -442,11 +412,6 @@ const startChat = async (options: ChatOptions) => {
     // S44: Agent profile ref — declared early so plan tools can reference it at construction
     const profileRef: { current: AgentProfile | undefined } = { current: BUILD_PROFILE };
 
-    // S48: Plan session ref — shared between plan tools and UI
-    const planSessionRef: { current: import('./core/plan-session.js').PlanSession | null } = {
-      current: null,
-    };
-
     // -------------------------------------------------------------------
     // Sandbox configuration
     // -------------------------------------------------------------------
@@ -478,35 +443,7 @@ const startChat = async (options: ChatOptions) => {
     const sessionId = `sess-${Date.now()}`;
     setLoggerSession(sessionId);
 
-    // Phase 2: Docker sandbox setup
     const shellSession = new ShellSession(process.cwd(), sandboxConfig);
-    const sandboxType = config.get('sandboxType') ?? 'auto';
-    if (
-      sandboxType === 'docker' ||
-      (sandboxType === 'auto' && sandboxConfig.enabled && !isSandboxAvailable())
-    ) {
-      try {
-        const { DockerRuntime } = await import('./sandbox/docker-runtime.js');
-        if (DockerRuntime.isAvailable()) {
-          const dockerConf = config.get('docker');
-          const dockerRuntime = new DockerRuntime(sessionId, process.cwd(), {
-            image: dockerConf?.image ?? 'node:20-slim',
-            memoryLimit: dockerConf?.memoryLimit ?? '512m',
-            cpuLimit: dockerConf?.cpuLimit ?? '1',
-            allowNetwork: sandboxConfig.allowNetwork,
-          });
-          shellSession.setDockerRuntime(dockerRuntime);
-          logger.info('Docker sandbox enabled');
-          console.log(chalk.green(`${figures.tick} Docker sandbox enabled`));
-        } else if (sandboxType === 'docker') {
-          console.error(chalk.red(`${figures.cross} Docker not available but sandbox.type=docker`));
-          process.exit(1);
-        }
-      } catch (err: unknown) {
-        const msg = err instanceof Error ? err.message : String(err);
-        logger.warn(`Docker sandbox init failed: ${msg}`);
-      }
-    }
 
     const todoStore = new TodoStore();
     const todoStoreRef: { current: TodoStore } = { current: todoStore };
@@ -514,19 +451,18 @@ const startChat = async (options: ChatOptions) => {
     // S51: LSP client ref — lazily initialized when a language server is detected
     const lspClientRef: LspClientRef = { current: null };
 
-    // Phase 1: Semantic Index ref — lazily populated after background indexing
-    const semanticIndexRef: {
-      current: import('./core/indexer/semantic-index.js').SemanticIndex | null;
-    } = { current: null };
-
-    // Phase 6: Browser screenshot tool ref
-    const browserToolRef: { current: BrowserScreenshotTool | null } = { current: null };
-
-    // Sprint 57: Notebook tool ref — for cleanup on exit
-    const notebookToolRef: { current: NotebookTool | null } = { current: null };
-
     // Lazy ref for the root agent — populated after construction
     const rootAgentRef: { current: AgentCoreV2 | null } = { current: null };
+
+    // Worktree tool ref — tracks the active LLM-created worktree
+    const worktreeToolRef: { current: WorktreeManager | null } = {
+      current: worktreeManager ?? null,
+    };
+
+    // Skills ref — points to context manager's skills for invoke_skill tool
+    const skillsRef: { current: import('./types/agent.js').Skill[] } = {
+      current: contextManager.getSkills(),
+    };
 
     const coreTools: Tool[] = [
       new ReadFileTool(),
@@ -556,73 +492,29 @@ const startChat = async (options: ChatOptions) => {
       new GitShowTool(),
       new GitCommitTool(),
       new GitStashTool(),
-      // Sprint 27: Semantic code intelligence
-      new GetSymbolDefinitionTool(
-        process.cwd(),
-        contextManager.getIndexer(),
-        contextManager.getWorkspaceFiles(),
-      ),
-      new FindReferencesTool(process.cwd()),
-      // Sprint 29 → S46: SubagentTool with profiles, session persistence, and orchestration
+
+      // Sprint 29 → S46: SubagentTool with profiles, session persistence
       // parentSessionId and sessionStore are set later, after SessionStore is created
       new SubagentTool(model, {
         getTools: () => aiToolsRef,
         parentContext: contextManager.getProjectContext(),
         repoRoot: process.cwd(),
-        orchestratorConfig: () => ({
-          model,
-          context: contextManager.getProjectContext(),
-          skills: contextManager.getSkills(),
-          tools: aiToolsRef,
-          llmHooks,
-          sessionStore,
-          parentSessionId: sessionId,
-          snapshotManager,
-          emitFeedback: (event: import('./ui/state/types.js').FeedbackEvent) => (toolStatusFns as any).onEvent?.(event),
-        }),
-        onOrchestratorEvent: (event) => {
-          if (rootAgentRef.current?.onPipelineEvent) {
-            rootAgentRef.current.onPipelineEvent(event);
-          }
-        },
         emitFeedback: (event) => (toolStatusFns as any).onEvent?.(event),
       }),
-      // S48: Plan workflow tools
-      new PlanEnterTool({
-        profileRef,
-        planSessionRef,
-        planProfile: PLAN_PROFILE,
-        projectRoot: process.cwd(),
-      }),
-      new PlanExitTool({
-        profileRef,
-        planSessionRef,
-        buildProfile: BUILD_PROFILE,
-      }),
-      new PlanAdvanceTool({ planSessionRef }),
       // S51: LSP-powered code intelligence tools
       new LspDiagnosticsTool(process.cwd(), lspClientRef),
       new LspHoverTool(process.cwd(), lspClientRef),
       new LspDefinitionTool(process.cwd(), lspClientRef),
       new LspReferencesTool(process.cwd(), lspClientRef),
-      // Phase 1: Semantic search (RAG)
-      new SemanticSearchTool(semanticIndexRef),
       // Think tool — structured reasoning scratchpad
       new ThinkTool(),
-      // Phase 6: Browser screenshots
-      (() => {
-        const bt = new BrowserScreenshotTool();
-        browserToolRef.current = bt;
-        return bt;
-      })(),
       // Sprint 57: Multi-file batch edit
       new MultiEditTool(),
-      // Sprint 57: Persistent REPL notebook
-      (() => {
-        const nt = new NotebookTool();
-        notebookToolRef.current = nt;
-        return nt;
-      })(),
+      // Worktree tools — LLM-accessible git worktree isolation
+      new EnterWorktreeTool({ repoRoot: workingDir, worktreeRef: worktreeToolRef }),
+      new ExitWorktreeTool({ repoRoot: workingDir, worktreeRef: worktreeToolRef }),
+      // Skill invocation tool
+      new InvokeSkillTool(skillsRef),
     ];
 
     // -------------------------------------------------------------------
@@ -666,29 +558,6 @@ const startChat = async (options: ChatOptions) => {
         logger.debug(`LSP detection skipped: ${msg}`);
       });
 
-    // Phase 1: Background semantic indexing (fire-and-forget)
-    const embeddingConf = config.get('embedding');
-    if (embeddingConf?.enabled !== false) {
-      const embModel = createEmbeddingModel();
-      if (embModel) {
-        (async () => {
-          try {
-            const { SemanticIndex } = await import('./core/indexer/semantic-index.js');
-            const dbPath = path.join(process.cwd(), '.agent', 'vectors.db');
-            await fs.mkdir(path.join(process.cwd(), '.agent'), { recursive: true });
-            const semIndex = new SemanticIndex(embModel, dbPath, contextManager.getIndexer());
-            semanticIndexRef.current = semIndex;
-            contextManager.setSemanticIndex(semIndex);
-            await semIndex.index(process.cwd(), contextManager.getWorkspaceFiles());
-            logger.info('Semantic index ready');
-          } catch (err: unknown) {
-            const msg = err instanceof Error ? err.message : String(err);
-            logger.debug(`Semantic indexing skipped: ${msg}`);
-          }
-        })();
-      }
-    }
-
     const allTools: Tool[] = coreTools.map(wrapWithToolStatus);
 
     const spinnerFns: SpinnerFns = {
@@ -709,13 +578,6 @@ const startChat = async (options: ChatOptions) => {
     const agentRegistry = new AgentRegistry();
     agentRegistry.loadCustomProfiles(process.cwd());
 
-    // Orchestration: register reviewer profile + agent definitions
-    agentRegistry.register(REVIEWER_PROFILE);
-    agentRegistry.registerDefinition(PLANNER_DEFINITION);
-    agentRegistry.registerDefinition(REVIEWER_DEFINITION);
-    agentRegistry.registerDefinition(IMPLEMENTER_DEFINITION);
-    agentRegistry.registerDefinition(VERIFIER_DEFINITION);
-
     // I1: Load declarative agent definitions from .agent/agents/*.md
     // Note: loadCustomProfiles() above also loads .md files synchronously.
     // This async path is kept for backward compatibility; duplicate registers are harmless.
@@ -733,7 +595,7 @@ const startChat = async (options: ChatOptions) => {
       subagentToolForRegistry.agentRegistry = agentRegistry;
     }
 
-    // profileRef and planSessionRef declared earlier (before coreTools construction)
+    // profileRef declared earlier (before coreTools construction)
 
     // -------------------------------------------------------------------
     // Snapshot manager — undo/redo for file changes
@@ -983,23 +845,6 @@ const startChat = async (options: ChatOptions) => {
         sessionStore.updateStatus(sessionId, 'idle');
         sessionStore.close();
       }
-      // Phase 2: Cleanup Docker container
-      shellSession.cleanup().catch(() => {});
-      // Phase 1: Close semantic index DB
-      if (semanticIndexRef.current) {
-        semanticIndexRef.current.close();
-        semanticIndexRef.current = null;
-      }
-      // Phase 6: Close browser
-      if (browserToolRef.current) {
-        browserToolRef.current.dispose().catch(() => {});
-        browserToolRef.current = null;
-      }
-      // Sprint 57: Kill notebook REPL process
-      if (notebookToolRef.current) {
-        notebookToolRef.current.dispose();
-        notebookToolRef.current = null;
-      }
     };
     process.on('exit', cleanup);
     process.on('SIGINT', () => {
@@ -1045,7 +890,7 @@ const startChat = async (options: ChatOptions) => {
         planModeRef,
         profileRef,
         sessionStore,
-        planSessionRef,
+
         pauseFns,
         hookRunner,
         agentRegistry,

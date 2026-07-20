@@ -10,7 +10,12 @@ export const planGate: ToolMiddleware = async (ctx, next) => {
 
   // Legacy plan mode fallback — block mutating tools (kept for backward compat)
   if (!profileRef?.current && planModeRef?.current && !tool.isSafe) {
-    ctx.emitFeedback?.({ type: 'tool-blocked', toolName: tool.name, reason: 'plan-mode', timestamp: Date.now() });
+    ctx.emitFeedback?.({
+      type: 'tool-blocked',
+      toolName: tool.name,
+      reason: 'plan-mode',
+      timestamp: Date.now(),
+    });
     ctx.spinnerFns?.start('Thinking...');
     return `Error: "${tool.name}" is blocked in plan mode. Only read-only tools are allowed. Exit plan mode first with /plan.`;
   }

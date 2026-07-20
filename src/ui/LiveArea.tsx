@@ -7,11 +7,9 @@
 import React from 'react';
 import { Box, Text } from 'ink';
 import { ThoughtBlock } from './ThoughtBlock.js';
-import { HierarchicalTaskGrid } from './HierarchicalTaskGrid.js';
 import { FileReadProgress } from './FileReadProgress.js';
 import { StreamingChecklist } from './StreamingChecklist.js';
 import { ProgressStatus } from './ProgressStatus.js';
-import { PipelineTracker } from './PipelineTracker.js';
 import { FeedbackLog } from './FeedbackLog.js';
 import { getArgSummary } from './toolHelpers.js';
 import { parseTasks } from './toolHelpers.js';
@@ -23,11 +21,7 @@ import chalk from 'chalk';
 interface LiveAreaProps {
   state: AppState;
   startTime: number;
-  sharedState: {
-    stepResults: any;
-    plan?: { steps: any[] };
-    triageResult: { rationale?: string | null };
-  };
+
   dispatch: React.Dispatch<any>;
   showFeedbackLog: boolean;
 }
@@ -35,7 +29,6 @@ interface LiveAreaProps {
 export const LiveArea: React.FC<LiveAreaProps> = ({
   state,
   startTime,
-  sharedState,
   dispatch,
   showFeedbackLog,
 }) => {
@@ -49,15 +42,6 @@ export const LiveArea: React.FC<LiveAreaProps> = ({
 
   return (
     <>
-      {/* Task tracker — toggled by ctrl+t */}
-      {state.showTaskTracker && (
-        <HierarchicalTaskGrid
-          stepResults={sharedState.stepResults}
-          totalSteps={sharedState.plan?.steps.length || 0}
-          toolStatuses={state.toolStatuses}
-        />
-      )}
-
       {/* Live reasoning block — streams in real-time as the model thinks */}
       {state.liveReasoning && (
         <ThoughtBlock
@@ -107,15 +91,6 @@ export const LiveArea: React.FC<LiveAreaProps> = ({
         </Box>
       )}
 
-      {/* Pipeline tracker during orchestration */}
-      {state.pipelineStage && (
-        <PipelineTracker
-          activeAgent={state.activeAgent}
-          pipelineStage={state.pipelineStage}
-          feedbackLog={state.feedbackLog}
-        />
-      )}
-
       {state.streamChunks.length === 0 && (
         <ProgressStatus
           elapsedMs={Date.now() - startTime}
@@ -123,9 +98,6 @@ export const LiveArea: React.FC<LiveAreaProps> = ({
           thinkingDurationMs={state.liveReasoning ? Date.now() - startTime : undefined}
           inputTokens={state.lastInputTokens}
           outputTokens={state.lastOutputTokens}
-          pipelineStage={state.pipelineStage}
-          activeAgent={state.activeAgent}
-          rationale={sharedState.triageResult.rationale}
           toolDetail={latestToolDetail?.detail}
           recentEvents={latestFeedback}
           stepProgress={state.stepProgress}

@@ -6,9 +6,8 @@ import { ProgressStatus } from '../ProgressStatus.js';
 
 describe('ProgressStatus', () => {
   it('renders status label with elapsed time', () => {
-    const { lastFrame } = render(<ProgressStatus elapsedMs={31000} pipelineStage="Analyzing" />);
+    const { lastFrame } = render(<ProgressStatus elapsedMs={31000} />);
     const frame = lastFrame() ?? '';
-    expect(frame).toContain('Analyzing');
     expect(frame).toContain('31s');
   });
 
@@ -38,11 +37,5 @@ describe('ProgressStatus', () => {
     expect(frame).toContain('child content');
   });
 
-  it('shows rationale when provided', () => {
-    const { lastFrame } = render(
-      <ProgressStatus elapsedMs={1000} rationale="I need to check imports" />,
-    );
-    const frame = lastFrame() ?? '';
-    expect(frame).toContain('why: I need to check imports');
-  });
+
 });

@@ -38,52 +38,10 @@ let tsAvailable: boolean | null = null;
  * The WASM file is searched in common locations.
  * Result is cached — only runs once.
  */
-export async function initTreeSitter(wasmPath?: string): Promise<boolean> {
-  if (tsAvailable !== null) return tsAvailable;
-
-  try {
-    const ParserMod: any = await import('web-tree-sitter');
-    const Parser = ParserMod.default;
-    await Parser.init();
-    tsParser = new Parser();
-
-    // Search for tree-sitter-bash.wasm
-    const path = await import('path');
-    const fs = await import('fs');
-
-    const searchPaths = wasmPath
-      ? [wasmPath]
-      : [
-          path.resolve('node_modules/tree-sitter-bash/tree-sitter-bash.wasm'),
-          path.resolve('wasm/tree-sitter-bash.wasm'),
-          path.resolve('data/tree-sitter-bash.wasm'),
-        ];
-
-    let foundPath: string | null = null;
-    for (const p of searchPaths) {
-      if (fs.existsSync(p)) {
-        foundPath = p;
-        break;
-      }
-    }
-
-    if (!foundPath) {
-      logger.debug('tree-sitter-bash.wasm not found — using regex fallback');
-      tsAvailable = false;
-      return false;
-    }
-
-    tsBashLang = await Parser.Language.load(foundPath);
-    tsParser.setLanguage(tsBashLang);
-    tsAvailable = true;
-    logger.debug('Tree-sitter bash parser initialized');
-    return true;
-  } catch (err: unknown) {
-    const msg = err instanceof Error ? err.message : String(err);
-    logger.debug(`Tree-sitter bash init failed: ${msg}`);
-    tsAvailable = false;
-    return false;
-  }
+export async function initTreeSitter(_wasmPath?: string): Promise<boolean> {
+  logger.debug('Tree-sitter removed by user request — using regex fallback');
+  tsAvailable = false;
+  return false;
 }
 
 /**

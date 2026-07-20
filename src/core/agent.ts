@@ -1,5 +1,5 @@
 import type { LanguageModel, ModelMessage, ToolSet } from 'ai';
-import { generateText } from 'ai';
+
 import { ProjectContext, Skill } from '../types/agent.js';
 import { PromptBuilder } from './prompt-builder.js';
 import { logger } from './logger.js';
@@ -15,9 +15,9 @@ import type { AgentProfile } from './agent-profiles.js';
 import { SessionStore } from './session-store.js';
 import * as fsSync from 'fs';
 import * as path from 'path';
-import { getModelCapabilities, selectCompactionModel } from './model-registry.js';
+import { getModelCapabilities } from './model-registry.js';
 import { ConversationWindow } from './conversation-window.js';
-import { traceAgentTurn } from './telemetry/spans.js';
+
 import { supportsVision } from './vision.js';
 import { filterToolSchemas } from '../tools/tool-filter.js';
 
@@ -94,9 +94,7 @@ export class AgentCoreV2 {
   public onTurnStart?: (turn: number, agentRole?: string, contextPct?: number) => void;
   /** Fires for granular feedback events (compaction, doom loop, etc.). */
   public onFeedback?: (event: import('../ui/state/types.js').FeedbackEvent) => void;
-  /** Fires for orchestration/pipeline events (S46+). */
-  public onPipelineEvent?: (event: import('./orchestration/types.js').PipelineEvent) => void;
-  private sharedState: import('./orchestration/types.js').SharedState;
+
   private messages: ModelMessage[] = [];
   private systemPrompt: string;
   private tokenManager: TokenManager = new TokenManager();
@@ -145,19 +143,6 @@ export class AgentCoreV2 {
     this.compactionModel = options.compactionModel ?? model;
     this.hookRunner = options.hookRunner;
     this.todoStore = options.todoStore;
-    this.sharedState = {
-      triageResult: {
-        complexity: 'moderate',
-        obvious: false,
-        risk: 'medium',
-        rationale: 'Initial state',
-        strategy: 'full-pipeline',
-      },
-      stepResults: new Map(),
-      reflections: { entries: [], maxEntries: 10 },
-      reasoningTraces: new Map(),
-      userTask: '',
-    };
 
     // C3: Store context and skills for post-compaction system prompt refresh
     this.context = context;
@@ -171,17 +156,6 @@ export class AgentCoreV2 {
     logger.info(
       `AgentCoreV2 initialized — profile: ${options.profile?.name ?? 'default'}, maxSteps: ${this.maxSteps}, sessionId: ${this.sessionId ?? 'none'}, systemPromptLen: ${this.systemPrompt.length} chars`,
     );
-
-    // Sprint 54: Wire pipeline events to state
-    this.onPipelineEvent = (event) => {
-      if (event.type === 'state-update' && event.data) {
-        this.sharedState = event.data as import('./orchestration/types.js').SharedState;
-      }
-    };
-  }
-
-  public getSharedState(): import('./orchestration/types.js').SharedState {
-    return this.sharedState;
   }
 
   public wasLastTurnInterrupted(): boolean {
@@ -211,17 +185,32 @@ export class AgentCoreV2 {
     // G4: Graduated compaction — progressive context reduction
     if (tokensBefore >= COMPACTION_AUTO_PCT) {
       logger.info(`[Turn ${turn}] Token usage ≥90% — Stage 3: full LLM compaction`);
-      this.onFeedback?.({ type: 'compaction-triggered', stage: 3, contextPct: Math.round(tokensBefore * 100), timestamp: Date.now() });
+      this.onFeedback?.({
+        type: 'compaction-triggered',
+        stage: 3,
+        contextPct: Math.round(tokensBefore * 100),
+        timestamp: Date.now(),
+      });
       await this.compact();
     } else if (tokensBefore >= COMPACTION_STAGE2_PCT) {
       logger.info(
         `[Turn ${turn}] Token usage ≥80% — Stage 2: aggressive microcompaction + pruning`,
       );
-      this.onFeedback?.({ type: 'compaction-triggered', stage: 2, contextPct: Math.round(tokensBefore * 100), timestamp: Date.now() });
+      this.onFeedback?.({
+        type: 'compaction-triggered',
+        stage: 2,
+        contextPct: Math.round(tokensBefore * 100),
+        timestamp: Date.now(),
+      });
       this.microcompact(20_000); // Lower protection threshold
     } else if (tokensBefore >= COMPACTION_STAGE1_PCT) {
       logger.info(`[Turn ${turn}] Token usage ≥70% — Stage 1: microcompaction`);
-      this.onFeedback?.({ type: 'compaction-triggered', stage: 1, contextPct: Math.round(tokensBefore * 100), timestamp: Date.now() });
+      this.onFeedback?.({
+        type: 'compaction-triggered',
+        stage: 1,
+        contextPct: Math.round(tokensBefore * 100),
+        timestamp: Date.now(),
+      });
       this.microcompact();
     }
 
@@ -232,7 +221,12 @@ export class AgentCoreV2 {
       logger.info(
         `[Turn ${turn}] Doom loop escalation (level ${this.doomLoopDetector.getLevel()}, fuzzyScore: ${this.doomLoopDetector.getFuzzyScore().toFixed(1)})`,
       );
-      this.onFeedback?.({ type: 'doom-loop-escalation', level: this.doomLoopDetector.getLevel(), fuzzyScore: this.doomLoopDetector.getFuzzyScore(), timestamp: Date.now() });
+      this.onFeedback?.({
+        type: 'doom-loop-escalation',
+        level: this.doomLoopDetector.getLevel(),
+        fuzzyScore: this.doomLoopDetector.getFuzzyScore(),
+        timestamp: Date.now(),
+      });
     }
 
     const pruned = this.pruneForAISDK();
@@ -268,11 +262,28 @@ export class AgentCoreV2 {
 
     let result;
     try {
-      result = await traceAgentTurn(this.profile?.name ?? 'build', turn, () =>
-        LLMStream.generate({
+      result = await LLMStream.generate({
+        model: this.model,
+        system: this.systemPrompt,
+        messages: pruned,
+        tools: activeTools,
+        maxSteps: this.maxSteps,
+        turn,
+        agentRole: this.profile?.name,
+        onReasoning: this.onReasoning,
+        onMaxStepsReached: this.onMaxStepsReached,
+        onStepProgress: this.onStepProgress,
+        hooks: this.llmHooks,
+      });
+    } catch (error) {
+      if (error instanceof ContextOverflowError) {
+        logger.warn(`[Turn ${turn}] ContextOverflow caught — compacting and retrying`);
+        await this.compact();
+        const retryPruned = this.pruneForAISDK();
+        result = await LLMStream.generate({
           model: this.model,
           system: this.systemPrompt,
-          messages: pruned,
+          messages: retryPruned,
           tools: activeTools,
           maxSteps: this.maxSteps,
           turn,
@@ -281,28 +292,7 @@ export class AgentCoreV2 {
           onMaxStepsReached: this.onMaxStepsReached,
           onStepProgress: this.onStepProgress,
           hooks: this.llmHooks,
-        }),
-      );
-    } catch (error) {
-      if (error instanceof ContextOverflowError) {
-        logger.warn(`[Turn ${turn}] ContextOverflow caught — compacting and retrying`);
-        await this.compact();
-        const retryPruned = this.pruneForAISDK();
-        result = await traceAgentTurn(this.profile?.name ?? 'build', turn, () =>
-          LLMStream.generate({
-            model: this.model,
-            system: this.systemPrompt,
-            messages: retryPruned,
-            tools: activeTools,
-            maxSteps: this.maxSteps,
-            turn,
-            agentRole: this.profile?.name,
-            onReasoning: this.onReasoning,
-            onMaxStepsReached: this.onMaxStepsReached,
-            onStepProgress: this.onStepProgress,
-            hooks: this.llmHooks,
-          }),
-        );
+        });
       } else {
         throw error;
       }
@@ -395,17 +385,32 @@ export class AgentCoreV2 {
     // G4: Graduated compaction — progressive context reduction (stream path)
     if (tokensBefore >= COMPACTION_AUTO_PCT) {
       logger.info(`[Turn ${turn}] Token usage ≥90% — Stage 3: full LLM compaction`);
-      this.onFeedback?.({ type: 'compaction-triggered', stage: 3, contextPct: Math.round(tokensBefore * 100), timestamp: Date.now() });
+      this.onFeedback?.({
+        type: 'compaction-triggered',
+        stage: 3,
+        contextPct: Math.round(tokensBefore * 100),
+        timestamp: Date.now(),
+      });
       await this.compact();
     } else if (tokensBefore >= COMPACTION_STAGE2_PCT) {
       logger.info(
         `[Turn ${turn}] Token usage ≥80% — Stage 2: aggressive microcompaction + pruning`,
       );
-      this.onFeedback?.({ type: 'compaction-triggered', stage: 2, contextPct: Math.round(tokensBefore * 100), timestamp: Date.now() });
+      this.onFeedback?.({
+        type: 'compaction-triggered',
+        stage: 2,
+        contextPct: Math.round(tokensBefore * 100),
+        timestamp: Date.now(),
+      });
       this.microcompact(20_000);
     } else if (tokensBefore >= COMPACTION_STAGE1_PCT) {
       logger.info(`[Turn ${turn}] Token usage ≥70% — Stage 1: microcompaction`);
-      this.onFeedback?.({ type: 'compaction-triggered', stage: 1, contextPct: Math.round(tokensBefore * 100), timestamp: Date.now() });
+      this.onFeedback?.({
+        type: 'compaction-triggered',
+        stage: 1,
+        contextPct: Math.round(tokensBefore * 100),
+        timestamp: Date.now(),
+      });
       this.microcompact();
     }
 
@@ -416,7 +421,12 @@ export class AgentCoreV2 {
       logger.info(
         `[Turn ${turn}] Doom loop escalation (level ${this.doomLoopDetector.getLevel()})`,
       );
-      this.onFeedback?.({ type: 'doom-loop-escalation', level: this.doomLoopDetector.getLevel(), fuzzyScore: this.doomLoopDetector.getFuzzyScore(), timestamp: Date.now() });
+      this.onFeedback?.({
+        type: 'doom-loop-escalation',
+        level: this.doomLoopDetector.getLevel(),
+        fuzzyScore: this.doomLoopDetector.getFuzzyScore(),
+        timestamp: Date.now(),
+      });
     }
 
     const pruned = this.pruneForAISDK();
@@ -662,7 +672,12 @@ export class AgentCoreV2 {
     logger.info(
       `Compaction complete — ctx: ${(tokensAfterCompact * 100).toFixed(1)}%. Summary: ${summary.slice(0, 120)}…`,
     );
-    this.onFeedback?.({ type: 'compaction-complete', beforePct: Math.round(tokensBeforeCompact * 100), afterPct: Math.round(tokensAfterCompact * 100), timestamp: Date.now() });
+    this.onFeedback?.({
+      type: 'compaction-complete',
+      beforePct: Math.round(tokensBeforeCompact * 100),
+      afterPct: Math.round(tokensAfterCompact * 100),
+      timestamp: Date.now(),
+    });
 
     // Fire PostCompact hook (fire-and-forget)
     this.hookRunner?.runHooks('PostCompact').catch((err: unknown) => {

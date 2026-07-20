@@ -8,7 +8,10 @@
 import { readFileSync, existsSync, readdirSync } from 'fs';
 import * as path from 'path';
 import { BUILT_IN_PROFILES, type AgentProfile, type ToolAccess } from './agent-profiles.js';
-import type { AgentDefinition } from './orchestration/types.js';
+export interface AgentDefinition {
+  role: string;
+  profile: AgentProfile;
+}
 import { parseFrontmatter } from './context-manager.js';
 import { logger } from './logger.js';
 

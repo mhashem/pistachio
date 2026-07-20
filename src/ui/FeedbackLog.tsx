@@ -26,8 +26,7 @@ function formatEvent(event: FeedbackEvent): string {
       return `[${time}] auto-approved ${event.toolName} (${event.reason} mode)`;
     case 'tool-detail':
       return `[${time}] ${event.detail}`;
-    case 'pipeline-handoff':
-      return `[${time}] pipeline: ${event.from} → ${event.to} (${event.stage})`;
+
     case 'context-compaction':
       return `[${time}] context compacted: ${event.beforePct}% → ${event.afterPct}%`;
     case 'destructive-warning':
@@ -58,14 +57,7 @@ function formatEvent(event: FeedbackEvent): string {
       return `[${time}] ${event.approved ? 'approved' : 'denied'}: ${event.toolName}`;
     case 'output-truncated':
       return `[${time}] output truncated: ${(event.originalChars / 1000).toFixed(0)}k → ${(event.keptChars / 1000).toFixed(0)}k chars`;
-    case 'gate-result':
-      return `[${time}] ${event.passed ? '✓' : '✗'} ${event.gate} gate ${event.passed ? 'passed' : 'failed'}`;
-    case 'retry-cycle':
-      return `[${time}] retry ${event.cycle}/${event.maxCycles} (${event.gate} gate)`;
-    case 'budget-warning':
-      return `[${time}] ⚠ budget: ${event.role} at ${Math.round((event.actual / event.limit) * 100)}% ${event.budgetType}`;
-    case 'strategy-selected':
-      return `[${time}] strategy: ${event.strategy}`;
+
     default:
       return `[${time}] ${(event as any).type}`;
   }

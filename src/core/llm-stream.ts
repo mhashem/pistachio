@@ -35,7 +35,7 @@ import { createModel, formatGeminiError, parseGeminiError } from '../providers/a
 import { getModelCapabilities } from './model-registry.js';
 import { ContextOverflowError, categorizeError } from './errors.js';
 import { TokenManager } from './token-manager.js';
-import { traceLLMCall } from './telemetry/spans.js';
+
 import { CircuitBreaker } from './circuit-breaker.js';
 import { config } from './config.js';
 
@@ -503,7 +503,12 @@ async function resolveCallContext(
  *   3. If inputs match but outputs differ → progress, not a loop
  *   4. Non-tool steps (text-only) reset the consecutive counter
  */
-function makeStepHandler(turn: number, agentRole?: string, onStepProgress?: (step: number, maxSteps: number, toolName?: string) => void, maxStepsLimit?: number) {
+function makeStepHandler(
+  turn: number,
+  agentRole?: string,
+  onStepProgress?: (step: number, maxSteps: number, toolName?: string) => void,
+  maxStepsLimit?: number,
+) {
   let lastInputSig = '';
   let lastOutputSig = '';
   let consecutiveCount = 0;
@@ -654,6 +659,11 @@ async function prepareCall(input: CallInput | ObjectInput) {
     if (geminiOpts) {
       // Use 'vertex' key for @ai-sdk/google-vertex provider
       providerOptions = { vertex: geminiOpts };
+    }
+  } else if (providerId === 'anthropic') {
+    const anthropicOpts = ConfigPipeline.getAnthropicProviderOptions();
+    if (anthropicOpts) {
+      providerOptions = { anthropic: anthropicOpts };
     }
   }
 
