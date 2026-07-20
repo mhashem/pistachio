@@ -15,9 +15,6 @@ interface ProgressStatusProps {
   thinkingDurationMs?: number;
   inputTokens?: number;
   outputTokens?: number;
-  pipelineStage?: string | null;
-  activeAgent?: string | null;
-  rationale?: string | null;
   /** Current tool detail line, e.g. "reading src/core/agent.ts" */
   toolDetail?: string;
   /** Recent feedback events to display below the spinner */
@@ -65,14 +62,7 @@ function formatFeedbackLine(event: FeedbackEvent): string {
       return `${event.approved ? 'approved' : 'denied'}: ${event.toolName}`;
     case 'output-truncated':
       return `output truncated: ${(event.originalChars / 1000).toFixed(0)}k → ${(event.keptChars / 1000).toFixed(0)}k chars`;
-    case 'gate-result':
-      return `${event.passed ? '✓' : '✗'} ${event.gate} gate ${event.passed ? 'passed' : 'failed'}`;
-    case 'retry-cycle':
-      return `retry ${event.cycle}/${event.maxCycles} (${event.gate} gate)`;
-    case 'budget-warning':
-      return `⚠ budget: ${event.role} at ${Math.round((event.actual / event.limit) * 100)}% ${event.budgetType}`;
-    case 'strategy-selected':
-      return `strategy: ${event.strategy}`;
+
     default:
       return '';
   }
@@ -84,9 +74,6 @@ export const ProgressStatus: React.FC<ProgressStatusProps> = ({
   thinkingDurationMs,
   inputTokens,
   outputTokens,
-  pipelineStage,
-  activeAgent,
-  rationale,
   toolDetail,
   recentEvents,
   stepProgress,
@@ -122,7 +109,7 @@ export const ProgressStatus: React.FC<ProgressStatusProps> = ({
   }
 
   const metrics = parts.join(' · ');
-  const action = pipelineStage || 'Thinking';
+  const action = 'Thinking';
 
   // Filter visible feedback lines (exclude tool-detail since we show it separately)
   const feedbackLines = (recentEvents ?? [])
@@ -142,18 +129,6 @@ export const ProgressStatus: React.FC<ProgressStatusProps> = ({
       {toolDetail && (
         <Box marginLeft={2}>
           <Text dimColor color="gray">{theme.geometric.treeCorner} {toolDetail}</Text>
-        </Box>
-      )}
-
-      {rationale && (
-        <Box marginLeft={2} marginTop={0}>
-          <Text dimColor color="gray">{theme.geometric.treeCorner} <Text italic>why: {rationale}</Text></Text>
-        </Box>
-      )}
-
-      {activeAgent && (
-        <Box marginLeft={2}>
-          <Text dimColor color="cyan">running as {activeAgent.toUpperCase()}</Text>
         </Box>
       )}
 

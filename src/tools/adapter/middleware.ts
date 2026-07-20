@@ -13,7 +13,12 @@ export interface ToolExecutionContext {
   tool: Tool;
   args: any;
   spinnerFns?: SpinnerFns;
-  hitlFn?: (toolName: string, args: unknown, message?: string, diffPreview?: string) => Promise<boolean>;
+  hitlFn?: (
+    toolName: string,
+    args: unknown,
+    message?: string,
+    diffPreview?: string,
+  ) => Promise<boolean>;
   hookRunner?: HookRunner;
   snapshotManager?: SnapshotManager;
   planModeRef?: { current: boolean };

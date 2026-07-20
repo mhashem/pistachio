@@ -5,7 +5,6 @@
  */
 import type { ToolStatusEntry, HistoryEntry } from '../helpers.js';
 import type { BatchedToolRequest } from '../HitlBatchConfirm.js';
-import type { PipelineEvent } from '../../core/orchestration/types.js';
 
 // ---------------------------------------------------------------------------
 // State types
@@ -22,12 +21,23 @@ export type AppPhase =
   | { type: 'idle' }
   | { type: 'running'; startTime: number; cancelled: boolean }
   | { type: 'interrupted'; lastResponse: string }
-  | { type: 'hitl'; toolName: string; message?: string; diffPreview?: string; resolve: (ok: boolean) => void; resolveWithOptions?: (ok: boolean, allowTool?: boolean, allowAll?: boolean) => void }
+  | {
+      type: 'hitl';
+      toolName: string;
+      message?: string;
+      diffPreview?: string;
+      resolve: (ok: boolean) => void;
+      resolveWithOptions?: (ok: boolean, allowTool?: boolean, allowAll?: boolean) => void;
+    }
   | { type: 'hitl_batch'; requests: BatchedToolRequest[] }
   | { type: 'asking'; question: string; resolve: (answer: string) => void }
   | { type: 'error'; message: string; isAuth: boolean }
   | { type: 'paused' }
-  | { type: 'plan-approval'; planContent: string; resolve: (action: 'approve' | 'reject' | 'refine', feedback?: string) => void };
+  | {
+      type: 'plan-approval';
+      planContent: string;
+      resolve: (action: 'approve' | 'reject' | 'refine', feedback?: string) => void;
+    };
 
 /** T2-1: Background task tracking. */
 export interface BackgroundTask {
@@ -55,8 +65,6 @@ export interface AppState {
   sessionCostStr: string;
   planMode: boolean;
   permissionMode: 'default' | 'acceptEdits' | 'plan';
-  pipelineStage: string | null;
-  activeAgent: string | null;
   lastInputTokens?: number;
   lastOutputTokens?: number;
   sessionStartMs: number;
@@ -90,7 +98,14 @@ export type Action =
   | { type: 'TOGGLE_THOUGHT'; id: string }
   | { type: 'APPEND_REASONING'; chunk: string }
   | { type: 'TOGGLE_LIVE_REASONING' }
-  | { type: 'SET_HITL'; toolName: string; message?: string; diffPreview?: string; resolve: (ok: boolean) => void; resolveWithOptions?: (ok: boolean, allowTool?: boolean, allowAll?: boolean) => void }
+  | {
+      type: 'SET_HITL';
+      toolName: string;
+      message?: string;
+      diffPreview?: string;
+      resolve: (ok: boolean) => void;
+      resolveWithOptions?: (ok: boolean, allowTool?: boolean, allowAll?: boolean) => void;
+    }
   | { type: 'RESOLVE_HITL' }
   | { type: 'SET_HITL_BATCH'; requests: BatchedToolRequest[] }
   | { type: 'RESOLVE_HITL_BATCH' }
@@ -105,10 +120,13 @@ export type Action =
   | { type: 'SET_TOKENS'; inputTokens: number; outputTokens: number }
   | { type: 'SET_READ_PROGRESS'; count: number; file: string }
   | { type: 'SET_TODO_LIST'; content: string | null }
-  | { type: 'PIPELINE_EVENT'; event: PipelineEvent }
   | { type: 'PAUSE_RUN' }
   | { type: 'RESUME_RUN' }
-  | { type: 'SET_PLAN_APPROVAL'; planContent: string; resolve: (action: 'approve' | 'reject' | 'refine', feedback?: string) => void }
+  | {
+      type: 'SET_PLAN_APPROVAL';
+      planContent: string;
+      resolve: (action: 'approve' | 'reject' | 'refine', feedback?: string) => void;
+    }
   | { type: 'RESOLVE_PLAN_APPROVAL' }
   | { type: 'BACKGROUND_TASK'; task: BackgroundTask }
   | { type: 'BACKGROUND_COMPLETE'; id: string; result: string }
@@ -124,7 +142,16 @@ export type Action =
 
 export interface StaticItem {
   id: string;
-  type: 'banner' | 'user' | 'user-badge' | 'assistant' | 'tool' | 'timing' | 'loaded' | 'thought' | 'system';
+  type:
+    | 'banner'
+    | 'user'
+    | 'user-badge'
+    | 'assistant'
+    | 'tool'
+    | 'timing'
+    | 'loaded'
+    | 'thought'
+    | 'system';
   content?: string;
   providerName?: string;
   envVarCount?: number;
@@ -142,18 +169,49 @@ export interface StaticItem {
 
 export type FeedbackEvent =
   // Existing events
-  | { type: 'hook-fired'; hook: string; toolName: string; blocked: boolean; modified: boolean; timestamp: number }
+  | {
+      type: 'hook-fired';
+      hook: string;
+      toolName: string;
+      blocked: boolean;
+      modified: boolean;
+      timestamp: number;
+    }
   | { type: 'snapshot-captured'; path: string; toolName: string; timestamp: number }
-  | { type: 'auto-approved'; toolName: string; reason: 'allowAll' | 'allowTool' | 'acceptEdits'; timestamp: number }
+  | {
+      type: 'auto-approved';
+      toolName: string;
+      reason: 'allowAll' | 'allowTool' | 'acceptEdits';
+      timestamp: number;
+    }
   | { type: 'tool-detail'; id: string; detail: string; timestamp: number }
-  | { type: 'pipeline-handoff'; from: string; to: string; stage: string; timestamp: number }
   | { type: 'context-compaction'; beforePct: number; afterPct: number; timestamp: number }
   | { type: 'destructive-warning'; command: string; patterns: string[]; timestamp: number }
   | { type: 'checkpoint-created'; ref: string; timestamp: number }
   // Agent Lifecycle
-  | { type: 'step-progress'; step: number; maxSteps: number; toolName?: string; agentRole?: string; timestamp: number }
-  | { type: 'subagent-start'; profileName: string; description: string; childSessionId: string; timestamp: number }
-  | { type: 'subagent-end'; profileName: string; description: string; success: boolean; durationMs: number; timestamp: number }
+  | {
+      type: 'step-progress';
+      step: number;
+      maxSteps: number;
+      toolName?: string;
+      agentRole?: string;
+      timestamp: number;
+    }
+  | {
+      type: 'subagent-start';
+      profileName: string;
+      description: string;
+      childSessionId: string;
+      timestamp: number;
+    }
+  | {
+      type: 'subagent-end';
+      profileName: string;
+      description: string;
+      success: boolean;
+      durationMs: number;
+      timestamp: number;
+    }
   | { type: 'reasoning-available'; reasoningLength: number; timestamp: number }
   | { type: 'turn-start'; turn: number; agentRole?: string; contextPct?: number; timestamp: number }
   // Context & Compaction
@@ -164,9 +222,18 @@ export type FeedbackEvent =
   | { type: 'tool-blocked'; toolName: string; reason: 'profile' | 'plan-mode'; timestamp: number }
   | { type: 'hitl-requested'; toolName: string; timestamp: number }
   | { type: 'hitl-resolved'; toolName: string; approved: boolean; timestamp: number }
-  | { type: 'output-truncated'; toolName: string; originalChars: number; keptChars: number; timestamp: number }
-  // Orchestration
-  | { type: 'gate-result'; gate: 'plan' | 'code'; passed: boolean; feedback?: string; timestamp: number }
-  | { type: 'retry-cycle'; gate: 'plan' | 'code'; cycle: number; maxCycles: number; timestamp: number }
-  | { type: 'budget-warning'; role: string; budgetType: 'tokens' | 'cost'; actual: number; limit: number; timestamp: number }
-  | { type: 'strategy-selected'; strategy: 'direct' | 'plan-implement-review' | 'full-pipeline'; rationale?: string; timestamp: number };
+  | {
+      type: 'output-truncated';
+      toolName: string;
+      originalChars: number;
+      keptChars: number;
+      timestamp: number;
+    }
+  | {
+      type: 'budget-warning';
+      role: string;
+      budgetType: 'tokens' | 'cost';
+      actual: number;
+      limit: number;
+      timestamp: number;
+    };

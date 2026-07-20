@@ -8,7 +8,12 @@ import { isToolAllowed } from '../../core/agent-profiles.js';
 export const profileGate: ToolMiddleware = async (ctx, next) => {
   const activeProfile = ctx.profileRef?.current;
   if (activeProfile && !isToolAllowed(activeProfile, ctx.tool.name)) {
-    ctx.emitFeedback?.({ type: 'tool-blocked', toolName: ctx.tool.name, reason: 'profile', timestamp: Date.now() });
+    ctx.emitFeedback?.({
+      type: 'tool-blocked',
+      toolName: ctx.tool.name,
+      reason: 'profile',
+      timestamp: Date.now(),
+    });
     ctx.spinnerFns?.start('Thinking...');
     const mode = activeProfile.name;
     return `Error: "${ctx.tool.name}" is blocked for the "${mode}" agent. Only allowed tools: ${

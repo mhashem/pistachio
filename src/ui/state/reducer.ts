@@ -3,7 +3,7 @@
  * @description The main reducer and initial state for the App state machine.
  * Extracted from App.tsx lines 219–483.
  */
-import type { AppState, Action, FeedbackEvent } from './types.js';
+import type { AppState, Action } from './types.js';
 
 const MAX_FEEDBACK_LOG = 100;
 
@@ -28,8 +28,6 @@ export const initialState: AppState = {
   readFileCount: 0,
   currentReadFile: '',
   todoListContent: null,
-  pipelineStage: null,
-  activeAgent: null,
   backgroundTasks: [],
   vimMode: false,
   feedbackLog: [],
@@ -60,8 +58,6 @@ export function reducer(state: AppState, action: Action): AppState {
         currentReadFile: '',
         todoListContent: null,
         sessionStartMs: state.sessionStartMs || Date.now(),
-        pipelineStage: null,
-        activeAgent: null,
         stepProgress: null,
         activeSubagent: null,
       };
@@ -84,8 +80,6 @@ export function reducer(state: AppState, action: Action): AppState {
         liveReasoning: '',
         liveReasoningExpanded: false,
         sessionCostStr: action.sessionCostStr ?? state.sessionCostStr,
-        pipelineStage: null,
-        activeAgent: null,
         stepProgress: null,
         activeSubagent: null,
       };
@@ -101,8 +95,6 @@ export function reducer(state: AppState, action: Action): AppState {
         thoughts: [],
         liveReasoning: '',
         liveReasoningExpanded: false,
-        pipelineStage: null,
-        activeAgent: null,
       };
     case 'PAUSE_RUN':
       return { ...state, phase: { type: 'paused' }, spinnerText: null };
@@ -123,7 +115,9 @@ export function reducer(state: AppState, action: Action): AppState {
     case 'SET_SPINNER':
       return { ...state, spinnerText: action.text };
     case 'TOOL_STATUS': {
-      const idx = action.entry.id ? state.toolStatuses.findIndex((t) => t.id === action.entry.id) : -1;
+      const idx = action.entry.id
+        ? state.toolStatuses.findIndex((t) => t.id === action.entry.id)
+        : -1;
       if (idx !== -1) {
         const newStatuses = [...state.toolStatuses];
         const oldEntry = newStatuses[idx];
@@ -211,36 +205,30 @@ export function reducer(state: AppState, action: Action): AppState {
     case 'SET_AUTO_APPROVE':
       return { ...state, autoApprove: true };
     case 'TOGGLE_PLAN_MODE':
-      return { ...state, planMode: !state.planMode, permissionMode: !state.planMode ? 'plan' : 'default' };
+      return {
+        ...state,
+        planMode: !state.planMode,
+        permissionMode: !state.planMode ? 'plan' : 'default',
+      };
     case 'CYCLE_PERMISSION_MODE': {
-      const next = state.permissionMode === 'default' ? 'acceptEdits'
-                 : state.permissionMode === 'acceptEdits' ? 'plan'
-                 : 'default';
+      const next =
+        state.permissionMode === 'default'
+          ? 'acceptEdits'
+          : state.permissionMode === 'acceptEdits'
+            ? 'plan'
+            : 'default';
       return { ...state, permissionMode: next, planMode: next === 'plan' };
     }
     case 'SET_TOKENS':
-      return { ...state, lastInputTokens: action.inputTokens, lastOutputTokens: action.outputTokens };
+      return {
+        ...state,
+        lastInputTokens: action.inputTokens,
+        lastOutputTokens: action.outputTokens,
+      };
     case 'SET_READ_PROGRESS':
       return { ...state, readFileCount: action.count, currentReadFile: action.file };
     case 'SET_TODO_LIST':
       return { ...state, todoListContent: action.content };
-    case 'PIPELINE_EVENT': {
-      const { event } = action;
-      let stage = state.pipelineStage;
-      let agent = state.activeAgent;
-
-      if (event.type === 'agent-start') {
-        agent = event.agentRole ?? null;
-        if (event.data && (event.data as any).stage) {
-          stage = (event.data as any).stage;
-        }
-      } else if (event.type === 'triage-complete') {
-        stage = `Strategy: ${(event.data as any).strategy}`;
-      } else if (event.type === 'gate-pass' || event.type === 'gate-fail') {
-        stage = `${event.agentRole} ${event.type === 'gate-pass' ? 'passed' : 'failed'} ${(event.data as any).gate} gate`;
-      }
-      return { ...state, pipelineStage: stage, activeAgent: agent };
-    }
     case 'SET_PLAN_APPROVAL':
       return {
         ...state,
@@ -258,14 +246,14 @@ export function reducer(state: AppState, action: Action): AppState {
     case 'BACKGROUND_COMPLETE':
       return {
         ...state,
-        backgroundTasks: state.backgroundTasks.map(t =>
+        backgroundTasks: state.backgroundTasks.map((t) =>
           t.id === action.id ? { ...t, status: 'completed' as const, result: action.result } : t,
         ),
       };
     case 'BACKGROUND_FAIL':
       return {
         ...state,
-        backgroundTasks: state.backgroundTasks.map(t =>
+        backgroundTasks: state.backgroundTasks.map((t) =>
           t.id === action.id ? { ...t, status: 'failed' as const, result: action.error } : t,
         ),
       };

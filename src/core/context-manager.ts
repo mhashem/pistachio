@@ -4,8 +4,7 @@ import { exec } from 'child_process';
 import { promisify } from 'util';
 import { ProjectContext, Skill } from '../types/agent.js';
 import ignore from 'ignore';
-import { CodebaseIndexer } from './indexer/index.js';
-import type { SemanticIndex } from './indexer/semantic-index.js';
+
 import { logger } from './logger.js';
 import { loadSkills } from './skill-loader.js';
 
@@ -24,10 +23,8 @@ export interface ModularRule {
 export class ContextManager {
   private projectContext: ProjectContext = {};
   private skills: Skill[] = [];
-  private indexer = new CodebaseIndexer();
   private workspaceFiles: string[] = [];
   private workspaceRoot: string = '';
-  private semanticIndex: SemanticIndex | null = null;
   /** Tracks file mtimes at last scan — used by diffWorkspaceFiles(). */
   private fileMtimes = new Map<string, number>();
   /** I6: Modular rules loaded from .agent/rules/*.md */
@@ -90,7 +87,7 @@ export class ContextManager {
     const subFiles = this.workspaceFiles.filter((f) => f.startsWith(subPath));
     if (subFiles.length === 0) return '';
 
-    return this.indexer.index(this.workspaceRoot, subFiles);
+    return '';
   }
 
   async loadContext(workspaceRoot: string): Promise<void> {
@@ -138,7 +135,7 @@ export class ContextManager {
     this.workspaceFiles = files;
 
     // Generate Repo Map
-    const rawRepoMap = await this.indexer.index(workspaceRoot, files);
+    const rawRepoMap = '';
     this.projectContext.repoMap =
       rawRepoMap.length > 20000 ? rawRepoMap.slice(0, 20000) + '\n... (truncated)' : rawRepoMap;
 
@@ -157,20 +154,8 @@ export class ContextManager {
     return this.skills;
   }
 
-  getIndexer(): CodebaseIndexer {
-    return this.indexer;
-  }
-
   getWorkspaceFiles(): string[] {
     return this.workspaceFiles;
-  }
-
-  getSemanticIndex(): SemanticIndex | null {
-    return this.semanticIndex;
-  }
-
-  setSemanticIndex(index: SemanticIndex): void {
-    this.semanticIndex = index;
   }
 
   /**

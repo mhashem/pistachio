@@ -51,7 +51,9 @@ export const preHooksMiddleware: ToolMiddleware = async (ctx, next) => {
       });
 
       if (preBashResult.blocked) {
-        logger.info(`Shell command blocked by PreBash hook: ${ctx.args.command} — ${preBashResult.blockReason}`);
+        logger.info(
+          `Shell command blocked by PreBash hook: ${ctx.args.command} — ${preBashResult.blockReason}`,
+        );
         ctx.spinnerFns?.start('Thinking...');
         return `Error: Blocked by PreBash hook: ${preBashResult.blockReason}`;
       }
@@ -72,19 +74,22 @@ export const postHooksMiddleware: ToolMiddleware = async (ctx, next) => {
       shellCommand: isShell ? ctx.args.command : undefined,
     };
 
-    ctx.hookRunner.runHooks('PostToolUse', hookContext).then(() => {
-      ctx.emitFeedback?.({
-        type: 'hook-fired',
-        hook: 'PostToolUse',
-        toolName: ctx.tool.name,
-        blocked: false,
-        modified: false,
-        timestamp: Date.now(),
+    ctx.hookRunner
+      .runHooks('PostToolUse', hookContext)
+      .then(() => {
+        ctx.emitFeedback?.({
+          type: 'hook-fired',
+          hook: 'PostToolUse',
+          toolName: ctx.tool.name,
+          blocked: false,
+          modified: false,
+          timestamp: Date.now(),
+        });
+      })
+      .catch((err: unknown) => {
+        const msg = err instanceof Error ? err.message : String(err);
+        logger.error(`PostToolUse hook error for ${ctx.tool.name}: ${msg}`);
       });
-    }).catch((err: unknown) => {
-      const msg = err instanceof Error ? err.message : String(err);
-      logger.error(`PostToolUse hook error for ${ctx.tool.name}: ${msg}`);
-    });
 
     if (isShell) {
       ctx.hookRunner.runHooks('PostBash', hookContext).catch((err: unknown) => {

@@ -3,59 +3,33 @@ import { logger } from '../core/logger.js';
 import {
   buildSandboxArgs,
   DEFAULT_SANDBOX_CONFIG,
-  resolveSandboxBackend,
   type SandboxConfig,
 } from '../sandbox/sandbox.js';
-import type { DockerRuntime } from '../sandbox/docker-runtime.js';
 
 /**
  * Persistent shell session that maintains cwd between commands.
  * Commands execute in a child bash process. Working directory changes
  * via `cd` persist across calls.
  *
- * Supports three backends: OS-level sandbox (seatbelt/bwrap), Docker, or raw bash.
+ * Supports two backends: OS-level sandbox (seatbelt/bwrap) or raw bash.
  */
 export class ShellSession {
   private cwd: string;
   private sandboxConfig: SandboxConfig;
-  private dockerRuntime: DockerRuntime | null = null;
 
   constructor(initialCwd?: string, sandboxConfig?: SandboxConfig) {
     this.cwd = initialCwd ?? process.cwd();
     this.sandboxConfig = sandboxConfig ?? DEFAULT_SANDBOX_CONFIG;
   }
 
-  /**
-   * Set the Docker runtime for container-based execution.
-   */
-  setDockerRuntime(runtime: DockerRuntime): void {
-    this.dockerRuntime = runtime;
-    logger.info('[ShellSession] Docker runtime attached');
-  }
-
   getCwd(): string {
     return this.cwd;
-  }
-
-  /**
-   * Clean up Docker runtime (called on process exit).
-   */
-  async cleanup(): Promise<void> {
-    if (this.dockerRuntime) {
-      await this.dockerRuntime.cleanup();
-      this.dockerRuntime = null;
-    }
   }
 
   async execute(
     command: string,
     timeoutMs: number = 30000,
   ): Promise<{ stdout: string; stderr: string; exitCode: number }> {
-    // Docker dispatch
-    if (this.dockerRuntime) {
-      return this.dockerRuntime.exec(command, timeoutMs);
-    }
-
     return new Promise((resolve) => {
       // Append a cwd-capture suffix so we can track directory changes.
       // Use a unique marker to extract the final cwd from stdout.

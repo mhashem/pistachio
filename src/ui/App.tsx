@@ -82,7 +82,7 @@ interface AppProps {
   planModeRef?: { current: boolean };
   profileRef?: { current: AgentProfile | undefined };
   sessionStore?: SessionStore;
-  planSessionRef?: { current: import('../core/plan-session.js').PlanSession | null };
+
   pauseFns?: import('./helpers.js').PauseFns;
   hookRunner?: import('../hooks/hook-runner.js').HookRunner;
   skills?: import('../types/agent.js').Skill[];
@@ -108,7 +108,6 @@ export const App: React.FC<AppProps> = ({
   planModeRef,
   profileRef,
   sessionStore,
-  planSessionRef,
   pauseFns,
   hookRunner,
   skills = [],
@@ -216,7 +215,7 @@ export const App: React.FC<AppProps> = ({
         skills,
         planModeRef,
         profileRef,
-        planSessionRef,
+
         providerName,
         modelName,
         envVarCount,
@@ -324,11 +323,7 @@ export const App: React.FC<AppProps> = ({
       }
 
       let agentInput: string;
-      if (state.planMode && planSessionRef?.current) {
-        const { buildPlanSyntheticMessage } = await import('../core/plan-prompts.js');
-        const synthetic = buildPlanSyntheticMessage(planSessionRef.current);
-        agentInput = `${synthetic}\n\n${contextPrefix}${expandedInput}`;
-      } else if (state.planMode) {
+      if (state.planMode) {
         agentInput = `[PLAN MODE — read-only exploration, do NOT modify files]\n${contextPrefix}${expandedInput}`;
       } else {
         agentInput = `${contextPrefix}${expandedInput}`;
@@ -611,7 +606,6 @@ export const App: React.FC<AppProps> = ({
       <LiveArea
         state={state}
         startTime={state.phase.type === 'running' ? state.phase.startTime : Date.now()}
-        sharedState={agent.getSharedState()}
         dispatch={dispatch}
         showFeedbackLog={showFeedbackLog}
       />
@@ -631,12 +625,6 @@ export const App: React.FC<AppProps> = ({
         phase={state.phase.type}
         sessionCost={state.sessionCostStr || undefined}
         planMode={state.planMode}
-        planPhase={planSessionRef?.current?.phase}
-        planPhaseName={
-          planSessionRef?.current
-            ? (() => { const phases: Record<number, string> = { 1: 'Explore', 2: 'Plan' }; return phases[planSessionRef.current.phase]; })()
-            : undefined
-        }
         autoApprove={state.autoApprove}
         permissionMode={state.permissionMode}
         lastInputTokens={state.lastInputTokens}

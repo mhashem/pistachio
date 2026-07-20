@@ -62,7 +62,13 @@ async function executeTool(ctx: ToolExecutionContext): Promise<string> {
     const summary = summarizeToolResult(t.name, raw);
     const output = summary ?? truncateToolOutput(result, t.name);
     if ((summary || output.length < raw.length) && raw.length > output.length) {
-      ctx.emitFeedback?.({ type: 'output-truncated', toolName: t.name, originalChars: raw.length, keptChars: output.length, timestamp: Date.now() });
+      ctx.emitFeedback?.({
+        type: 'output-truncated',
+        toolName: t.name,
+        originalChars: raw.length,
+        keptChars: output.length,
+        timestamp: Date.now(),
+      });
     }
     logger.info(
       `[Tool] ${t.name} — output (${output.length} chars${summary ? ', summarized' : ''}): ${output.slice(0, 300)}${output.length > 300 ? '…' : ''}`,

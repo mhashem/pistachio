@@ -21,14 +21,6 @@ interface ConfigSchema {
   compactionModel?: string;
   /** Max tokens for tool output truncation. Default: 5000. */
   toolOutputMaxTokens: number;
-  /** Per-role model overrides for orchestration pipeline. */
-  orchestrationModels: Record<string, string>;
-  /** Maximum cost (USD) for a single pipeline execution. 0 = unlimited. */
-  maxPipelineCost: number;
-  /** Days to keep completed sessions. Default: 30. */
-  sessionRetentionDays: number;
-  /** Per-role budget limits for orchestration agents. */
-  orchestrationBudgets: Record<string, { maxTokens?: number; maxCost?: number }>;
   /** Per-model LLM option overrides keyed by sanitized model ID (dashes → underscores). */
   modelOverrides: Record<
     string,
@@ -99,6 +91,15 @@ interface ConfigSchema {
   editSimilarityThreshold: number;
   /** Effort/reasoning level: controls how thoroughly the agent approaches tasks. */
   effortLevel: 'quick' | 'balanced' | 'thorough';
+  /**
+   * Anthropic thinking/reasoning configuration.
+   * - type: 'adaptive' (default) | 'enabled' | 'disabled'
+   * - budgetTokens: Max tokens for thinking (only used with type: 'enabled')
+   */
+  anthropicThinking: {
+    type: 'adaptive' | 'enabled' | 'disabled';
+    budgetTokens?: number;
+  };
   /** Fallback model ID to use when the primary model hits rate limits. */
   fallbackModel?: string;
   /** Custom base URL for the Vertex AI endpoint (e.g. enterprise proxy). */
@@ -143,22 +144,7 @@ const schema: any = {
     type: 'number',
     default: 5000,
   },
-  orchestrationModels: {
-    type: 'object',
-    default: {},
-  },
-  maxPipelineCost: {
-    type: 'number',
-    default: 0,
-  },
-  sessionRetentionDays: {
-    type: 'number',
-    default: 30,
-  },
-  orchestrationBudgets: {
-    type: 'object',
-    default: {},
-  },
+
   modelOverrides: {
     type: 'object',
     default: {},
@@ -271,6 +257,14 @@ const schema: any = {
     type: 'string',
     default: 'balanced',
     enum: ['quick', 'balanced', 'thorough'],
+  },
+  anthropicThinking: {
+    type: 'object',
+    default: { type: 'adaptive' },
+    properties: {
+      type: { type: 'string', enum: ['adaptive', 'enabled', 'disabled'] },
+      budgetTokens: { type: 'number' },
+    },
   },
   fallbackModel: {
     type: 'string',

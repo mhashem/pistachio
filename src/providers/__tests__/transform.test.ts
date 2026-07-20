@@ -75,6 +75,7 @@ describe('Anthropic cache middleware', () => {
     expect(result.prompt).toHaveLength(1);
     expect(result.prompt[0].providerOptions?.anthropic?.cacheControl).toEqual({
       type: 'ephemeral',
+      ttl: '1h',
     });
   });
 
@@ -93,6 +94,7 @@ describe('Anthropic cache middleware', () => {
     expect(second.content).toBe('\n## Project Memory\nProject: pistachio');
     expect(second.providerOptions?.anthropic?.cacheControl).toEqual({
       type: 'ephemeral',
+      ttl: '1h',
     });
   });
 
@@ -126,6 +128,7 @@ describe('Anthropic cache middleware', () => {
 
     expect(result.prompt[0].providerOptions?.anthropic?.cacheControl).toEqual({
       type: 'ephemeral',
+      ttl: '1h',
     });
   });
 });

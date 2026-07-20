@@ -98,7 +98,7 @@ const anthropicCacheMiddleware: LanguageModelMiddleware = {
           ...msg,
           content: content.slice(boundary),
           providerOptions: {
-            anthropic: { cacheControl: { type: 'ephemeral' } },
+            anthropic: { cacheControl: { type: 'ephemeral', ttl: '1h' } },
           },
         });
       } else {
@@ -106,7 +106,7 @@ const anthropicCacheMiddleware: LanguageModelMiddleware = {
         newPrompt.push({
           ...msg,
           providerOptions: {
-            anthropic: { cacheControl: { type: 'ephemeral' } },
+            anthropic: { cacheControl: { type: 'ephemeral', ttl: '1h' } },
           },
         });
       }
@@ -135,7 +135,7 @@ const anthropicCacheMiddleware: LanguageModelMiddleware = {
           ...msg.providerOptions,
           anthropic: {
             ...(msg.providerOptions?.anthropic ?? {}),
-            cacheControl: { type: 'ephemeral' },
+            cacheControl: { type: 'ephemeral', ttl: '1h' },
           },
         },
       };

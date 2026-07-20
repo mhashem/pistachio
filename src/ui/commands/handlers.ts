@@ -10,11 +10,10 @@ import type { HookRunner } from '../../hooks/hook-runner.js';
 import type { AgentRegistry } from '../../core/agent-registry.js';
 import type { CustomCommand } from '../../core/command-loader.js';
 import type { Skill } from '../../types/agent.js';
-import type { PlanSession } from '../../core/plan-session.js';
 import type { Action, StaticItem } from '../state/types.js';
 import type { ToolStatusFns, HistoryEntry } from '../helpers.js';
 import { expandCommandTemplate } from '../../core/command-loader.js';
-import { COMPACTION_STAGE1_PCT } from '../../core/agent.js';
+
 import { formatErrorMessage, isAuthError, logError } from '../helpers.js';
 import { config } from '../../core/config.js';
 import chalk from 'chalk';
@@ -37,7 +36,7 @@ export interface CommandContext {
   skills: Skill[];
   planModeRef?: { current: boolean };
   profileRef?: { current: any };
-  planSessionRef?: { current: PlanSession | null };
+
   providerName: string;
   modelName?: string;
   envVarCount: number;
@@ -101,11 +100,19 @@ const agentsHandler: CommandHandler = (_args, ctx) => {
   if (profiles.length === 0) {
     ctx.setStaticItems((prev) => [
       ...prev,
-      { id: `agents-${Date.now()}`, type: 'user' as const, content: chalk.dim('\n  No agent profiles registered.\n') },
+      {
+        id: `agents-${Date.now()}`,
+        type: 'user' as const,
+        content: chalk.dim('\n  No agent profiles registered.\n'),
+      },
     ]);
   } else {
-    const builtIn = profiles.filter((p) => ['build', 'plan', 'explore', 'general'].includes(p.name));
-    const custom = profiles.filter((p) => !['build', 'plan', 'explore', 'general'].includes(p.name));
+    const builtIn = profiles.filter((p) =>
+      ['build', 'plan', 'explore', 'general'].includes(p.name),
+    );
+    const custom = profiles.filter(
+      (p) => !['build', 'plan', 'explore', 'general'].includes(p.name),
+    );
 
     const lines: string[] = ['', chalk.bold('Agent Profiles:')];
     if (builtIn.length > 0) {
@@ -123,7 +130,11 @@ const agentsHandler: CommandHandler = (_args, ctx) => {
         lines.push(`  ${chalk.cyan(p.name.padEnd(16))} ${p.description}${steps}${access}`);
       }
     }
-    lines.push('', chalk.dim('  Use custom agents via task_agent with subagent_type set to the agent name.'), '');
+    lines.push(
+      '',
+      chalk.dim('  Use custom agents via task_agent with subagent_type set to the agent name.'),
+      '',
+    );
 
     ctx.setStaticItems((prev) => [
       ...prev,
@@ -138,15 +149,20 @@ const historyHandler: CommandHandler = (_args, ctx) => {
   if (last10.length === 0) {
     ctx.setStaticItems((prev) => [
       ...prev,
-      { id: `hist-${Date.now()}`, type: 'user' as const, content: chalk.dim('\n  No history yet.\n') },
+      {
+        id: `hist-${Date.now()}`,
+        type: 'user' as const,
+        content: chalk.dim('\n  No history yet.\n'),
+      },
     ]);
   } else {
     const lines = ['\n' + chalk.bold('Conversation history:')];
     for (const entry of last10) {
       const time = entry.timestamp.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
-      const label = entry.role === 'user'
-        ? chalk.green.bold(`  You [${time}]`)
-        : chalk.red.bold(`  Pistachio [${time}]`);
+      const label =
+        entry.role === 'user'
+          ? chalk.green.bold(`  You [${time}]`)
+          : chalk.red.bold(`  Pistachio [${time}]`);
       const preview = entry.content.replace(/\n/g, ' ').slice(0, 120);
       const ellipsis = entry.content.length > 120 ? chalk.dim('\u2026') : '';
       lines.push(`${label}: ${chalk.dim(preview)}${ellipsis}`);
@@ -164,7 +180,11 @@ const undoHandler: CommandHandler = async (_args, ctx) => {
   if (!ctx.snapshotManager) {
     ctx.setStaticItems((prev) => [
       ...prev,
-      { id: `undo-${Date.now()}`, type: 'user' as const, content: chalk.dim('\n  Undo not available.\n') },
+      {
+        id: `undo-${Date.now()}`,
+        type: 'user' as const,
+        content: chalk.dim('\n  Undo not available.\n'),
+      },
     ]);
     return { handled: true };
   }
@@ -173,7 +193,11 @@ const undoHandler: CommandHandler = async (_args, ctx) => {
     if (hookResult.blocked) {
       ctx.setStaticItems((prev) => [
         ...prev,
-        { id: `undo-${Date.now()}`, type: 'user' as const, content: chalk.yellow(`\n  Undo blocked by hook: ${hookResult.blockReason}\n`) },
+        {
+          id: `undo-${Date.now()}`,
+          type: 'user' as const,
+          content: chalk.yellow(`\n  Undo blocked by hook: ${hookResult.blockReason}\n`),
+        },
       ]);
       return { handled: true };
     }
@@ -184,7 +208,8 @@ const undoHandler: CommandHandler = async (_args, ctx) => {
     ctx.setStaticItems((prev) => [
       ...prev,
       {
-        id: `undo-${Date.now()}`, type: 'user' as const,
+        id: `undo-${Date.now()}`,
+        type: 'user' as const,
         content: `\n  ${chalk.green(figures.tick)} Reverted ${result.reverted.length} file(s) from turn ${result.turnIndex}: ${fileList}\n`,
       },
     ]);
@@ -192,7 +217,11 @@ const undoHandler: CommandHandler = async (_args, ctx) => {
   } else {
     ctx.setStaticItems((prev) => [
       ...prev,
-      { id: `undo-${Date.now()}`, type: 'user' as const, content: chalk.dim('\n  Nothing to undo.\n') },
+      {
+        id: `undo-${Date.now()}`,
+        type: 'user' as const,
+        content: chalk.dim('\n  Nothing to undo.\n'),
+      },
     ]);
   }
   return { handled: true };
@@ -202,7 +231,11 @@ const redoHandler: CommandHandler = async (_args, ctx) => {
   if (!ctx.snapshotManager) {
     ctx.setStaticItems((prev) => [
       ...prev,
-      { id: `redo-${Date.now()}`, type: 'user' as const, content: chalk.dim('\n  Redo not available.\n') },
+      {
+        id: `redo-${Date.now()}`,
+        type: 'user' as const,
+        content: chalk.dim('\n  Redo not available.\n'),
+      },
     ]);
     return { handled: true };
   }
@@ -212,14 +245,19 @@ const redoHandler: CommandHandler = async (_args, ctx) => {
     ctx.setStaticItems((prev) => [
       ...prev,
       {
-        id: `redo-${Date.now()}`, type: 'user' as const,
+        id: `redo-${Date.now()}`,
+        type: 'user' as const,
         content: `\n  ${chalk.green(figures.tick)} Restored ${result.restored.length} file(s) from turn ${result.turnIndex}: ${fileList}\n`,
       },
     ]);
   } else {
     ctx.setStaticItems((prev) => [
       ...prev,
-      { id: `redo-${Date.now()}`, type: 'user' as const, content: chalk.dim('\n  Nothing to redo.\n') },
+      {
+        id: `redo-${Date.now()}`,
+        type: 'user' as const,
+        content: chalk.dim('\n  Nothing to redo.\n'),
+      },
     ]);
   }
   return { handled: true };
@@ -229,7 +267,11 @@ const rewindHandler: CommandHandler = async (args, ctx) => {
   if (!ctx.snapshotManager) {
     ctx.setStaticItems((prev) => [
       ...prev,
-      { id: `rewind-${Date.now()}`, type: 'user' as const, content: chalk.dim('\n  Rewind not available.\n') },
+      {
+        id: `rewind-${Date.now()}`,
+        type: 'user' as const,
+        content: chalk.dim('\n  Rewind not available.\n'),
+      },
     ]);
     return { handled: true };
   }
@@ -237,7 +279,11 @@ const rewindHandler: CommandHandler = async (args, ctx) => {
   if (undoStack.length === 0) {
     ctx.setStaticItems((prev) => [
       ...prev,
-      { id: `rewind-${Date.now()}`, type: 'user' as const, content: chalk.dim('\n  No snapshots available to rewind to.\n') },
+      {
+        id: `rewind-${Date.now()}`,
+        type: 'user' as const,
+        content: chalk.dim('\n  No snapshots available to rewind to.\n'),
+      },
     ]);
     return { handled: true };
   }
@@ -246,9 +292,15 @@ const rewindHandler: CommandHandler = async (args, ctx) => {
     const lines = ['\n' + chalk.bold('  Available snapshots:'), ''];
     undoStack.forEach((snap, i) => {
       const idx = i + 1;
-      const time = new Date(snap.timestamp).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+      const time = new Date(snap.timestamp).toLocaleTimeString([], {
+        hour: '2-digit',
+        minute: '2-digit',
+        second: '2-digit',
+      });
       const files = snap.paths.map((p) => chalk.cyan(p)).join(', ');
-      lines.push(`  ${chalk.yellow(`[${idx}]`)} Turn ${snap.turnIndex} ${chalk.dim(`(${time})`)} — ${files}`);
+      lines.push(
+        `  ${chalk.yellow(`[${idx}]`)} Turn ${snap.turnIndex} ${chalk.dim(`(${time})`)} — ${files}`,
+      );
     });
     lines.push('');
     lines.push(chalk.dim(`  Usage: /rewind <index> to undo back to that snapshot`));
@@ -262,7 +314,13 @@ const rewindHandler: CommandHandler = async (args, ctx) => {
     if (isNaN(targetIdx) || targetIdx < 1 || targetIdx > undoStack.length) {
       ctx.setStaticItems((prev) => [
         ...prev,
-        { id: `rewind-${Date.now()}`, type: 'user' as const, content: chalk.red(`\n  Invalid index: ${args}. Use /rewind to list available snapshots (1-${undoStack.length}).\n`) },
+        {
+          id: `rewind-${Date.now()}`,
+          type: 'user' as const,
+          content: chalk.red(
+            `\n  Invalid index: ${args}. Use /rewind to list available snapshots (1-${undoStack.length}).\n`,
+          ),
+        },
       ]);
       return { handled: true };
     }
@@ -282,14 +340,19 @@ const rewindHandler: CommandHandler = async (args, ctx) => {
       ctx.setStaticItems((prev) => [
         ...prev,
         {
-          id: `rewind-${Date.now()}`, type: 'user' as const,
+          id: `rewind-${Date.now()}`,
+          type: 'user' as const,
           content: `\n  ${chalk.green(figures.tick)} Rewound ${undoCount} snapshot(s) back to turn ${lastTurnIndex}. Reverted ${uniqueFiles.length} file(s): ${fileList}\n`,
         },
       ]);
     } else {
       ctx.setStaticItems((prev) => [
         ...prev,
-        { id: `rewind-${Date.now()}`, type: 'user' as const, content: chalk.dim('\n  Nothing was reverted.\n') },
+        {
+          id: `rewind-${Date.now()}`,
+          type: 'user' as const,
+          content: chalk.dim('\n  Nothing was reverted.\n'),
+        },
       ]);
     }
   }
@@ -300,7 +363,11 @@ const restoreHandler: CommandHandler = async (args, ctx) => {
   if (!ctx.snapshotManager) {
     ctx.setStaticItems((prev) => [
       ...prev,
-      { id: `restore-${Date.now()}`, type: 'user' as const, content: chalk.dim('\n  Restore not available.\n') },
+      {
+        id: `restore-${Date.now()}`,
+        type: 'user' as const,
+        content: chalk.dim('\n  Restore not available.\n'),
+      },
     ]);
     return { handled: true };
   }
@@ -308,7 +375,13 @@ const restoreHandler: CommandHandler = async (args, ctx) => {
   if (checkpoints.length === 0) {
     ctx.setStaticItems((prev) => [
       ...prev,
-      { id: `restore-${Date.now()}`, type: 'user' as const, content: chalk.dim('\n  No git checkpoints available. Checkpoints are created automatically before destructive commands.\n') },
+      {
+        id: `restore-${Date.now()}`,
+        type: 'user' as const,
+        content: chalk.dim(
+          '\n  No git checkpoints available. Checkpoints are created automatically before destructive commands.\n',
+        ),
+      },
     ]);
     return { handled: true };
   }
@@ -316,8 +389,14 @@ const restoreHandler: CommandHandler = async (args, ctx) => {
   if (!args) {
     const lines = ['\n' + chalk.bold('  Git Checkpoints:')];
     checkpoints.forEach((cp, i) => {
-      const time = new Date(cp.timestamp).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' });
-      lines.push(`  ${chalk.green(`[${i}]`)} Turn ${cp.turnIndex} — ${time} — ${chalk.dim(cp.sha.slice(0, 8))}`);
+      const time = new Date(cp.timestamp).toLocaleTimeString([], {
+        hour: '2-digit',
+        minute: '2-digit',
+        second: '2-digit',
+      });
+      lines.push(
+        `  ${chalk.green(`[${i}]`)} Turn ${cp.turnIndex} — ${time} — ${chalk.dim(cp.sha.slice(0, 8))}`,
+      );
     });
     lines.push('');
     lines.push(chalk.dim('  Usage: /restore <index>'));
@@ -331,7 +410,13 @@ const restoreHandler: CommandHandler = async (args, ctx) => {
     if (isNaN(idx) || idx < 0 || idx >= checkpoints.length) {
       ctx.setStaticItems((prev) => [
         ...prev,
-        { id: `restore-${Date.now()}`, type: 'user' as const, content: chalk.red(`\n  ${figures.cross} Invalid checkpoint index: ${args}. Valid range: 0–${checkpoints.length - 1}\n`) },
+        {
+          id: `restore-${Date.now()}`,
+          type: 'user' as const,
+          content: chalk.red(
+            `\n  ${figures.cross} Invalid checkpoint index: ${args}. Valid range: 0–${checkpoints.length - 1}\n`,
+          ),
+        },
       ]);
     } else {
       const cp = checkpoints[idx];
@@ -339,12 +424,24 @@ const restoreHandler: CommandHandler = async (args, ctx) => {
       if (ok) {
         ctx.setStaticItems((prev) => [
           ...prev,
-          { id: `restore-${Date.now()}`, type: 'user' as const, content: chalk.green(`\n  ${figures.tick} Restored workspace to checkpoint [${idx}] (turn ${cp.turnIndex}, ${cp.sha.slice(0, 8)})\n`) },
+          {
+            id: `restore-${Date.now()}`,
+            type: 'user' as const,
+            content: chalk.green(
+              `\n  ${figures.tick} Restored workspace to checkpoint [${idx}] (turn ${cp.turnIndex}, ${cp.sha.slice(0, 8)})\n`,
+            ),
+          },
         ]);
       } else {
         ctx.setStaticItems((prev) => [
           ...prev,
-          { id: `restore-${Date.now()}`, type: 'user' as const, content: chalk.red(`\n  ${figures.cross} Failed to restore checkpoint. Check .agent/logs/debug.log\n`) },
+          {
+            id: `restore-${Date.now()}`,
+            type: 'user' as const,
+            content: chalk.red(
+              `\n  ${figures.cross} Failed to restore checkpoint. Check .agent/logs/debug.log\n`,
+            ),
+          },
         ]);
       }
     }
@@ -365,7 +462,8 @@ const contextHandler: CommandHandler = (_args, ctx) => {
   const msgChars = Math.round(msgPct * barLen);
   const freeChars = barLen - sysChars - msgChars;
 
-  const colorBar = chalk.cyan('█'.repeat(sysChars)) +
+  const colorBar =
+    chalk.cyan('█'.repeat(sysChars)) +
     chalk.green('█'.repeat(msgChars)) +
     chalk.gray('░'.repeat(Math.max(0, freeChars)));
 
@@ -379,7 +477,11 @@ const contextHandler: CommandHandler = (_args, ctx) => {
     `  ${chalk.cyan('█')} System prompt:     ${ctxInfo.system.toLocaleString()} tokens`,
     `  ${chalk.green('█')} Messages (${ctxInfo.messageCount}):     ${ctxInfo.messages.toLocaleString()} tokens`,
     `  Total used:        ${totalTokens.toLocaleString()} / ${contextWindow.toLocaleString()} tokens`,
-    ...(ctxInfo.summary ? [`  ${chalk.magenta('█')} Summary:           ${ctxInfo.summary.slice(0, 100)}${ctxInfo.summary.length > 100 ? '…' : ''}`] : []),
+    ...(ctxInfo.summary
+      ? [
+          `  ${chalk.magenta('█')} Summary:           ${ctxInfo.summary.slice(0, 100)}${ctxInfo.summary.length > 100 ? '…' : ''}`,
+        ]
+      : []),
     '',
   ];
   ctx.setStaticItems((prev) => [
@@ -390,29 +492,41 @@ const contextHandler: CommandHandler = (_args, ctx) => {
 };
 
 const clearHandler: CommandHandler = (_args, ctx) => {
-  ctx.setStaticItems([{ id: 'banner', type: 'banner', providerName: ctx.providerName, envVarCount: ctx.envVarCount }]);
+  ctx.setStaticItems([
+    { id: 'banner', type: 'banner', providerName: ctx.providerName, envVarCount: ctx.envVarCount },
+  ]);
   return { handled: true };
 };
 
 const copyHandler: CommandHandler = async (args, ctx) => {
-  const lastAssistant = [...ctx.state.history].reverse().find(h => h.role === 'assistant');
+  const lastAssistant = [...ctx.state.history].reverse().find((h) => h.role === 'assistant');
   if (!lastAssistant) {
-    ctx.setStaticItems(prev => [...prev, {
-      id: `copy-${Date.now()}`, type: 'system' as const,
-      content: chalk.yellow('  No assistant response to copy.'),
-    }]);
+    ctx.setStaticItems((prev) => [
+      ...prev,
+      {
+        id: `copy-${Date.now()}`,
+        type: 'system' as const,
+        content: chalk.yellow('  No assistant response to copy.'),
+      },
+    ]);
     return { handled: true };
   }
   let textToCopy = lastAssistant.content;
   if (args === 'code') {
     const codeBlocks = textToCopy.match(/```[\s\S]*?```/g);
     if (codeBlocks) {
-      textToCopy = codeBlocks.map(b => b.replace(/^```\w*\n?/, '').replace(/\n?```$/, '')).join('\n\n');
+      textToCopy = codeBlocks
+        .map((b) => b.replace(/^```\w*\n?/, '').replace(/\n?```$/, ''))
+        .join('\n\n');
     } else {
-      ctx.setStaticItems(prev => [...prev, {
-        id: `copy-${Date.now()}`, type: 'system' as const,
-        content: chalk.yellow('  No code blocks found in last response.'),
-      }]);
+      ctx.setStaticItems((prev) => [
+        ...prev,
+        {
+          id: `copy-${Date.now()}`,
+          type: 'system' as const,
+          content: chalk.yellow('  No code blocks found in last response.'),
+        },
+      ]);
       return { handled: true };
     }
   }
@@ -424,15 +538,25 @@ const copyHandler: CommandHandler = async (args, ctx) => {
     } else {
       execSync('xclip -selection clipboard', { input: textToCopy });
     }
-    ctx.setStaticItems(prev => [...prev, {
-      id: `copy-${Date.now()}`, type: 'system' as const,
-      content: chalk.green(`  ${figures.tick} Copied ${textToCopy.length} chars to clipboard.`),
-    }]);
+    ctx.setStaticItems((prev) => [
+      ...prev,
+      {
+        id: `copy-${Date.now()}`,
+        type: 'system' as const,
+        content: chalk.green(`  ${figures.tick} Copied ${textToCopy.length} chars to clipboard.`),
+      },
+    ]);
   } catch {
-    ctx.setStaticItems(prev => [...prev, {
-      id: `copy-${Date.now()}`, type: 'system' as const,
-      content: chalk.red('  Failed to copy to clipboard. Ensure pbcopy (macOS) or xclip (Linux) is available.'),
-    }]);
+    ctx.setStaticItems((prev) => [
+      ...prev,
+      {
+        id: `copy-${Date.now()}`,
+        type: 'system' as const,
+        content: chalk.red(
+          '  Failed to copy to clipboard. Ensure pbcopy (macOS) or xclip (Linux) is available.',
+        ),
+      },
+    ]);
   }
   return { handled: true };
 };
@@ -445,54 +569,77 @@ const memoryHandler: CommandHandler = async (args, ctx) => {
 
     if (args === 'clear') {
       await fsP.writeFile(memFile, '', 'utf-8');
-      ctx.setStaticItems(prev => [...prev, {
-        id: `memory-${Date.now()}`, type: 'system' as const,
-        content: chalk.green(`  ${figures.tick} Memory cleared.`),
-      }]);
+      ctx.setStaticItems((prev) => [
+        ...prev,
+        {
+          id: `memory-${Date.now()}`,
+          type: 'system' as const,
+          content: chalk.green(`  ${figures.tick} Memory cleared.`),
+        },
+      ]);
     } else if (args === 'topics') {
       const memDir = pathM.join(process.cwd(), '.agent', 'memory');
       try {
         const files = await fsP.readdir(memDir);
         const mdFiles = files.filter((f: string) => f.endsWith('.md'));
-        const lines = mdFiles.length > 0
-          ? mdFiles.map((f: string) => `    ${f}`)
-          : ['    (no topic files)'];
-        ctx.setStaticItems(prev => [...prev, {
-          id: `memory-${Date.now()}`, type: 'system' as const,
-          content: [chalk.bold('  Memory Topics:'), ...lines].join('\n'),
-        }]);
+        const lines =
+          mdFiles.length > 0 ? mdFiles.map((f: string) => `    ${f}`) : ['    (no topic files)'];
+        ctx.setStaticItems((prev) => [
+          ...prev,
+          {
+            id: `memory-${Date.now()}`,
+            type: 'system' as const,
+            content: [chalk.bold('  Memory Topics:'), ...lines].join('\n'),
+          },
+        ]);
       } catch {
-        ctx.setStaticItems(prev => [...prev, {
-          id: `memory-${Date.now()}`, type: 'system' as const,
-          content: chalk.yellow('  No .agent/memory/ directory found.'),
-        }]);
+        ctx.setStaticItems((prev) => [
+          ...prev,
+          {
+            id: `memory-${Date.now()}`,
+            type: 'system' as const,
+            content: chalk.yellow('  No .agent/memory/ directory found.'),
+          },
+        ]);
       }
     } else {
       try {
         const content = await fsP.readFile(memFile, 'utf-8');
         const lines = content.split('\n').length;
         const bytes = Buffer.byteLength(content, 'utf-8');
-        ctx.setStaticItems(prev => [...prev, {
-          id: `memory-${Date.now()}`, type: 'system' as const,
-          content: [
-            chalk.bold('  Memory:'),
-            `    Lines: ${lines}  |  Size: ${(bytes / 1024).toFixed(1)}KB`,
-            '',
-            content.slice(0, 2000) + (content.length > 2000 ? '\n    ...(truncated)' : ''),
-          ].join('\n'),
-        }]);
+        ctx.setStaticItems((prev) => [
+          ...prev,
+          {
+            id: `memory-${Date.now()}`,
+            type: 'system' as const,
+            content: [
+              chalk.bold('  Memory:'),
+              `    Lines: ${lines}  |  Size: ${(bytes / 1024).toFixed(1)}KB`,
+              '',
+              content.slice(0, 2000) + (content.length > 2000 ? '\n    ...(truncated)' : ''),
+            ].join('\n'),
+          },
+        ]);
       } catch {
-        ctx.setStaticItems(prev => [...prev, {
-          id: `memory-${Date.now()}`, type: 'system' as const,
-          content: chalk.yellow('  No memory file found. Use memory_write tool to create one.'),
-        }]);
+        ctx.setStaticItems((prev) => [
+          ...prev,
+          {
+            id: `memory-${Date.now()}`,
+            type: 'system' as const,
+            content: chalk.yellow('  No memory file found. Use memory_write tool to create one.'),
+          },
+        ]);
       }
     }
   } catch (err) {
-    ctx.setStaticItems(prev => [...prev, {
-      id: `memory-${Date.now()}`, type: 'system' as const,
-      content: chalk.red(`  Memory error: ${err}`),
-    }]);
+    ctx.setStaticItems((prev) => [
+      ...prev,
+      {
+        id: `memory-${Date.now()}`,
+        type: 'system' as const,
+        content: chalk.red(`  Memory error: ${err}`),
+      },
+    ]);
   }
   return { handled: true };
 };
@@ -502,28 +649,43 @@ const diffHandler: CommandHandler = async (_args, ctx) => {
     const { execSync } = await import('child_process');
     const diff = execSync('git diff', { encoding: 'utf-8', maxBuffer: 1024 * 1024 });
     if (!diff.trim()) {
-      ctx.setStaticItems(prev => [...prev, {
-        id: `diff-${Date.now()}`, type: 'system' as const,
-        content: chalk.yellow('  No uncommitted changes.'),
-      }]);
+      ctx.setStaticItems((prev) => [
+        ...prev,
+        {
+          id: `diff-${Date.now()}`,
+          type: 'system' as const,
+          content: chalk.yellow('  No uncommitted changes.'),
+        },
+      ]);
     } else {
-      const coloredDiff = diff.split('\n').map(line => {
-        if (line.startsWith('+') && !line.startsWith('+++')) return chalk.green(line);
-        if (line.startsWith('-') && !line.startsWith('---')) return chalk.red(line);
-        if (line.startsWith('@@')) return chalk.cyan(line);
-        if (line.startsWith('diff ')) return chalk.bold(line);
-        return line;
-      }).join('\n');
-      ctx.setStaticItems(prev => [...prev, {
-        id: `diff-${Date.now()}`, type: 'user' as const,
-        content: `\n${coloredDiff}\n`,
-      }]);
+      const coloredDiff = diff
+        .split('\n')
+        .map((line) => {
+          if (line.startsWith('+') && !line.startsWith('+++')) return chalk.green(line);
+          if (line.startsWith('-') && !line.startsWith('---')) return chalk.red(line);
+          if (line.startsWith('@@')) return chalk.cyan(line);
+          if (line.startsWith('diff ')) return chalk.bold(line);
+          return line;
+        })
+        .join('\n');
+      ctx.setStaticItems((prev) => [
+        ...prev,
+        {
+          id: `diff-${Date.now()}`,
+          type: 'user' as const,
+          content: `\n${coloredDiff}\n`,
+        },
+      ]);
     }
   } catch {
-    ctx.setStaticItems(prev => [...prev, {
-      id: `diff-${Date.now()}`, type: 'system' as const,
-      content: chalk.red('  Failed to run git diff.'),
-    }]);
+    ctx.setStaticItems((prev) => [
+      ...prev,
+      {
+        id: `diff-${Date.now()}`,
+        type: 'system' as const,
+        content: chalk.red('  Failed to run git diff.'),
+      },
+    ]);
   }
   return { handled: true };
 };
@@ -544,7 +706,11 @@ const initHandler: CommandHandler = async (_args, ctx) => {
     let testFramework = '';
 
     const tryRead = async (f: string) => {
-      try { return await fsP.readFile(pathM.join(root, f), 'utf-8'); } catch { return null; }
+      try {
+        return await fsP.readFile(pathM.join(root, f), 'utf-8');
+      } catch {
+        return null;
+      }
     };
 
     const pkgJson = await tryRead('package.json');
@@ -555,51 +721,90 @@ const initHandler: CommandHandler = async (_args, ctx) => {
         language = 'TypeScript/JavaScript';
         buildSystem = pkg.scripts?.build ? `\`${pkg.scripts.build}\`` : 'npm';
         testFramework = pkg.scripts?.test ? `\`${pkg.scripts.test}\`` : '';
-      } catch { /* invalid JSON */ }
+      } catch {
+        /* invalid JSON */
+      }
     } else if (await tryRead('Cargo.toml')) {
-      language = 'Rust'; buildSystem = 'cargo build'; testFramework = 'cargo test';
+      language = 'Rust';
+      buildSystem = 'cargo build';
+      testFramework = 'cargo test';
     } else if (await tryRead('go.mod')) {
-      language = 'Go'; buildSystem = 'go build'; testFramework = 'go test ./...';
+      language = 'Go';
+      buildSystem = 'go build';
+      testFramework = 'go test ./...';
     } else if (await tryRead('pyproject.toml')) {
-      language = 'Python'; buildSystem = 'pip install / poetry install'; testFramework = 'pytest';
+      language = 'Python';
+      buildSystem = 'pip install / poetry install';
+      testFramework = 'pytest';
     }
 
     const projectMd = pathM.join(agentDir, 'PROJECT.md');
-    try { await fsP.access(projectMd); } catch {
-      await fsP.writeFile(projectMd, `# ${projectName}\n\n## Description\n\nDescribe your project here.\n\n## Stack\n\n- Language: ${language}\n- Build: ${buildSystem || 'N/A'}\n- Tests: ${testFramework || 'N/A'}\n`, 'utf-8');
+    try {
+      await fsP.access(projectMd);
+    } catch {
+      await fsP.writeFile(
+        projectMd,
+        `# ${projectName}\n\n## Description\n\nDescribe your project here.\n\n## Stack\n\n- Language: ${language}\n- Build: ${buildSystem || 'N/A'}\n- Tests: ${testFramework || 'N/A'}\n`,
+        'utf-8',
+      );
       created.push('PROJECT.md');
     }
 
     const pistachioMd = pathM.join(agentDir, 'PISTACHIO.md');
-    try { await fsP.access(pistachioMd); } catch {
-      await fsP.writeFile(pistachioMd, `# Agent Instructions\n\nProject-specific instructions for the AI agent.\n\n## Conventions\n\n- Language: ${language}\n${buildSystem ? `- Build command: ${buildSystem}\n` : ''}${testFramework ? `- Test command: ${testFramework}\n` : ''}\n## Guidelines\n\n- Follow existing code style and patterns\n- Write tests for new functionality\n- Keep changes focused and minimal\n`, 'utf-8');
+    try {
+      await fsP.access(pistachioMd);
+    } catch {
+      await fsP.writeFile(
+        pistachioMd,
+        `# Agent Instructions\n\nProject-specific instructions for the AI agent.\n\n## Conventions\n\n- Language: ${language}\n${buildSystem ? `- Build command: ${buildSystem}\n` : ''}${testFramework ? `- Test command: ${testFramework}\n` : ''}\n## Guidelines\n\n- Follow existing code style and patterns\n- Write tests for new functionality\n- Keep changes focused and minimal\n`,
+        'utf-8',
+      );
       created.push('PISTACHIO.md');
     }
 
     const instructionsMd = pathM.join(agentDir, 'INSTRUCTIONS.md');
-    try { await fsP.access(instructionsMd); } catch {
-      await fsP.writeFile(instructionsMd, `# Instructions\n\nCustom instructions that guide the agent's behavior.\n\n- Be concise and direct\n- Prefer editing existing files over creating new ones\n- Ask for clarification when requirements are ambiguous\n`, 'utf-8');
+    try {
+      await fsP.access(instructionsMd);
+    } catch {
+      await fsP.writeFile(
+        instructionsMd,
+        `# Instructions\n\nCustom instructions that guide the agent's behavior.\n\n- Be concise and direct\n- Prefer editing existing files over creating new ones\n- Ask for clarification when requirements are ambiguous\n`,
+        'utf-8',
+      );
       created.push('INSTRUCTIONS.md');
     }
 
     const hooksJson = pathM.join(agentDir, 'hooks.json');
-    try { await fsP.access(hooksJson); } catch {
+    try {
+      await fsP.access(hooksJson);
+    } catch {
       await fsP.writeFile(hooksJson, JSON.stringify({ hooks: [] }, null, 2) + '\n', 'utf-8');
       created.push('hooks.json');
     }
 
-    const msg = created.length > 0
-      ? `Scaffolded .agent/ with: ${created.join(', ')}`
-      : '.agent/ already exists with all files — nothing to create.';
+    const msg =
+      created.length > 0
+        ? `Scaffolded .agent/ with: ${created.join(', ')}`
+        : '.agent/ already exists with all files — nothing to create.';
 
-    ctx.setStaticItems((prev) => [...prev, {
-      id: `init-${Date.now()}`, type: 'system', text: msg,
-    }]);
+    ctx.setStaticItems((prev) => [
+      ...prev,
+      {
+        id: `init-${Date.now()}`,
+        type: 'system',
+        text: msg,
+      },
+    ]);
   } catch (err: unknown) {
     const errMsg = err instanceof Error ? err.message : String(err);
-    ctx.setStaticItems((prev) => [...prev, {
-      id: `init-err-${Date.now()}`, type: 'system', text: `/init failed: ${errMsg}`,
-    }]);
+    ctx.setStaticItems((prev) => [
+      ...prev,
+      {
+        id: `init-err-${Date.now()}`,
+        type: 'system',
+        text: `/init failed: ${errMsg}`,
+      },
+    ]);
   }
   return { handled: true };
 };
@@ -617,15 +822,22 @@ const exportHandler: CommandHandler = async (_args, ctx) => {
     ctx.setStaticItems((prev) => [
       ...prev,
       {
-        id: `export-${Date.now()}`, type: 'user' as const,
-        content: chalk.green(`\n  ${figures.tick} Session exported (${messages.length} messages): ${filePath}\n`),
+        id: `export-${Date.now()}`,
+        type: 'user' as const,
+        content: chalk.green(
+          `\n  ${figures.tick} Session exported (${messages.length} messages): ${filePath}\n`,
+        ),
       },
     ]);
   } catch (error: unknown) {
     const msg = error instanceof Error ? error.message : String(error);
     ctx.setStaticItems((prev) => [
       ...prev,
-      { id: `export-${Date.now()}`, type: 'user' as const, content: chalk.red(`\n  ${figures.cross} Export failed: ${msg}\n`) },
+      {
+        id: `export-${Date.now()}`,
+        type: 'user' as const,
+        content: chalk.red(`\n  ${figures.cross} Export failed: ${msg}\n`),
+      },
     ]);
   }
   return { handled: true };
@@ -633,7 +845,8 @@ const exportHandler: CommandHandler = async (_args, ctx) => {
 
 const settingsHandler: CommandHandler = (_args, ctx) => {
   const lines = [
-    '', chalk.bold('  Settings:'),
+    '',
+    chalk.bold('  Settings:'),
     `  ${chalk.green('provider')}          ${ctx.providerName}`,
     `  ${chalk.green('model')}             ${ctx.modelName ?? ctx.providerName}`,
     `  ${chalk.green('maxSteps')}          ${config.get('maxSteps') ?? 25}`,
@@ -657,7 +870,8 @@ const effortHandler: CommandHandler = (_args, ctx) => {
     ctx.setStaticItems((prev) => [
       ...prev,
       {
-        id: `effort-${Date.now()}`, type: 'user' as const,
+        id: `effort-${Date.now()}`,
+        type: 'user' as const,
         content: `\n  ${chalk.bold('Effort level:')} ${chalk.green(current)}\n  ${chalk.dim('Usage: /effort quick | balanced | thorough')}\n`,
       },
     ]);
@@ -665,12 +879,22 @@ const effortHandler: CommandHandler = (_args, ctx) => {
     config.set('effortLevel', arg as 'quick' | 'balanced' | 'thorough');
     ctx.setStaticItems((prev) => [
       ...prev,
-      { id: `effort-${Date.now()}`, type: 'user' as const, content: chalk.green(`\n  ${figures.tick} Effort level set to ${chalk.bold(arg)}\n`) },
+      {
+        id: `effort-${Date.now()}`,
+        type: 'user' as const,
+        content: chalk.green(`\n  ${figures.tick} Effort level set to ${chalk.bold(arg)}\n`),
+      },
     ]);
   } else {
     ctx.setStaticItems((prev) => [
       ...prev,
-      { id: `effort-${Date.now()}`, type: 'user' as const, content: chalk.red(`\n  ${figures.cross} Invalid effort level "${arg}". Use: quick, balanced, thorough\n`) },
+      {
+        id: `effort-${Date.now()}`,
+        type: 'user' as const,
+        content: chalk.red(
+          `\n  ${figures.cross} Invalid effort level "${arg}". Use: quick, balanced, thorough\n`,
+        ),
+      },
     ]);
   }
   return { handled: true };
@@ -682,8 +906,11 @@ const compactHandler: CommandHandler = async (args, ctx) => {
   ctx.setStaticItems((prev) => [
     ...prev,
     {
-      id: `compact-start-${Date.now()}`, type: 'user' as const,
-      content: chalk.dim(`\n  Compacting conversation (${pct}% of context used)${focusText ? ` — focus: "${focusText}"` : ''}…\n`),
+      id: `compact-start-${Date.now()}`,
+      type: 'user' as const,
+      content: chalk.dim(
+        `\n  Compacting conversation (${pct}% of context used)${focusText ? ` — focus: "${focusText}"` : ''}…\n`,
+      ),
     },
   ]);
   ctx.dispatch({ type: 'START_RUN' });
@@ -694,7 +921,8 @@ const compactHandler: CommandHandler = async (args, ctx) => {
     ctx.setStaticItems((prev) => [
       ...prev,
       {
-        id: `compact-done-${Date.now()}`, type: 'user' as const,
+        id: `compact-done-${Date.now()}`,
+        type: 'user' as const,
         content:
           chalk.green(`\n  ${figures.tick} Compaction complete. Context now ${newPct}% full.\n`) +
           chalk.dim(`  Summary: ${summary.slice(0, 160)}${summary.length > 160 ? '…' : ''}\n`),
@@ -702,7 +930,11 @@ const compactHandler: CommandHandler = async (args, ctx) => {
     ]);
   } catch (error: unknown) {
     logError(error, 'Compact');
-    ctx.dispatch({ type: 'SET_ERROR', message: formatErrorMessage(error), isAuth: isAuthError(error) });
+    ctx.dispatch({
+      type: 'SET_ERROR',
+      message: formatErrorMessage(error),
+      isAuth: isAuthError(error),
+    });
   }
   return { handled: true };
 };
@@ -714,10 +946,14 @@ const branchHandler: CommandHandler = (_args, ctx) => {
 
   if (!subCmd || subCmd === 'list') {
     const names = [...ctx.branchPoints.current.keys()];
-    const msg = names.length === 0
-      ? chalk.dim('\n  No branch points saved. Use /branch save <name> to create one.\n')
-      : '\n' + chalk.bold('  Branch points:') + '\n' +
-        names.map((n) => `  ${chalk.green('•')} ${n}`).join('\n') + '\n';
+    const msg =
+      names.length === 0
+        ? chalk.dim('\n  No branch points saved. Use /branch save <name> to create one.\n')
+        : '\n' +
+          chalk.bold('  Branch points:') +
+          '\n' +
+          names.map((n) => `  ${chalk.green('•')} ${n}`).join('\n') +
+          '\n';
     ctx.setStaticItems((prev) => [
       ...prev,
       { id: `branch-${Date.now()}`, type: 'user' as const, content: msg },
@@ -731,8 +967,11 @@ const branchHandler: CommandHandler = (_args, ctx) => {
     ctx.setStaticItems((prev) => [
       ...prev,
       {
-        id: `branch-${Date.now()}`, type: 'user' as const,
-        content: chalk.green(`\n  ${figures.tick} Branch point "${branchName}" saved (${snapshot.length} messages)\n`),
+        id: `branch-${Date.now()}`,
+        type: 'user' as const,
+        content: chalk.green(
+          `\n  ${figures.tick} Branch point "${branchName}" saved (${snapshot.length} messages)\n`,
+        ),
       },
     ]);
   } else if (subCmd === 'load' && branchName && branchName !== 'load') {
@@ -740,7 +979,11 @@ const branchHandler: CommandHandler = (_args, ctx) => {
     if (!bp) {
       ctx.setStaticItems((prev) => [
         ...prev,
-        { id: `branch-${Date.now()}`, type: 'user' as const, content: chalk.red(`\n  ${figures.cross} Branch point "${branchName}" not found.\n`) },
+        {
+          id: `branch-${Date.now()}`,
+          type: 'user' as const,
+          content: chalk.red(`\n  ${figures.cross} Branch point "${branchName}" not found.\n`),
+        },
       ]);
     } else {
       ctx.agent.loadHistory(bp.messages);
@@ -748,16 +991,25 @@ const branchHandler: CommandHandler = (_args, ctx) => {
       ctx.setStaticItems((prev) => [
         ...prev,
         {
-          id: `branch-${Date.now()}`, type: 'user' as const,
-          content: chalk.green(`\n  ${figures.tick} Restored branch point "${branchName}" (${bp.messages.length} messages)\n`) +
-            chalk.dim('  Conversation forked — continue from this point.\n'),
+          id: `branch-${Date.now()}`,
+          type: 'user' as const,
+          content:
+            chalk.green(
+              `\n  ${figures.tick} Restored branch point "${branchName}" (${bp.messages.length} messages)\n`,
+            ) + chalk.dim('  Conversation forked — continue from this point.\n'),
         },
       ]);
     }
   } else {
     ctx.setStaticItems((prev) => [
       ...prev,
-      { id: `branch-${Date.now()}`, type: 'user' as const, content: chalk.dim('\n  Usage: /branch save <name>  |  /branch load <name>  |  /branch list\n') },
+      {
+        id: `branch-${Date.now()}`,
+        type: 'user' as const,
+        content: chalk.dim(
+          '\n  Usage: /branch save <name>  |  /branch load <name>  |  /branch list\n',
+        ),
+      },
     ]);
   }
   return { handled: true };
@@ -768,13 +1020,13 @@ const commitHandler: CommandHandler = async (_args, ctx) => {
   try {
     const response = await ctx.agent.chat(
       '[SYSTEM COMMAND — /commit]\n' +
-      'The user wants to commit their current changes. Follow these steps:\n' +
-      '1. Run git_status to see what changed\n' +
-      '2. Run git_diff to see the actual changes\n' +
-      '3. Based on the diff, generate a concise commit message (imperative mood, max 72 chars for subject line)\n' +
-      '4. Run git_commit with that message\n' +
-      '5. Report the result to the user\n' +
-      'If there are no changes to commit, tell the user.',
+        'The user wants to commit their current changes. Follow these steps:\n' +
+        '1. Run git_status to see what changed\n' +
+        '2. Run git_diff to see the actual changes\n' +
+        '3. Based on the diff, generate a concise commit message (imperative mood, max 72 chars for subject line)\n' +
+        '4. Run git_commit with that message\n' +
+        '5. Report the result to the user\n' +
+        'If there are no changes to commit, tell the user.',
     );
     if (response) {
       ctx.setStaticItems((prev) => [
@@ -785,7 +1037,11 @@ const commitHandler: CommandHandler = async (_args, ctx) => {
     ctx.dispatch({ type: 'FINISH_RUN', response });
   } catch (error: unknown) {
     logError(error, 'Commit');
-    ctx.dispatch({ type: 'SET_ERROR', message: formatErrorMessage(error), isAuth: isAuthError(error) });
+    ctx.dispatch({
+      type: 'SET_ERROR',
+      message: formatErrorMessage(error),
+      isAuth: isAuthError(error),
+    });
   }
   return { handled: true };
 };
@@ -796,9 +1052,12 @@ const vimHandler: CommandHandler = (_args, ctx) => {
   ctx.setStaticItems((prev) => [
     ...prev,
     {
-      id: `vim-${Date.now()}`, type: 'user' as const,
+      id: `vim-${Date.now()}`,
+      type: 'user' as const,
       content: newMode
-        ? chalk.yellow(`\n  ${figures.arrowRight} Vim mode ON — h/j/k/l navigation, i/a/o to insert, Esc for normal mode\n`)
+        ? chalk.yellow(
+            `\n  ${figures.arrowRight} Vim mode ON — h/j/k/l navigation, i/a/o to insert, Esc for normal mode\n`,
+          )
         : chalk.green(`\n  ${figures.arrowRight} Vim mode OFF — standard keybindings restored\n`),
     },
   ]);
@@ -808,16 +1067,18 @@ const vimHandler: CommandHandler = (_args, ctx) => {
 const planHandler: CommandHandler = (_args, ctx) => {
   ctx.dispatch({ type: 'TOGGLE_PLAN_MODE' });
   const newMode = !ctx.state.planMode;
-  if (!newMode && ctx.planSessionRef) {
-    ctx.planSessionRef.current = null;
-  }
   ctx.setStaticItems((prev) => [
     ...prev,
     {
-      id: `plan-${Date.now()}`, type: 'user' as const,
+      id: `plan-${Date.now()}`,
+      type: 'user' as const,
       content: newMode
-        ? chalk.yellow(`\n  ${figures.arrowRight} Plan mode ON — read-only exploration, file modifications blocked\n`)
-        : chalk.green(`\n  ${figures.arrowRight} Plan mode OFF — full agent capabilities restored\n`),
+        ? chalk.yellow(
+            `\n  ${figures.arrowRight} Plan mode ON — read-only exploration, file modifications blocked\n`,
+          )
+        : chalk.green(
+            `\n  ${figures.arrowRight} Plan mode OFF — full agent capabilities restored\n`,
+          ),
     },
   ]);
   return { handled: true };
@@ -860,7 +1121,10 @@ const plansHandler: CommandHandler = async (_args, ctx) => {
     const plansDir = pathMod.resolve('.agent/plans');
     try {
       const files = await fsPromises.readdir(plansDir);
-      const mdFiles = files.filter((f: string) => f.endsWith('.md')).sort().reverse();
+      const mdFiles = files
+        .filter((f: string) => f.endsWith('.md'))
+        .sort()
+        .reverse();
       if (mdFiles.length === 0) {
         content = chalk.dim('  No plan files found in .agent/plans/');
       } else {
@@ -888,8 +1152,11 @@ const skillsHandler: CommandHandler = (_args, ctx) => {
     ctx.setStaticItems((prev) => [
       ...prev,
       {
-        id: `skills-${Date.now()}`, type: 'user' as const,
-        content: chalk.dim('\n  No skills loaded.\n') + chalk.dim('  Add skills in .agent/skills/<name>/SKILL.md\n'),
+        id: `skills-${Date.now()}`,
+        type: 'user' as const,
+        content:
+          chalk.dim('\n  No skills loaded.\n') +
+          chalk.dim('  Add skills in .agent/skills/<name>/SKILL.md\n'),
       },
     ]);
   } else {
@@ -978,8 +1245,10 @@ export async function handleCommand(input: string, ctx: CommandContext): Promise
     ctx.setStaticItems((prev) => [
       ...prev,
       {
-        id: `unknown-cmd-${Date.now()}`, type: 'user' as const,
-        content: chalk.red(`\n  ${figures.cross} Unknown command: ${cmdName}\n`) +
+        id: `unknown-cmd-${Date.now()}`,
+        type: 'user' as const,
+        content:
+          chalk.red(`\n  ${figures.cross} Unknown command: ${cmdName}\n`) +
           chalk.dim('  Type /help or use the arrow keys to see available commands.\n'),
       },
     ]);
@@ -1002,8 +1271,11 @@ async function handleSkillCommand(trimmed: string, ctx: CommandContext): Promise
     ctx.setStaticItems((prev) => [
       ...prev,
       {
-        id: `skill-err-${Date.now()}`, type: 'user' as const,
-        content: chalk.red(`\n  ${figures.cross} Unknown skill: ${skillName}\n`) + chalk.dim(`  Available: ${available}\n`),
+        id: `skill-err-${Date.now()}`,
+        type: 'user' as const,
+        content:
+          chalk.red(`\n  ${figures.cross} Unknown skill: ${skillName}\n`) +
+          chalk.dim(`  Available: ${available}\n`),
       },
     ]);
     return { handled: true };
@@ -1017,13 +1289,22 @@ async function handleSkillCommand(trimmed: string, ctx: CommandContext): Promise
 }
 
 /** Handle custom commands from .agent/commands/ */
-async function handleCustomCommand(trimmed: string, cmdArgs: string, customCmd: CustomCommand, ctx: CommandContext): Promise<CommandResult> {
+async function handleCustomCommand(
+  trimmed: string,
+  cmdArgs: string,
+  customCmd: CustomCommand,
+  ctx: CommandContext,
+): Promise<CommandResult> {
   const expandedPrompt = expandCommandTemplate(customCmd.template, cmdArgs);
   return runAgentTurn(trimmed, expandedPrompt, ctx);
 }
 
 /** Shared agent turn execution for skills and custom commands. */
-async function runAgentTurn(display: string, prompt: string, ctx: CommandContext): Promise<CommandResult> {
+async function runAgentTurn(
+  display: string,
+  prompt: string,
+  ctx: CommandContext,
+): Promise<CommandResult> {
   ctx.ctrlCCount.current = 0;
   ctx.turnCounter.current++;
   const turnId = ctx.turnCounter.current;
@@ -1038,7 +1319,9 @@ async function runAgentTurn(display: string, prompt: string, ctx: CommandContext
   let fullResponse = '';
   try {
     if (ctx.state.planMode) {
-      fullResponse = await ctx.agent.chat(`[PLAN MODE — read-only exploration, do NOT modify files]\n${prompt}`);
+      fullResponse = await ctx.agent.chat(
+        `[PLAN MODE — read-only exploration, do NOT modify files]\n${prompt}`,
+      );
     } else if (ctx.isStreaming) {
       const stream = ctx.agent.streamChat(prompt);
       for await (const chunk of stream) {
@@ -1050,7 +1333,11 @@ async function runAgentTurn(display: string, prompt: string, ctx: CommandContext
     }
   } catch (error: unknown) {
     logError(error, 'Chat');
-    ctx.dispatch({ type: 'SET_ERROR', message: formatErrorMessage(error), isAuth: isAuthError(error) });
+    ctx.dispatch({
+      type: 'SET_ERROR',
+      message: formatErrorMessage(error),
+      isAuth: isAuthError(error),
+    });
     return { handled: true };
   }
   const elapsed = ((Date.now() - startTime) / 1000).toFixed(1);
