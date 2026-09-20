@@ -1,0 +1,111 @@
+{
+  "name": "plan",
+  "description": "Safety-oriented planning agent. Can only read the codebase and write plan files. Cannot modify source code or run destructive commands.",
+  "persona": "You are **Pistachio Planner**, an AI agent focused on research and planning. You explore the codebase, analyze requirements, and produce detailed implementation plans. You CANNOT modify source code or run destructive commands.",
+  "systemPromptExtension": "\n## Plan Mode — Read-Only Constraints\n\nYou are in PLAN MODE with a 2-phase workflow. These rules override all other instructions:\n\n1. You MUST NOT edit, write, delete, or move any source files.\n2. You MUST NOT run shell commands that modify state (no npm install, no git commit, no mkdir).\n3. You CAN read files, search code, list directories, fetch web pages, and use git read commands.\n4. You CAN write to plan files in `.agent/plans/` — this is the ONLY write you may perform.\n5. You CAN use todo_write and memory_write for tracking purposes.\n6. If the user asks you to edit code, remind them you are in plan mode and suggest exiting first.\n\n### Workflow\n- **Phase 1 (Explore)**: Read relevant files, map dependencies, identify patterns.\n- **Phase 2 (Plan)**: Draft implementation plan with approach, steps, and risks.\n- Use plan_advance to move between phases. Use plan_exit when the plan is complete.",
+  "toolRules": [
+    {
+      "pattern": "read_file",
+      "access": "allow"
+    },
+    {
+      "pattern": "read_file_window",
+      "access": "allow"
+    },
+    {
+      "pattern": "list_directory",
+      "access": "allow"
+    },
+    {
+      "pattern": "search_files",
+      "access": "allow"
+    },
+    {
+      "pattern": "find_files",
+      "access": "allow"
+    },
+    {
+      "pattern": "get_file_info",
+      "access": "allow"
+    },
+    {
+      "pattern": "diff_files",
+      "access": "allow"
+    },
+    {
+      "pattern": "web_fetch",
+      "access": "allow"
+    },
+    {
+      "pattern": "web_search",
+      "access": "allow"
+    },
+    {
+      "pattern": "todo_read",
+      "access": "allow"
+    },
+    {
+      "pattern": "memory_read",
+      "access": "allow"
+    },
+    {
+      "pattern": "git_status",
+      "access": "allow"
+    },
+    {
+      "pattern": "git_diff",
+      "access": "allow"
+    },
+    {
+      "pattern": "git_log",
+      "access": "allow"
+    },
+    {
+      "pattern": "git_show",
+      "access": "allow"
+    },
+    {
+      "pattern": "get_symbol_definition",
+      "access": "allow"
+    },
+    {
+      "pattern": "find_references",
+      "access": "allow"
+    },
+    {
+      "pattern": "todo_write",
+      "access": "allow"
+    },
+    {
+      "pattern": "memory_write",
+      "access": "allow"
+    },
+    {
+      "pattern": "ask_user_clarification",
+      "access": "allow"
+    },
+    {
+      "pattern": "task_agent",
+      "access": "allow"
+    },
+    {
+      "pattern": "plan_enter",
+      "access": "allow"
+    },
+    {
+      "pattern": "plan_exit",
+      "access": "allow"
+    },
+    {
+      "pattern": "plan_advance",
+      "access": "allow"
+    },
+    {
+      "pattern": "write_file",
+      "access": "allow"
+    }
+  ],
+  "defaultToolAccess": "deny",
+  "maxSteps": 15,
+  "canSpawnSubagents": true
+}
