@@ -30,65 +30,6 @@ export class ContextManager {
   /** I6: Modular rules loaded from .agent/rules/*.md */
   private modularRules: ModularRule[] = [];
 
-  /**
-   * S7/P3.15: Load a shallow repo map (depth 1) initially.
-   * Only lists root directories with file counts, not full content.
-   * Use expandRepoMap() for on-demand deep loading of specific paths.
-   */
-  async loadShallowRepoMap(workspaceRoot: string): Promise<string> {
-    const ig = ignore();
-    ig.add(['node_modules', '.git', '.agent', 'dist', '.DS_Store']);
-
-    try {
-      const gitignoreContent = await fs.readFile(path.join(workspaceRoot, '.gitignore'), 'utf-8');
-      ig.add(gitignoreContent);
-    } catch {
-      // No .gitignore
-    }
-
-    const entries = await fs.readdir(workspaceRoot, { withFileTypes: true });
-    const lines: string[] = [];
-
-    for (const entry of entries) {
-      if (ig.ignores(entry.name) || ig.ignores(entry.name + '/')) continue;
-
-      if (entry.isDirectory()) {
-        try {
-          const subEntries = await fs.readdir(path.join(workspaceRoot, entry.name));
-          const fileCount = subEntries.length;
-          lines.push(`📁 ${entry.name}/ (${fileCount} items)`);
-        } catch {
-          lines.push(`📁 ${entry.name}/`);
-        }
-      } else {
-        lines.push(`📄 ${entry.name}`);
-      }
-    }
-
-    return lines.join('\n');
-  }
-
-  /**
-   * S7/P3.15: Deep-load repo map for a specific subdirectory.
-   * Returns the indexer output for files under the given path.
-   */
-  async expandRepoMap(subPath: string): Promise<string> {
-    if (!this.workspaceRoot) return '';
-    const fullPath = path.join(this.workspaceRoot, subPath);
-
-    try {
-      const stats = await fs.stat(fullPath);
-      if (!stats.isDirectory()) return '';
-    } catch {
-      return '';
-    }
-
-    // Get files under this path
-    const subFiles = this.workspaceFiles.filter((f) => f.startsWith(subPath));
-    if (subFiles.length === 0) return '';
-
-    return '';
-  }
 
   async loadContext(workspaceRoot: string): Promise<void> {
     this.workspaceRoot = workspaceRoot;
@@ -265,49 +206,21 @@ export class ContextManager {
   }
 
   private async getFileTreeAndList(dir: string): Promise<{ tree: string; files: string[] }> {
-    const ig = ignore();
-    ig.add(['node_modules', '.git', '.agent', 'dist', '.DS_Store']);
-
     try {
-      const gitignoreContent = await fs.readFile(path.join(dir, '.gitignore'), 'utf-8');
-      ig.add(gitignoreContent);
+      // 1. Try git ls-files (fastest, honors .gitignore)
+      const { stdout } = await execAsync('git ls-files', { cwd: dir });
+      const files = stdout.split('\n').filter(Boolean);
+      return { tree: files.slice(0, 100).join('\n') + (files.length > 100 ? '\n... (truncated)' : ''), files };
     } catch {
-      // No .gitignore, that's fine
-    }
-
-    const allFiles: string[] = [];
-
-    const buildTree = async (currentDir: string, prefix = ''): Promise<string> => {
-      let result = '';
-      const files = await fs.readdir(currentDir, { withFileTypes: true });
-      const relativePath = path.relative(dir, currentDir);
-
-      const filteredFiles = files.filter((f) => {
-        const filePath = path.join(relativePath, f.name);
-        return !ig.ignores(filePath) && !ig.ignores(filePath + '/');
-      });
-
-      for (let i = 0; i < filteredFiles.length; i++) {
-        const file = filteredFiles[i];
-        const isLast = i === filteredFiles.length - 1;
-        const connector = isLast ? '└── ' : '├── ';
-        const relPath = path.join(relativePath, file.name);
-
-        result += `${prefix}${connector}${file.name}${file.isDirectory() ? '/' : ''}\n`;
-
-        if (file.isDirectory()) {
-          const newPrefix = prefix + (isLast ? '    ' : '│   ');
-          result += await buildTree(path.join(currentDir, file.name), newPrefix);
-        } else {
-          allFiles.push(relPath);
-        }
+      // 2. Fallback to basic find for non-git repos
+      try {
+        const { stdout } = await execAsync('find . -type f -not -path "*/.git/*" -not -path "*/node_modules/*" -not -path "*/dist/*"', { cwd: dir });
+        const files = stdout.split('\n').filter(Boolean).map(f => f.replace(/^\.\//, ''));
+        return { tree: files.slice(0, 100).join('\n') + (files.length > 100 ? '\n... (truncated)' : ''), files };
+      } catch {
+        return { tree: '', files: [] };
       }
-      return result;
-    };
-
-    const tree = await buildTree(dir);
-    const cappedTree = tree.length > 10000 ? tree.slice(0, 10000) + '\n... (truncated)' : tree;
-    return { tree: cappedTree, files: allFiles };
+    }
   }
 
   private async loadGitContext(workspaceRoot: string): Promise<string | undefined> {
