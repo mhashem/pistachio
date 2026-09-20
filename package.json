@@ -8,7 +8,7 @@
     "pistachio": "dist/cli.js"
   },
   "scripts": {
-    "build": "tsc && cp -r src/core/profiles dist/core/profiles && chmod +x dist/cli.js",
+    "build": "tsc && cp -r src/core/profiles dist/core/profiles && cp -r src/core/templates dist/core/templates && chmod +x dist/cli.js",
     "start": "NODE_EXTRA_CA_CERTS=./ca-cert.pem node dist/cli.js chat",
     "test": "vitest run src",
     "smoke": "node smoke-test.mjs",
