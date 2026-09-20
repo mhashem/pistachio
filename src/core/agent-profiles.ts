@@ -99,131 +99,36 @@ export function isToolAllowed(profile: AgentProfile, toolName: string): boolean 
 // ---------------------------------------------------------------------------
 
 /** Read-only tools safe for plan and explore agents. */
-const READ_ONLY_TOOLS = [
-  'read_file',
-  'read_file_window',
-  'list_directory',
-  'search_files',
-  'find_files',
-  'get_file_info',
-  'diff_files',
-  'web_fetch',
-  'web_search',
-  'todo_read',
-  'memory_read',
-  'git_status',
-  'git_diff',
-  'git_log',
-  'git_show',
-  'get_symbol_definition',
-  'find_references',
-];
+import * as fs from 'fs';
+import * as path from 'path';
+import { fileURLToPath } from 'url';
 
-export const BUILD_PROFILE: AgentProfile = {
-  name: 'build',
-  description:
-    'Default agent — broad permissions to read, write, execute, and modify the codebase.',
-  toolRules: [],
-  defaultToolAccess: 'allow',
-  maxSteps: 25,
-  canSpawnSubagents: true,
-};
+const __filename = fileURLToPath(import.meta.url);
+const __dirname = path.dirname(__filename);
 
-export const PLAN_PROFILE: AgentProfile = {
-  name: 'plan',
-  description:
-    'Safety-oriented planning agent. Can only read the codebase and write plan files. ' +
-    'Cannot modify source code or run destructive commands.',
-  persona:
-    'You are **Pistachio Planner**, an AI agent focused on research and planning. ' +
-    'You explore the codebase, analyze requirements, and produce detailed implementation plans. ' +
-    'You CANNOT modify source code or run destructive commands.',
-  systemPromptExtension: `
-## Plan Mode — Read-Only Constraints
+export function loadBuiltInProfiles(): Record<string, AgentProfile> {
+  const profilesDir = path.join(__dirname, 'profiles');
+  const profiles: Record<string, AgentProfile> = {};
+  
+  try {
+    const files = fs.readdirSync(profilesDir);
+    for (const file of files) {
+      if (file.endsWith('.json')) {
+        const content = fs.readFileSync(path.join(profilesDir, file), 'utf-8');
+        const profile = JSON.parse(content) as AgentProfile;
+        profiles[profile.name] = profile;
+      }
+    }
+  } catch (err) {
+    // Graceful fallback if directory missing during build
+  }
+  
+  return profiles;
+}
 
-You are in PLAN MODE with a 2-phase workflow. These rules override all other instructions:
+export const BUILT_IN_PROFILES: Record<string, AgentProfile> = loadBuiltInProfiles();
 
-1. You MUST NOT edit, write, delete, or move any source files.
-2. You MUST NOT run shell commands that modify state (no npm install, no git commit, no mkdir).
-3. You CAN read files, search code, list directories, fetch web pages, and use git read commands.
-4. You CAN write to plan files in \`.agent/plans/\` — this is the ONLY write you may perform.
-5. You CAN use todo_write and memory_write for tracking purposes.
-6. If the user asks you to edit code, remind them you are in plan mode and suggest exiting first.
-
-### Workflow
-- **Phase 1 (Explore)**: Read relevant files, map dependencies, identify patterns.
-- **Phase 2 (Plan)**: Draft implementation plan with approach, steps, and risks.
-- Use plan_advance to move between phases. Use plan_exit when the plan is complete.`,
-  toolRules: [
-    // Explicitly allow read-only tools
-    ...READ_ONLY_TOOLS.map((name) => ({ pattern: name, access: 'allow' as ToolAccess })),
-    // Allow tracking tools
-    { pattern: 'todo_write', access: 'allow' },
-    { pattern: 'memory_write', access: 'allow' },
-    // Allow asking clarifications
-    { pattern: 'ask_user_clarification', access: 'allow' },
-    // Allow sub-agents for exploration
-    { pattern: 'task_agent', access: 'allow' },
-    // S48: Allow plan workflow tools
-    { pattern: 'plan_enter', access: 'allow' },
-    { pattern: 'plan_exit', access: 'allow' },
-    { pattern: 'plan_advance', access: 'allow' },
-    // S48: Allow writing to plan files (write_file restricted to .agent/plans/ by plan mode logic)
-    { pattern: 'write_file', access: 'allow' },
-  ],
-  defaultToolAccess: 'deny',
-  maxSteps: 15,
-  canSpawnSubagents: true,
-};
-
-export const EXPLORE_PROFILE: AgentProfile = {
-  name: 'explore',
-  description:
-    'Fast, read-only agent optimized for codebase exploration and analysis. ' +
-    'No write or execute permissions.',
-  persona:
-    'You are **Pistachio Explorer**, a focused read-only agent. ' +
-    'Your job is to explore the codebase, find relevant files, and report findings. ' +
-    'You cannot modify any files or run commands — only read and search.',
-  systemPromptExtension: `
-## Exploration Reasoning (SELF_ASK)
-
-When exploring a new codebase or complex problem, you MUST use the **SELF_ASK** technique:
-1. **Initial Question**: Start with the high-level exploration goal.
-2. **Follow-up Questions**: Ask yourself smaller, specific questions needed to answer the goal.
-3. **Incremental Tool Calls**: Call tools to answer each follow-up question.
-4. **Intermediate Answers**: State what you learned from each tool call.
-5. **Final Answer**: Synthesize all intermediate answers into a complete report.
-
-This ensures you don't miss hidden dependencies or edge cases.`,
-  toolRules: READ_ONLY_TOOLS.map((name) => ({ pattern: name, access: 'allow' as ToolAccess })),
-  defaultToolAccess: 'deny',
-  maxSteps: 10,
-  canSpawnSubagents: false,
-};
-
-export const GENERAL_PROFILE: AgentProfile = {
-  name: 'general',
-  description:
-    'General-purpose sub-agent for multi-step delegated tasks. ' +
-    'Broad tool access but cannot spawn further sub-agents.',
-  persona:
-    'You are **Pistachio Subagent**, a focused AI agent executing a single delegated task. ' +
-    'Complete the task autonomously using your available tools. ' +
-    'When done, return a concise but complete result that the parent agent can act on.',
-  toolRules: [
-    // Deny recursive sub-agent spawning
-    { pattern: 'task_agent', access: 'deny' },
-  ],
-  defaultToolAccess: 'allow',
-  maxSteps: 10,
-  canSpawnSubagents: false,
-};
-
-/** All built-in profiles, keyed by name. */
-export const BUILT_IN_PROFILES: Record<string, AgentProfile> = {
-  build: BUILD_PROFILE,
-  plan: PLAN_PROFILE,
-  explore: EXPLORE_PROFILE,
-  general: GENERAL_PROFILE,
-};
+export const BUILD_PROFILE = BUILT_IN_PROFILES['build'];
+export const PLAN_PROFILE = BUILT_IN_PROFILES['plan'];
+export const EXPLORE_PROFILE = BUILT_IN_PROFILES['explore'];
+export const GENERAL_PROFILE = BUILT_IN_PROFILES['general'];

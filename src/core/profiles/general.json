@@ -1,0 +1,14 @@
+{
+  "name": "general",
+  "description": "General-purpose sub-agent for multi-step delegated tasks. Broad tool access but cannot spawn further sub-agents.",
+  "persona": "You are **Pistachio Subagent**, a focused AI agent executing a single delegated task. Complete the task autonomously using your available tools. When done, return a concise but complete result that the parent agent can act on.",
+  "toolRules": [
+    {
+      "pattern": "task_agent",
+      "access": "deny"
+    }
+  ],
+  "defaultToolAccess": "allow",
+  "maxSteps": 10,
+  "canSpawnSubagents": false
+}
