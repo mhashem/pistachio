@@ -8,7 +8,6 @@ import { LLMStream, type StepLimitSummary } from './llm-stream.js';
 import { Message } from '../types/provider.js';
 import type { LLMHooks } from '../hooks/llm-hooks.js';
 import { ContextOverflowError } from './errors.js';
-import { DoomLoopDetector } from './doom-loop-detector.js';
 import type { HookRunner } from '../hooks/hook-runner.js';
 import { session } from './session.js';
 import type { AgentProfile } from './agent-profiles.js';
@@ -110,8 +109,6 @@ export class AgentCoreV2 {
   private compactionModel: LanguageModel;
   /** Rolling-window conversation management for incremental compaction. */
   private window: ConversationWindow = new ConversationWindow();
-  /** Cross-turn doom loop detector with escalating interventions. */
-  private doomLoopDetector: DoomLoopDetector = new DoomLoopDetector();
   /** Optional hook runner for lifecycle events. */
   private hookRunner?: HookRunner;
   /** C3: Stored for post-compaction system prompt rebuild. */
@@ -214,20 +211,6 @@ export class AgentCoreV2 {
       this.microcompact();
     }
 
-    // Doom loop: inject escalation context if needed (including fuzzy detection)
-    const doomContext = this.doomLoopDetector.getContextInjection();
-    if (doomContext) {
-      this.messages.push({ role: 'user', content: doomContext });
-      logger.info(
-        `[Turn ${turn}] Doom loop escalation (level ${this.doomLoopDetector.getLevel()}, fuzzyScore: ${this.doomLoopDetector.getFuzzyScore().toFixed(1)})`,
-      );
-      this.onFeedback?.({
-        type: 'doom-loop-escalation',
-        level: this.doomLoopDetector.getLevel(),
-        fuzzyScore: this.doomLoopDetector.getFuzzyScore(),
-        timestamp: Date.now(),
-      });
-    }
 
     const pruned = this.pruneForAISDK();
 
@@ -299,12 +282,6 @@ export class AgentCoreV2 {
     }
 
     this.lastTurnInterrupted = result.interrupted;
-    this.doomLoopDetector.recordTurn(result.interrupted);
-
-    // C1: Hard UI pause when doom loop reaches L3
-    if (this.doomLoopDetector.getLevel() === 3) {
-      this.onDoomLoopPause?.();
-    }
 
     // Persist all response messages (assistant + tool results from all steps)
     this.messages.push(...result.responseMessages);
@@ -312,18 +289,7 @@ export class AgentCoreV2 {
     // S45: Persist response messages to SQLite
     this.persistResponseMessages(result.responseMessages);
 
-    // T2-4: Record tool calls for fuzzy loop detection
-    this.recordToolCallsFromResponse(result.responseMessages);
 
-    // G2: Record tool types for exploration spiral detection
-    this.recordToolTypesFromResponse(result.responseMessages);
-
-    // G2: Inject exploration spiral reminder if triggered
-    const explorationReminder = this.doomLoopDetector.getExplorationReminder();
-    if (explorationReminder) {
-      this.messages.push({ role: 'user', content: explorationReminder });
-      logger.info(`[Turn ${turn}] Exploration spiral reminder injected`);
-    }
 
     // T2-2: Microcompaction — prune old tool outputs when context > 50%
     const postTurnUsage = this.getTokenUsagePct();
@@ -346,13 +312,8 @@ export class AgentCoreV2 {
         const pending = this.todoStore.list().filter((i) => !i.done);
         if (pending.length > 0 && this.looksLikeCompletion(result.text)) {
           const summary = pending.map((i) => `[${i.id}] ${i.text}`).join(', ');
-          const nudge = this.doomLoopDetector.getTodoCompletionReminder(pending.length, summary);
-          if (nudge) {
-            this.messages.push({ role: 'user', content: nudge });
-            logger.info(
-              `[Turn ${turn}] G14: Todo completion reminder injected (${pending.length} pending)`,
-            );
-          }
+          const nudge = `[SYSTEM REMINDER] You have ${pending.length} incomplete todo item(s): ${summary}. Finish all outstanding work before reporting done.`;
+          this.messages.push({ role: 'user', content: nudge });
         }
       }
 
@@ -414,20 +375,6 @@ export class AgentCoreV2 {
       this.microcompact();
     }
 
-    // Doom loop: inject escalation context if needed
-    const streamDoomContext = this.doomLoopDetector.getContextInjection();
-    if (streamDoomContext) {
-      this.messages.push({ role: 'user', content: streamDoomContext });
-      logger.info(
-        `[Turn ${turn}] Doom loop escalation (level ${this.doomLoopDetector.getLevel()})`,
-      );
-      this.onFeedback?.({
-        type: 'doom-loop-escalation',
-        level: this.doomLoopDetector.getLevel(),
-        fuzzyScore: this.doomLoopDetector.getFuzzyScore(),
-        timestamp: Date.now(),
-      });
-    }
 
     const pruned = this.pruneForAISDK();
     logger.debug(
@@ -496,15 +443,6 @@ export class AgentCoreV2 {
       // S45: Persist response messages to SQLite
       this.persistResponseMessages(streamMeta.responseMessages);
       this.lastTurnInterrupted = streamMeta.interrupted;
-      this.doomLoopDetector.recordTurn(streamMeta.interrupted);
-
-      // T2-4: Record tool calls for fuzzy loop detection
-      this.recordToolCallsFromResponse(streamMeta.responseMessages);
-
-      // C1: Hard UI pause when doom loop reaches L3
-      if (this.doomLoopDetector.getLevel() === 3) {
-        this.onDoomLoopPause?.();
-      }
 
       // T2-2: Microcompaction — prune old tool outputs when context > 50%
       const postStreamUsage = this.getTokenUsagePct();
@@ -940,40 +878,4 @@ export class AgentCoreV2 {
   /**
    * Extract tool types from response messages and feed to doom loop detector.
    */
-  private recordToolTypesFromResponse(responseMessages: ModelMessage[]): void {
-    for (const msg of responseMessages) {
-      if (msg.role !== 'assistant' || !Array.isArray(msg.content)) continue;
-      for (const part of msg.content as any[]) {
-        if (part.type === 'tool-call') {
-          this.doomLoopDetector.recordToolType(part.toolName);
-        }
-      }
-    }
-  }
-
-  // ─── T2-4: Fuzzy Loop Detection ───────────────────────────────────────
-
-  /**
-   * Extract tool calls from response messages and feed to doom loop detector.
-   */
-  private recordToolCallsFromResponse(responseMessages: ModelMessage[]): void {
-    for (const msg of responseMessages) {
-      if (msg.role !== 'assistant' || !Array.isArray(msg.content)) continue;
-      for (const part of msg.content as any[]) {
-        if (part.type === 'tool-call') {
-          const args = part.args ?? part.input ?? {};
-          this.doomLoopDetector.recordToolCall(part.toolName, typeof args === 'object' ? args : {});
-        }
-      }
-    }
-
-    // If fuzzy loop detected, escalate to L2 immediately
-    if (this.doomLoopDetector.isFuzzyLoopDetected()) {
-      logger.warn('Fuzzy loop detected — escalating doom loop to L2');
-      // Force consecutive count to trigger L2 strategy change
-      while (this.doomLoopDetector.getLevel() < 2) {
-        this.doomLoopDetector.recordTurn(true);
-      }
-    }
-  }
 }

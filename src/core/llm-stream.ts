@@ -29,14 +29,12 @@ import {
 import { logger } from './logger.js';
 import { ProviderTransform } from '../providers/transform.js';
 import type { LLMHooks } from '../hooks/llm-hooks.js';
-import { ConfigPipeline } from './config-pipeline.js';
 import { session } from './session.js';
 import { createModel, formatGeminiError, parseGeminiError } from '../providers/ai-sdk/index.js';
 import { getModelCapabilities } from './model-registry.js';
 import { ContextOverflowError, categorizeError } from './errors.js';
 import { TokenManager } from './token-manager.js';
 
-import { CircuitBreaker } from './circuit-breaker.js';
 import { config } from './config.js';
 
 // ── Types ─────────────────────────────────────────────────────────────────────
@@ -136,37 +134,6 @@ export interface StreamInput extends CallInput {
 
 const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
 
-// T3-8: Per-provider circuit breaker map (replaces singleton)
-const circuitBreakers = new Map<string, CircuitBreaker>();
-const cbConfig = (config as any).get?.('circuitBreaker') ?? undefined;
-
-/** Get or create a circuit breaker for a specific provider. */
-function getOrCreateBreaker(providerId: string): CircuitBreaker {
-  let cb = circuitBreakers.get(providerId);
-  if (!cb) {
-    cb = new CircuitBreaker(cbConfig);
-    circuitBreakers.set(providerId, cb);
-  }
-  return cb;
-}
-
-/** Get a circuit breaker instance. If no providerId, returns first or creates default. */
-export function getCircuitBreaker(providerId?: string): CircuitBreaker {
-  if (providerId) return getOrCreateBreaker(providerId);
-  // Backward compat: return first breaker or create a default
-  const first = circuitBreakers.values().next();
-  if (!first.done) return first.value;
-  return getOrCreateBreaker('default');
-}
-
-/** Reset circuit breaker state. If no providerId, resets all. */
-export function resetCircuitBreaker(providerId?: string): void {
-  if (providerId) {
-    circuitBreakers.get(providerId)?.reset();
-  } else {
-    for (const cb of circuitBreakers.values()) cb.reset();
-  }
-}
 
 // ── Auto-fallback helpers ─────────────────────────────────────────────────────
 
@@ -272,25 +239,14 @@ export async function withRetry<T>(
   providerId?: string,
   maxRetries = 3,
 ): Promise<T> {
-  const breaker = getOrCreateBreaker(providerId ?? 'default');
   let lastError: any;
   for (let attempt = 0; attempt < maxRetries; attempt++) {
     try {
-      // Circuit breaker gate — throws CircuitOpenError if open
-      breaker.canProceed();
-
-      const result = await fn();
-      breaker.recordSuccess();
-      return result;
+      return await fn();
     } catch (error: any) {
       const classified = categorizeError(error, providerId);
 
       if (!classified.retryable) {
-        // Record failure for circuit breaker (unless it's the circuit itself)
-        if (classified.category !== 'circuit-open') {
-          breaker.recordFailure();
-        }
-        // Log details for non-retryable errors
         logger.error(
           `LLM call failed (${classified.category}): ${classified.message}${classified.suggestion ? ` — ${classified.suggestion}` : ''}`,
         );
@@ -303,10 +259,7 @@ export async function withRetry<T>(
         throw error;
       }
 
-      // Record retryable failure for circuit breaker
-      breaker.recordFailure();
       lastError = error;
-      // Rate limits get longer backoff
       const baseDelay = classified.category === 'rate-limit' ? 2000 : 1000;
       const jitter = Math.random() * baseDelay * 0.5;
       const delay = Math.min(baseDelay * 2 ** attempt + jitter, 30_000);
@@ -644,28 +597,9 @@ async function prepareCall(input: CallInput | ObjectInput) {
     system = await input.hooks.runSystem(input.system, hookCtx);
   }
 
-  // Sprint 24: Resolve layered config options
-  const llmOptions = ConfigPipeline.resolve({
-    base: ProviderTransform.options(providerId),
-    model: ConfigPipeline.getModelOverrides(modelId),
-  });
-
-  // Resolve provider-specific options (Gemini safety, thinking, etc.)
-  // Uses `any` to satisfy the AI SDK's JSONObject constraint — the actual
-  // values are valid JSON structures from the config store.
+  // Simplified config merging
+  const llmOptions = { ...ProviderTransform.options(providerId) };
   let providerOptions: any;
-  if (providerId === 'gemini') {
-    const geminiOpts = ConfigPipeline.getGeminiProviderOptions();
-    if (geminiOpts) {
-      // Use 'vertex' key for @ai-sdk/google-vertex provider
-      providerOptions = { vertex: geminiOpts };
-    }
-  } else if (providerId === 'anthropic') {
-    const anthropicOpts = ConfigPipeline.getAnthropicProviderOptions();
-    if (anthropicOpts) {
-      providerOptions = { anthropic: anthropicOpts };
-    }
-  }
 
   // Pre-call overflow guard: estimate payload size vs model context window
   const caps = getModelCapabilities(modelId, providerId);

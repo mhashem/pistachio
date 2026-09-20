@@ -20,7 +20,6 @@ import {
   makeRepairFn,
   withRetry,
   LLMStream,
-  resetCircuitBreaker,
 } from '../llm-stream.js';
 
 vi.mock('../logger.js', () => ({
@@ -32,10 +31,6 @@ vi.mock('../logger.js', () => ({
   },
 }));
 
-// Reset circuit breaker between tests to prevent cross-test state leaks
-beforeEach(() => {
-  resetCircuitBreaker();
-});
 
 // ── Shared base input ─────────────────────────────────────────────────────────
 
