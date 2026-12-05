@@ -75,7 +75,7 @@ export const StatusBar: React.FC<StatusBarProps> = ({
     undefined;
 
   const hints =
-    phase === 'running' ? 'esc interrupt · T thinking · P pause · S skip' :
+    phase === 'running' ? 'esc interrupt · T thinking · ctrl+p pause' :
     phase === 'hitl'    ? '↑↓ navigate · 1/2/3 select · Esc cancel' :
                           'ctrl+c quit · /help commands';
 

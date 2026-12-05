@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from 'vitest';
 import type { LanguageModel } from 'ai';
 import { jsonSchema, tool } from 'ai';
 import { MockLanguageModelV3, simulateReadableStream } from 'ai/test';
-import { LLMStream } from '../llm-stream.js';
+import { LLMStream, makeStepHandler } from '../llm-stream.js';
 
 vi.mock('../logger.js', () => ({
   logger: {
@@ -30,7 +30,9 @@ function makeTextModel(responses: string[]): LanguageModel {
       return {
         stream: simulateReadableStream({
           chunks: [
-            { type: 'text-delta' as const, delta: text },
+            { type: 'text-start' as const, id: 't' },
+            { type: 'text-delta' as const, id: 't', delta: text },
+            { type: 'text-end' as const, id: 't' },
             {
               type: 'finish' as const,
               finishReason: { unified: 'stop' as const, raw: undefined },
@@ -81,7 +83,9 @@ function makeToolCallingModel(
       return {
         stream: simulateReadableStream({
           chunks: [
-            { type: 'text-delta' as const, delta: finalText },
+            { type: 'text-start' as const, id: 't' },
+            { type: 'text-delta' as const, id: 't', delta: finalText },
+            { type: 'text-end' as const, id: 't' },
             {
               type: 'finish' as const,
               finishReason: { unified: 'stop' as const, raw: undefined },
@@ -101,7 +105,6 @@ const baseInput = {
   system: 'You are a test agent.',
   messages: [{ role: 'user' as const, content: 'Hello' }],
   tools: {} as any,
-  maxSteps: 5,
   turn: 1,
 };
 
@@ -127,7 +130,8 @@ describe('LLMStream.generate', () => {
     expect(result.finishReason).toBe('stop');
   });
 
-  it('increments stepCount for each step taken', async () => {
+  it('runs exactly one step: the model request and the tools it calls', async () => {
+    // The agent loop (AgentCoreV2.runTurn) decides whether to take another step.
     const executeFn = vi.fn().mockResolvedValue('tool result');
     const model = makeToolCallingModel('test_tool', { arg: 'val' }, 'Final answer');
     const tools = {
@@ -142,9 +146,17 @@ describe('LLMStream.generate', () => {
       }),
     };
     const result = await LLMStream.generate({ ...baseInput, model, tools });
-    expect(result.stepCount).toBeGreaterThan(0);
-    expect(executeFn).toHaveBeenCalled();
-    expect(result.text).toBe('Final answer');
+    expect(result.stepCount).toBe(1);
+    expect(result.finishReason).toBe('tool-calls');
+    expect(executeFn).toHaveBeenCalledTimes(1);
+    expect(result.responseMessages.map((m) => m.role)).toEqual(['assistant', 'tool']);
+  });
+
+  it('counts steps across calls that share a stepHandler', async () => {
+    const steps = makeStepHandler(1, undefined, undefined, 10);
+    await LLMStream.generate({ ...baseInput, model: makeTextModel(['a']), stepHandler: steps });
+    await LLMStream.generate({ ...baseInput, model: makeTextModel(['b']), stepHandler: steps });
+    expect(steps.getStepCount()).toBe(2);
   });
 
   it('does not fire onReasoning when model returns no reasoning', async () => {
@@ -156,7 +168,7 @@ describe('LLMStream.generate', () => {
     expect(onReasoning).not.toHaveBeenCalled();
   });
 
-  it('fires onMaxStepsReached with StepLimitSummary when finishReason is "length"', async () => {
+  it('reports finishReason "length" when the output was cut off', async () => {
     const model = new MockLanguageModelV3({
       doGenerate: async () =>
         ({
@@ -167,17 +179,9 @@ describe('LLMStream.generate', () => {
         }) as any,
     }) as LanguageModel;
 
-    const onMaxStepsReached = vi.fn();
-    await LLMStream.generate({ ...baseInput, model, onMaxStepsReached });
-    expect(onMaxStepsReached).toHaveBeenCalledOnce();
-
-    const summary = onMaxStepsReached.mock.calls[0][0];
-    expect(summary).toHaveProperty('stepCount');
-    expect(summary).toHaveProperty('maxSteps', baseInput.maxSteps);
-    expect(summary).toHaveProperty('loopDetected', false);
-    expect(summary).toHaveProperty('finishReason', 'length');
-    expect(summary).toHaveProperty('stepLog');
-    expect(Array.isArray(summary.stepLog)).toBe(true);
+    const result = await LLMStream.generate({ ...baseInput, model });
+    expect(result.finishReason).toBe('length');
+    expect(result.text).toBe('partial');
   });
 
   it('loopDetected is false on normal completion', async () => {
@@ -234,14 +238,16 @@ describe('LLMStream.stream', () => {
     expect(capturedMeta).toHaveProperty('stepCount');
   });
 
-  it('fires onMaxStepsReached with StepLimitSummary when finishReason is "length"', async () => {
+  it('reports finishReason "length" when the output was cut off', async () => {
     const model = new MockLanguageModelV3({
       doStream: async () =>
         ({
           stream: simulateReadableStream({
             chunks: [
               // Must include at least one text-delta or AI SDK throws AI_NoOutputGeneratedError
-              { type: 'text-delta' as const, delta: '' },
+              { type: 'text-start' as const, id: 't' },
+              { type: 'text-delta' as const, id: 't', delta: '' },
+              { type: 'text-end' as const, id: 't' },
               {
                 type: 'finish' as const,
                 finishReason: { unified: 'length' as const, raw: undefined },
@@ -254,19 +260,15 @@ describe('LLMStream.stream', () => {
         }) as any,
     }) as LanguageModel;
 
-    const onMaxStepsReached = vi.fn();
-    for await (const chunk of LLMStream.stream({ ...baseInput, model, onMaxStepsReached })) {
+    let meta: any;
+    for await (const chunk of LLMStream.stream({
+      ...baseInput,
+      model,
+      onComplete: (m) => (meta = m),
+    })) {
       void chunk;
     }
-    expect(onMaxStepsReached).toHaveBeenCalledOnce();
-
-    const summary = onMaxStepsReached.mock.calls[0][0];
-    expect(summary).toHaveProperty('stepCount');
-    expect(summary).toHaveProperty('maxSteps', baseInput.maxSteps);
-    expect(summary).toHaveProperty('loopDetected', false);
-    expect(summary).toHaveProperty('finishReason', 'length');
-    expect(summary).toHaveProperty('stepLog');
-    expect(Array.isArray(summary.stepLog)).toBe(true);
+    expect(meta.finishReason).toBe('length');
   });
 
   it('parallel init resolves providerId and modelId without error', async () => {
@@ -281,5 +283,107 @@ describe('LLMStream.stream', () => {
         }
       })(),
     ).resolves.toBeUndefined();
+  });
+});
+
+// ── Provider options ──────────────────────────────────────────────────────────
+
+describe('LLMStream — Ollama context size', () => {
+  async function sentProviderOptions(modelId: string) {
+    let sent: any;
+    const model = new MockLanguageModelV3({
+      provider: 'ollama.responses',
+      modelId,
+      doGenerate: async (options: any) => {
+        sent = options.providerOptions;
+        return {
+          content: [{ type: 'text', text: 'ok' }],
+          finishReason: { unified: 'stop', raw: undefined },
+          usage: { inputTokens: 10, outputTokens: 5 },
+          warnings: [],
+        } as any;
+      },
+    }) as LanguageModel;
+    await LLMStream.generate({ ...baseInput, model });
+    return sent;
+  }
+
+  it('asks a local Ollama model for its registry context instead of the 4K server default', async () => {
+    expect((await sentProviderOptions('qwen3:8b'))?.ollama?.options?.num_ctx).toBe(32_768);
+  });
+
+  it('leaves Ollama cloud models alone', async () => {
+    expect(await sentProviderOptions('qwen3-coder:480b-cloud')).toBeUndefined();
+  });
+});
+
+// ── LLMStream.stream — errors and cancellation ────────────────────────────────
+
+describe('LLMStream.stream — errors and cancellation', () => {
+  const usage = { inputTokens: 10, outputTokens: 5 };
+
+  const streamOf = (chunks: any[]) =>
+    new MockLanguageModelV3({
+      doStream: async () => ({ stream: simulateReadableStream({ chunks }) }) as any,
+    }) as LanguageModel;
+
+  async function run(input: Parameters<typeof LLMStream.stream>[0]) {
+    let meta: any;
+    for await (const chunk of LLMStream.stream({ ...input, onComplete: (m) => (meta = m) })) {
+      void chunk;
+    }
+    return meta;
+  }
+
+  it('reports an API error part instead of swallowing it', async () => {
+    const model = streamOf([
+      { type: 'text-start', id: 't' },
+      { type: 'text-delta', id: 't', delta: 'partial' },
+      { type: 'error', error: new Error('Overloaded') },
+    ]);
+
+    const meta = await run({ ...baseInput, model });
+
+    expect(meta.error?.message).toBe('Overloaded');
+    // The SDK closes the step with the text produced before the error; it is kept.
+    expect(meta.responseMessages.map((m: any) => m.role)).toEqual(['assistant']);
+  });
+
+  it('reports an error in the first request with no messages', async () => {
+    const model = new MockLanguageModelV3({
+      doStream: async () => {
+        throw new Error('Unauthorized');
+      },
+    }) as LanguageModel;
+
+    const meta = await run({ ...baseInput, model });
+
+    expect(meta.error?.message).toBe('Unauthorized');
+    expect(meta.responseMessages).toEqual([]);
+  });
+
+  it('ends quietly on abort and marks the step interrupted', async () => {
+    const ac = new AbortController();
+    const model = new MockLanguageModelV3({
+      doStream: async () => {
+        ac.abort(); // the user cancels while the request is in flight
+        return {
+          stream: simulateReadableStream({
+            chunks: [
+              { type: 'text-start', id: 't' },
+              { type: 'text-delta', id: 't', delta: 'never shown' },
+              { type: 'finish', finishReason: { unified: 'stop', raw: undefined }, usage },
+            ],
+            chunkDelayInMs: 20,
+          }),
+        } as any;
+      },
+    }) as LanguageModel;
+
+    const meta = await run({ ...baseInput, model, abortSignal: ac.signal });
+
+    expect(meta.interrupted).toBe(true);
+    expect(meta.error).toBeUndefined();
+    expect(meta.responseMessages).toEqual([]);
   });
 });

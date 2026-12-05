@@ -5,6 +5,7 @@
 import * as fs from 'fs/promises';
 import type { ToolMiddleware } from './middleware.js';
 import { applyEdits } from '../../core/file-utils.js';
+import { editsOf } from '../file-system.js';
 import {
   detectDestructivePatternsChainAware,
   formatDestructiveWarning,
@@ -21,9 +22,9 @@ export const hitlMiddleware: ToolMiddleware = async (ctx, next) => {
     // Compute inline diff preview for file-modifying tools
     let diffPreview: string | undefined;
     try {
-      if (tool.name === 'edit_file' && args.path && args.edits) {
+      if (tool.name === 'edit_file' && args.path && editsOf(args)) {
         const existing = await fs.readFile(args.path, 'utf-8');
-        const modified = applyEdits(existing, args.edits, args.path);
+        const modified = applyEdits(existing, editsOf(args), args.path);
 
         if (modified !== existing) {
           const { createPatch } = await import('diff');
@@ -89,7 +90,8 @@ export const hitlMiddleware: ToolMiddleware = async (ctx, next) => {
     logger.info(`[HITL] ${tool.name} — user ${confirmed ? 'approved' : 'denied'}`);
     if (!confirmed) {
       ctx.spinnerFns?.start('Thinking...');
-      return 'Error: Execution cancelled by user.';
+      // Also reached via deny rules and headless mode, so don't claim the user said no.
+      return 'Error: Permission denied: this call was not approved (by the user, a permission rule, or because nobody can approve it in non-interactive mode). Do not retry it; continue without it, or say what you needed.';
     }
   }
 

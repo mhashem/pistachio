@@ -116,8 +116,7 @@ export const Onboarding: React.FC<OnboardingProps> = ({ onComplete }) => {
  * Returns true when the active provider requires an API key and none is
  * found in config or the environment.
  */
-export const needsOnboarding = (): boolean => {
-  const provider = String(config.get('provider'));
+export const needsOnboarding = (provider = String(config.get('provider'))): boolean => {
   if (provider === 'mock' || provider === 'ollama') return false;
   if (config.get('apiKey')) return false;
   const envKey = ENV_KEY_MAP[provider];

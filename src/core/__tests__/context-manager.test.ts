@@ -91,6 +91,20 @@ describe('ContextManager', () => {
       expect(instructions).toContain('Parent-level instructions here');
     });
 
+    it('reads AGENTS.md and CLAUDE.md next to PISTACHIO.md', async () => {
+      await fs.writeFile(path.join(tmpDir, 'AGENTS.md'), 'Run npm test before committing.');
+      await fs.writeFile(path.join(tmpDir, 'CLAUDE.md'), 'Use tabs.');
+
+      const manager = new ContextManager();
+      await manager.loadContext(tmpDir);
+      const { instructions } = manager.getProjectContext();
+
+      expect(instructions).toContain(
+        '# Project Instructions (AGENTS.md)\nRun npm test before committing.',
+      );
+      expect(instructions).toContain('# Project Instructions (CLAUDE.md)\nUse tabs.');
+    });
+
     it('orders parent instructions root-to-leaf', async () => {
       // Create: tmpDir/grandparent/PISTACHIO.md, tmpDir/grandparent/parent/PISTACHIO.md, tmpDir/grandparent/parent/child/
       const gpDir = path.join(tmpDir, 'grandparent');

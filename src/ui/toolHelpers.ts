@@ -14,18 +14,10 @@ export const getArgSummary = (ts: ToolStatusEntry): string => {
   switch (name) {
     case 'read_file':
     case 'write_file':
-    case 'patch_file':
     case 'edit_file':
-    case 'delete_file':
-    case 'get_file_info':
       return args.path ?? '';
-    case 'diff_files':
-      return args.path_a ?? '';
     case 'list_directory':
-    case 'create_directory':
       return args.path ?? '.';
-    case 'move_file':
-      return `${args.source ?? ''} → ${args.destination ?? ''}`;
     case 'run_shell_command':
       return args.command ?? '';
     case 'web_fetch':
@@ -52,11 +44,8 @@ export const getToolCategory = (name: string): ToolCategory => {
       return 'bash';
     case 'edit_file':
     case 'write_file':
-    case 'delete_file':
-    case 'move_file':
       return 'edit';
     case 'read_file':
-    case 'read_file_window':
     case 'web_fetch':
       return 'read';
     case 'search_files':

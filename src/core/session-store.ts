@@ -20,6 +20,8 @@ export interface SessionRecord {
   created_at: string;
   updated_at: string;
   message_count: number;
+  /** Project directory the session ran in; absent on sessions saved before 3.6.3. */
+  cwd?: string;
 }
 
 export interface LegacyMessage {
@@ -88,6 +90,7 @@ export class SessionStore {
       created_at: now,
       updated_at: now,
       message_count: 0,
+      cwd: process.cwd(),
     };
     
     this.sessions.set(id, record);
@@ -106,9 +109,13 @@ export class SessionStore {
       .slice(0, limit);
   }
 
-  getLatest(): SessionRecord | undefined {
+  /**
+   * Most recent open session of this project other than `exceptId` (the one just started).
+   * `-c` used to pick a session from any directory, or the just-started empty one.
+   */
+  getLatest(cwd = process.cwd(), exceptId?: string): SessionRecord | undefined {
     return Array.from(this.sessions.values())
-      .filter(s => s.parent_id === null && s.status !== 'completed')
+      .filter(s => s.parent_id === null && s.status !== 'completed' && s.cwd === cwd && s.id !== exceptId)
       .sort((a, b) => new Date(b.updated_at).getTime() - new Date(a.updated_at).getTime())[0];
   }
 

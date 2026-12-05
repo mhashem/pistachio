@@ -26,34 +26,50 @@ export class ShellSession {
     return this.cwd;
   }
 
+  /** exitCode is -1 on timeout and -2 when `abortSignal` fires. */
   async execute(
     command: string,
     timeoutMs: number = 30000,
+    abortSignal?: AbortSignal,
   ): Promise<{ stdout: string; stderr: string; exitCode: number }> {
     return new Promise((resolve) => {
+      if (abortSignal?.aborted) return resolve({ stdout: '', stderr: '', exitCode: -2 });
+
       // Append a cwd-capture suffix so we can track directory changes.
       // Use a unique marker to extract the final cwd from stdout.
       const marker = `__PISTACHIO_CWD_${Date.now()}__`;
       const wrappedCommand = `${command}\n__exit_code=$?\necho "${marker}$(pwd)"\nexit $__exit_code`;
 
       const { cmd, args, env } = buildSandboxArgs(this.sandboxConfig, this.cwd, wrappedCommand);
+      // Own process group, so timeout/abort can kill everything the command started.
       const child = spawn(cmd, args, {
         cwd: this.cwd,
         env,
         stdio: ['pipe', 'pipe', 'pipe'],
+        detached: true,
       });
 
       let stdout = '';
       let stderr = '';
       let resolved = false;
 
-      const timer = setTimeout(() => {
-        if (!resolved) {
-          resolved = true;
-          child.kill('SIGTERM');
-          resolve({ stdout, stderr, exitCode: -1 });
+      const killGroup = () => {
+        try {
+          process.kill(-child.pid!, 'SIGTERM');
+        } catch {
+          // already gone
         }
-      }, timeoutMs);
+      };
+      const stop = (exitCode: number) => {
+        if (resolved) return;
+        resolved = true;
+        clearTimeout(timer);
+        killGroup();
+        resolve({ stdout, stderr, exitCode });
+      };
+      const timer = setTimeout(() => stop(-1), timeoutMs);
+      abortSignal?.addEventListener('abort', () => stop(-2), { once: true });
+      process.once('exit', killGroup);
 
       child.stdout.on('data', (data: Buffer) => {
         stdout += data.toString();
@@ -64,6 +80,7 @@ export class ShellSession {
       child.stdin.end();
 
       child.on('close', (code: number | null) => {
+        process.off('exit', killGroup);
         if (resolved) return;
         resolved = true;
         clearTimeout(timer);

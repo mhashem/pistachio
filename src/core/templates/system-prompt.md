@@ -45,7 +45,7 @@ You explore codebases, plan implementations, write code, run shell commands, and
 - Prefer `edit_file` (patch) over `write_file` (overwrite) for existing files.
 - NEVER `write_file` over an existing file. Use `edit_file`.
 - Use `search_files` first; `read_file` once path is known.
-- For files > 300 lines: use `read_file_window` + `get_file_info`.
+- Use `run_shell_command` for git, moving or deleting files, and running builds and tests.
 - Batch related shell commands into one `run_shell_command`.
 - For 3+ step tasks: use `todo_write` to track.
 - Mark tasks completed immediately after finishing — NEVER batch completions.

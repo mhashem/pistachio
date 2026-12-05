@@ -76,6 +76,11 @@ describe('validateConfig', () => {
     expect(oauth2Issues.some((i) => i.message.includes('Gemini requires OAuth2'))).toBe(true);
   });
 
+  it('checks the provider this run uses (--provider), not only the stored one', () => {
+    // stored provider is gemini without OAuth2; `--provider ollama` must not report that
+    expect(validateConfig('ollama').filter((i) => i.level === 'error')).toEqual([]);
+  });
+
   it('warns for missing API key on non-gemini cloud provider', () => {
     mockStore.set('provider', 'openai');
     mockStore.set('apiKey', undefined);

@@ -84,22 +84,20 @@ function world() {
     expect(result).not.toContain('import { b }');
   });
 
-  describe('Levenshtein fuzzy matching', () => {
-    it('matches content with minor differences (>85% similarity)', () => {
-      const source = `function greet() {\n  console.log('hello world');\n  return true;\n}`;
-      // old_string has small typos / differences but is >85% similar
+  describe('near misses and ambiguity', () => {
+    it('refuses a near-miss old_string instead of overwriting the closest block', () => {
+      // The model remembers a stale value; applying it would silently revert 60_000.
+      const source = `export const http = {\n  timeoutMs: 60_000,\n  retries: 3,\n};`;
       const edits = [
         {
-          old_string: `function greet() {\n  console.log('hello worl');\n  return true;\n}`,
-          new_string: `function greet() {\n  console.log('goodbye world');\n  return false;\n}`,
+          old_string: `export const http = {\n  timeoutMs: 30_000,\n  retries: 3,\n};`,
+          new_string: `export const http = {\n  timeoutMs: 30_000,\n  retries: 5,\n};`,
         },
       ];
-      const result = applyEdits(source, edits);
-      expect(result).toContain("console.log('goodbye world')");
-      expect(result).toContain('return false');
+      expect(() => applyEdits(source, edits)).toThrow(/old_string not found/);
     });
 
-    it('rejects content below 85% similarity threshold', () => {
+    it('rejects an unrelated old_string', () => {
       const source = `function greet() {\n  console.log('hello');\n}`;
       const edits = [
         {
@@ -108,6 +106,28 @@ function world() {
         },
       ];
       expect(() => applyEdits(source, edits)).toThrow(/old_string not found/);
+    });
+
+    it('refuses an old_string that matches more than one location', () => {
+      const source = 'retries = 3\n# later\nretries = 3\n';
+      expect(() =>
+        applyEdits(source, [{ old_string: 'retries = 3', new_string: 'retries = 5' }], 'a.py'),
+      ).toThrow(/matches more than one location in "a\.py"/);
+    });
+
+    it('refuses an ambiguous whitespace-insensitive match too', () => {
+      const source = 'if (a) {\n    return 1;\n}\nif (b) {\n  return 1;\n}';
+      // Tab-indented: no exact match, but two matches once whitespace is ignored.
+      expect(() =>
+        applyEdits(source, [{ old_string: '\treturn 1;', new_string: '\treturn 2;' }]),
+      ).toThrow(/more than one location/);
+    });
+
+    it("writes $&, $$ and $' in new_string literally", () => {
+      const result = applyEdits('foo(bar);\n', [
+        { old_string: 'foo(bar);', new_string: "s.replace(re, '\\\\$&'); // $$5 $'" },
+      ]);
+      expect(result).toBe("s.replace(re, '\\\\$&'); // $$5 $'\n");
     });
   });
 
@@ -166,8 +186,8 @@ function world() {
     });
   });
 
-  describe('improved error messages', () => {
-    it('shows closest match similarity percentage on failure', () => {
+  describe('error messages', () => {
+    it('names the file and tells the model to re-read it', () => {
       const source = `function alpha() {\n  return 1;\n}`;
       const edits = [
         {
@@ -175,14 +195,9 @@ function world() {
           new_string: 'replacement',
         },
       ];
-      try {
-        applyEdits(source, edits, 'example.ts');
-        expect.fail('Should have thrown');
-      } catch (e: any) {
-        expect(e.message).toMatch(/old_string not found in "example.ts"/);
-        expect(e.message).toMatch(/exact, fuzzy, or similarity match/);
-        expect(e.message).toMatch(/Closest match \(\d+% similar\)/);
-      }
+      expect(() => applyEdits(source, edits, 'example.ts')).toThrow(
+        /old_string not found in "example.ts".*Re-read the file/,
+      );
     });
   });
 });

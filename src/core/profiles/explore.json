@@ -9,10 +9,6 @@
       "access": "allow"
     },
     {
-      "pattern": "read_file_window",
-      "access": "allow"
-    },
-    {
       "pattern": "list_directory",
       "access": "allow"
     },
@@ -25,14 +21,6 @@
       "access": "allow"
     },
     {
-      "pattern": "get_file_info",
-      "access": "allow"
-    },
-    {
-      "pattern": "diff_files",
-      "access": "allow"
-    },
-    {
       "pattern": "web_fetch",
       "access": "allow"
     },
@@ -41,39 +29,11 @@
       "access": "allow"
     },
     {
-      "pattern": "todo_read",
-      "access": "allow"
-    },
-    {
-      "pattern": "memory_read",
-      "access": "allow"
-    },
-    {
-      "pattern": "git_status",
-      "access": "allow"
-    },
-    {
-      "pattern": "git_diff",
-      "access": "allow"
-    },
-    {
-      "pattern": "git_log",
-      "access": "allow"
-    },
-    {
-      "pattern": "git_show",
-      "access": "allow"
-    },
-    {
-      "pattern": "get_symbol_definition",
-      "access": "allow"
-    },
-    {
-      "pattern": "find_references",
+      "pattern": "lsp_*",
       "access": "allow"
     }
   ],
   "defaultToolAccess": "deny",
-  "maxSteps": 10,
+  "maxSteps": 50,
   "canSpawnSubagents": false
 }

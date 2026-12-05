@@ -1,35 +1,8 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { MemoryReadTool, MemoryWriteTool } from '../memory.js';
+import { MemoryWriteTool } from '../memory.js';
 import * as fs from 'fs/promises';
 
 vi.mock('fs/promises');
-
-describe('MemoryReadTool', () => {
-  const tool = new MemoryReadTool();
-  beforeEach(() => vi.clearAllMocks());
-
-  it('is safe (read-only)', () => {
-    expect(tool.isSafe).toBe(true);
-  });
-
-  it('returns file content when memory exists', async () => {
-    (fs.readFile as any).mockResolvedValue('## 2026-02-22\n\nRun: npm start\n');
-    const result = await tool.execute();
-    expect(result).toContain('npm start');
-  });
-
-  it('returns "(no project memory yet)" message when file does not exist', async () => {
-    (fs.readFile as any).mockRejectedValue(Object.assign(new Error('ENOENT'), { code: 'ENOENT' }));
-    const result = await tool.execute();
-    expect(result).toContain('no project memory yet');
-  });
-
-  it('returns "(project memory is empty)" when file is empty', async () => {
-    (fs.readFile as any).mockResolvedValue('   ');
-    const result = await tool.execute();
-    expect(result).toContain('project memory is empty');
-  });
-});
 
 describe('MemoryWriteTool', () => {
   const tool = new MemoryWriteTool();

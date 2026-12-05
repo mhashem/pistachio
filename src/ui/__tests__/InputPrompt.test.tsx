@@ -41,14 +41,14 @@ describe('InputPrompt', () => {
     expect(lastFrame()).toContain('hello');
   });
 
-  // These tests are disabled because ink-testing-library doesn't correctly
-  // simulate the return key for useInput in a way that matches real terminal
-  // behavior for our specific component setup. The core logic is verified
-  // in manual testing.
-  it.skip('submits on Enter', async () => {
+  // Enter must be its own write: 'hello\r' in one chunk is a paste to Ink, so no submit.
+  it('submits on Enter', async () => {
     const onSubmit = vi.fn();
     const { stdin } = render(<InputPrompt onSubmit={onSubmit} />);
-    stdin.write('hello\r');
+    await new Promise((r) => setTimeout(r, 50));
+    stdin.write('hello');
+    await new Promise((r) => setTimeout(r, 50));
+    stdin.write('\r');
     await new Promise((r) => setTimeout(r, 100));
     expect(onSubmit).toHaveBeenCalledWith('hello');
   });

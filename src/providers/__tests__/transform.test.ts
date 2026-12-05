@@ -1,19 +1,21 @@
 import { describe, expect, it } from 'vitest';
-import { ProviderTransform } from '../transform.js';
+import { generateText, jsonSchema, streamText, tool, wrapLanguageModel } from 'ai';
+import { MockLanguageModelV3, simulateReadableStream } from 'ai/test';
+import { ProviderTransform, toolCallsInText } from '../transform.js';
 
 // ── ProviderTransform.options ─────────────────────────────────────────────────
 
 describe('ProviderTransform.options', () => {
-  it('returns temperature=1 for anthropic', () => {
-    expect(ProviderTransform.options('anthropic')).toEqual({ temperature: 1 });
+  it('leaves anthropic on its model defaults', () => {
+    expect(ProviderTransform.options('anthropic')).toEqual({});
   });
 
   it('returns temperature=0.8 for gemini', () => {
     expect(ProviderTransform.options('gemini')).toEqual({ temperature: 0.8 });
   });
 
-  it('returns temperature=0.7 for ollama', () => {
-    expect(ProviderTransform.options('ollama')).toEqual({ temperature: 0.7 });
+  it('leaves ollama on its model defaults', () => {
+    expect(ProviderTransform.options('ollama')).toEqual({});
   });
 
   it('returns empty object for openai', () => {
@@ -43,12 +45,103 @@ describe('ProviderTransform.createMiddleware', () => {
     expect(ProviderTransform.createMiddleware('gemini')).toBeNull();
   });
 
-  it('returns null for ollama', () => {
-    expect(ProviderTransform.createMiddleware('ollama')).toBeNull();
-  });
-
   it('returns null for unknown provider', () => {
     expect(ProviderTransform.createMiddleware('unknown')).toBeNull();
+  });
+});
+
+// ── Ollama middleware ──────────────────────────────────────────────────────────
+
+describe('Ollama middleware', () => {
+  const ollama = ProviderTransform.createMiddleware('ollama')!;
+  const usage = {
+    inputTokens: { total: 1, noCache: 1, cacheRead: 0, cacheWrite: 0 },
+    outputTokens: { total: 2, text: 2, reasoning: 0 },
+  };
+  const finish = { type: 'finish', finishReason: { unified: 'stop', raw: 'stop' }, usage };
+  const streaming = (parts: unknown[], wrap = true) => {
+    const model = new MockLanguageModelV3({
+      doStream: async () => ({ stream: simulateReadableStream({ chunks: parts as any }) }),
+    });
+    return wrap ? wrapLanguageModel({ model, middleware: ollama }) : model;
+  };
+  const errorsAndText = async (result: ReturnType<typeof streamText>) => {
+    const errors: unknown[] = [];
+    for await (const part of result.fullStream) if (part.type === 'error') errors.push(part.error);
+    return { text: await result.text, errors };
+  };
+
+  // What ollama-ai-provider-v2 emits when Ollama's final chunk carries text: the text part is
+  // closed first, then the late delta arrives.
+  const lateText = [
+    { type: 'text-start', id: 't' },
+    { type: 'text-delta', id: 't', delta: 'The tests ' },
+    { type: 'text-end', id: 't' },
+    { type: 'text-delta', id: 't', delta: 'pass.' },
+    finish,
+  ];
+
+  it('reproduces the provider bug without it', async () => {
+    const result = streamText({
+      model: streaming(lateText, false),
+      prompt: 'hi',
+      onError: () => {},
+    });
+    expect((await errorsAndText(result)).errors).toEqual(['text part t not found']);
+  });
+
+  it('keeps the text part open for the late delta', async () => {
+    const result = streamText({ model: streaming(lateText), prompt: 'hi', onError: () => {} });
+    expect(await errorsAndText(result)).toEqual({ text: 'The tests pass.', errors: [] });
+  });
+
+  // qwen3-coder output that Ollama's parser left as text (eval run, 2026-10-01).
+  const writtenCall =
+    'I need to examine the pricing.ts file.\n\n<function=read_file>\n<parameter=path>\nsrc/pricing.ts\n</parameter>\n</function>\n</tool_call>';
+  const readFile = (calls: unknown[]) =>
+    tool({
+      inputSchema: jsonSchema({ type: 'object', properties: { path: { type: 'string' } } }),
+      execute: async (input) => {
+        calls.push(input);
+        return 'file body';
+      },
+    });
+
+  it('runs a tool call the model wrote as text (streaming)', async () => {
+    const calls: unknown[] = [];
+    const model = streaming([
+      { type: 'text-start', id: 't' },
+      { type: 'text-delta', id: 't', delta: writtenCall },
+      { type: 'text-end', id: 't' },
+      finish,
+    ]);
+    const result = streamText({ model, prompt: 'hi', tools: { read_file: readFile(calls) } });
+    expect(await result.finishReason).toBe('tool-calls');
+    expect(calls).toEqual([{ path: 'src/pricing.ts' }]);
+  });
+
+  it('runs a tool call the model wrote as text (blocking)', async () => {
+    const calls: unknown[] = [];
+    const model = wrapLanguageModel({
+      model: new MockLanguageModelV3({
+        doGenerate: async () => ({
+          content: [{ type: 'text', text: writtenCall }],
+          finishReason: { unified: 'stop', raw: 'stop' },
+          usage,
+          warnings: [],
+        }),
+      }),
+      middleware: ollama,
+    });
+    await generateText({ model, prompt: 'hi', tools: { read_file: readFile(calls) } });
+    expect(calls).toEqual([{ path: 'src/pricing.ts' }]);
+  });
+
+  it('only recovers calls to tools that exist', () => {
+    expect(toolCallsInText(writtenCall, ['write_file'])).toEqual([]);
+    expect(toolCallsInText(writtenCall, ['read_file'])).toEqual([
+      { toolName: 'read_file', input: '{"path":"src/pricing.ts"}' },
+    ]);
   });
 });
 

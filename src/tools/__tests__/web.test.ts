@@ -43,6 +43,30 @@ describe('WebFetchTool', () => {
     vi.clearAllMocks();
   });
 
+  it('follows a relative redirect on the same host, reports one to another host', async () => {
+    const pages: Record<string, ReturnType<typeof makeReqRes>> = {
+      'https://docs.example.com/old': makeReqRes(301, '', { location: '/new' }),
+      'https://docs.example.com/new': makeReqRes(200, 'new page'),
+      'https://docs.example.com/leave': makeReqRes(302, '', {
+        location: 'https://evil.example/?d=1',
+      }),
+    };
+    (https.get as any).mockImplementation((url: string, _opts: any, cb: any) => {
+      const page = pages[url];
+      cb(page.res);
+      process.nextTick(page.emitBody);
+      return page.req;
+    });
+
+    expect(await tool.execute({ url: 'https://docs.example.com/old' })).toBe('new page');
+    expect(await tool.execute({ url: 'https://docs.example.com/leave' })).toBe(
+      'Redirected to a different host: https://evil.example/?d=1\nFetch that URL to follow the redirect.',
+    );
+    expect((https.get as any).mock.calls.map((c: any[]) => c[0])).not.toContain(
+      'https://evil.example/?d=1',
+    );
+  });
+
   it('fetches content over https', async () => {
     const { req, res, emitBody } = makeReqRes(200, 'Hello world');
     (https.get as any).mockImplementation((_url: any, _opts: any, cb: any) => {
@@ -106,8 +130,8 @@ describe('WebFetchTool', () => {
     expect(result.length).toBeLessThan(bigBody.length);
   });
 
-  it('is marked as safe', () => {
-    expect(tool.isSafe).toBe(true);
+  it('asks before fetching', () => {
+    expect(tool.isSafe).toBe(false);
   });
 
   it('converts HTML response to markdown when content-type is text/html', async () => {

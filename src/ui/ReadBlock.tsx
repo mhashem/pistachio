@@ -17,7 +17,7 @@ interface ReadBlockProps {
 }
 
 /**
- * Specialized block for `read_file`, `read_file_window`, `web_fetch`:
+ * Specialized block for `read_file`, `web_fetch`:
  *
  *   ● Read(filepath)
  *     └ Read N lines (N bytes)

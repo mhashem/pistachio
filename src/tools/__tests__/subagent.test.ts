@@ -15,6 +15,7 @@ const state = vi.hoisted(() => ({
   capturedContext: {} as any,
   capturedOptions: {} as any,
   chatFn: vi.fn<(prompt: string) => Promise<string>>().mockResolvedValue('Subagent result text.'),
+  abortFn: vi.fn(),
 }));
 
 // ── Mocks ──────────────────────────────────────────────────────────────────────
@@ -32,6 +33,9 @@ vi.mock('../../core/agent.js', () => {
   }
   MockAgentCoreV2.prototype.chat = function (prompt: string) {
     return state.chatFn(prompt);
+  };
+  MockAgentCoreV2.prototype.abort = function () {
+    state.abortFn();
   };
   return { AgentCoreV2: MockAgentCoreV2 };
 });
@@ -138,18 +142,18 @@ describe('Agent profiles', () => {
     expect(state.capturedTools).not.toHaveProperty('task_agent');
   });
 
-  it('should use explore profile settings (maxSteps=10)', async () => {
+  it('should use explore profile settings (maxSteps=50)', async () => {
     const tool = createTool();
     await tool.execute({ subagent_type: 'explore', description: 'scan', prompt: 'scan code' });
     expect(state.capturedOptions.profile?.name).toBe('explore');
-    expect(state.capturedOptions.maxSteps).toBe(10);
+    expect(state.capturedOptions.maxSteps).toBe(50);
   });
 
-  it('should use general profile settings (maxSteps=10)', async () => {
+  it('should use general profile settings (maxSteps=50)', async () => {
     const tool = createTool();
     await tool.execute({ subagent_type: 'general', description: 'fix', prompt: 'fix bug' });
     expect(state.capturedOptions.profile?.name).toBe('general');
-    expect(state.capturedOptions.maxSteps).toBe(10);
+    expect(state.capturedOptions.maxSteps).toBe(50);
   });
 
   it('should default to general profile for unknown types', async () => {
@@ -192,5 +196,23 @@ describe('Error handling', () => {
     });
     expect(result).toContain('Error');
     expect(result).toContain('LLM API timeout');
+  });
+});
+
+describe('Cancellation', () => {
+  it('stops the child agent when the parent turn is cancelled', async () => {
+    let finish!: (text: string) => void;
+    state.chatFn.mockImplementation(() => new Promise<string>((resolve) => (finish = resolve)));
+    state.abortFn.mockImplementation(() => finish(''));
+    const parent = new AbortController();
+
+    const pending = createTool().execute(
+      { subagent_type: 'explore', description: 'map auth', prompt: 'p' },
+      { abortSignal: parent.signal },
+    );
+    parent.abort();
+    await pending;
+
+    expect(state.abortFn).toHaveBeenCalledTimes(1);
   });
 });

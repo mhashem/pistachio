@@ -5,7 +5,7 @@
  * When paused, waitIfPaused() blocks until resume() is called.
  *
  * Used by:
- * - ai-sdk-adapter.ts: checks before each tool execution
+ * - tools/adapter: checks before each tool execution
  * - scheduler.ts: checks at top of each loop iteration
  */
 

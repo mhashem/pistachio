@@ -58,25 +58,3 @@ export { createGeminiModel } from './gemini.js';
 export type { GeminiModelOptions } from './gemini.js';
 export { createMockModel } from './mock.js';
 export { createOllamaModel } from './ollama.js';
-export { parseGeminiError, formatGeminiError } from './gemini-errors.js';
-export type { ParsedGeminiError, GeminiErrorData } from './gemini-errors.js';
-
-/**
- * Factory for creating embedding models (used by SemanticIndex / RAG).
- * Auto-detects provider: OPENAI_API_KEY → text-embedding-3-small, else undefined.
- */
-export function createEmbeddingModel(): any | undefined {
-  // OpenAI embeddings (most common / cheapest)
-  if (process.env.OPENAI_API_KEY) {
-    try {
-      // Dynamic import to avoid hard dependency when OpenAI isn't used
-      const { createOpenAI } = require('@ai-sdk/openai');
-      const openai = createOpenAI({ apiKey: process.env.OPENAI_API_KEY });
-      return openai.embedding('text-embedding-3-small');
-    } catch {
-      return undefined;
-    }
-  }
-
-  return undefined;
-}

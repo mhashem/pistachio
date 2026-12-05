@@ -228,10 +228,13 @@ export class HookRunner {
     try {
       // Resolve template placeholders
       let prompt = cmd.prompt;
-      prompt = prompt.replace(/\{\{tool_name\}\}/g, payload.tool_name ?? '');
-      prompt = prompt.replace(/\{\{tool_input\}\}/g, JSON.stringify(payload.tool_input ?? ''));
-      prompt = prompt.replace(/\{\{shell_command\}\}/g, payload.shell_command ?? '');
-      prompt = prompt.replace(/\{\{event\}\}/g, payload.event);
+      // Function replacers keep $& / $$ in commands and tool input literal
+      prompt = prompt.replace(/\{\{tool_name\}\}/g, () => payload.tool_name ?? '');
+      prompt = prompt.replace(/\{\{tool_input\}\}/g, () =>
+        JSON.stringify(payload.tool_input ?? ''),
+      );
+      prompt = prompt.replace(/\{\{shell_command\}\}/g, () => payload.shell_command ?? '');
+      prompt = prompt.replace(/\{\{event\}\}/g, () => payload.event);
 
       // Dynamic import to avoid circular deps
       const { LLMStream } = await import('../core/llm-stream.js');

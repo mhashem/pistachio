@@ -7,9 +7,7 @@ export interface TodoItem {
 }
 
 /**
- * In-memory todo list shared across tool instances for one agent session.
- * Passed by reference to both TodoWriteTool and TodoReadTool so they see
- * the same state.
+ * In-memory todo list for one agent session, shared by TodoWriteTool, the agent and the UI.
  */
 export class TodoStore {
   private items: TodoItem[] = [];
@@ -62,7 +60,7 @@ export class TodoWriteTool implements Tool {
   description =
     'Manage your task todo list. Use this to track multi-step plans — add tasks at the start, ' +
     'mark them done as you complete each one, remove stale tasks, or clear the entire list. ' +
-    'Reading with todo_read first is recommended before making changes.';
+    'Every call returns the whole list.';
   isSafe = true;
   parameters = {
     type: 'object',
@@ -123,24 +121,5 @@ export class TodoWriteTool implements Tool {
       default:
         return `Error: unknown operation "${operation}".`;
     }
-  }
-}
-
-export class TodoReadTool implements Tool {
-  name = 'todo_read';
-  description =
-    'Read the current task todo list. Returns all tasks with their IDs and completion status. ' +
-    'Call this at the start of a session to check for any outstanding tasks.';
-  isSafe = true;
-  parameters = {
-    type: 'object',
-    properties: {},
-    required: [],
-  };
-
-  constructor(private store: TodoStore) {}
-
-  async execute(): Promise<string> {
-    return this.store.format();
   }
 }

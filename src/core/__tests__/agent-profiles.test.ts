@@ -11,13 +11,13 @@ import {
 
 describe('Built-in profiles', () => {
   it('should define 4 built-in profiles', () => {
-    expect(Object.keys(BUILT_IN_PROFILES)).toEqual(['build', 'plan', 'explore', 'general']);
+    expect(Object.keys(BUILT_IN_PROFILES).sort()).toEqual(['build', 'explore', 'general', 'plan']);
   });
 
   it('build profile should have default-open access', () => {
     expect(BUILD_PROFILE.defaultToolAccess).toBe('allow');
     expect(BUILD_PROFILE.canSpawnSubagents).toBe(true);
-    expect(BUILD_PROFILE.maxSteps).toBe(25);
+    expect(BUILD_PROFILE.maxSteps).toBe(100);
   });
 
   it('plan profile should have default-deny access', () => {
@@ -30,13 +30,13 @@ describe('Built-in profiles', () => {
   it('explore profile should have default-deny access and no subagents', () => {
     expect(EXPLORE_PROFILE.defaultToolAccess).toBe('deny');
     expect(EXPLORE_PROFILE.canSpawnSubagents).toBe(false);
-    expect(EXPLORE_PROFILE.maxSteps).toBe(10);
+    expect(EXPLORE_PROFILE.maxSteps).toBe(50);
   });
 
   it('general profile should have default-open access but no subagents', () => {
     expect(GENERAL_PROFILE.defaultToolAccess).toBe('allow');
     expect(GENERAL_PROFILE.canSpawnSubagents).toBe(false);
-    expect(GENERAL_PROFILE.maxSteps).toBe(10);
+    expect(GENERAL_PROFILE.maxSteps).toBe(50);
   });
 });
 
@@ -47,7 +47,6 @@ describe('isToolAllowed', () => {
       expect(isToolAllowed(BUILD_PROFILE, 'write_file')).toBe(true);
       expect(isToolAllowed(BUILD_PROFILE, 'run_shell_command')).toBe(true);
       expect(isToolAllowed(BUILD_PROFILE, 'edit_file')).toBe(true);
-      expect(isToolAllowed(BUILD_PROFILE, 'delete_file')).toBe(true);
       expect(isToolAllowed(BUILD_PROFILE, 'task_agent')).toBe(true);
     });
   });
@@ -55,23 +54,17 @@ describe('isToolAllowed', () => {
   describe('plan profile', () => {
     it('should allow read-only tools', () => {
       expect(isToolAllowed(PLAN_PROFILE, 'read_file')).toBe(true);
-      expect(isToolAllowed(PLAN_PROFILE, 'read_file_window')).toBe(true);
       expect(isToolAllowed(PLAN_PROFILE, 'list_directory')).toBe(true);
       expect(isToolAllowed(PLAN_PROFILE, 'search_files')).toBe(true);
       expect(isToolAllowed(PLAN_PROFILE, 'find_files')).toBe(true);
-      expect(isToolAllowed(PLAN_PROFILE, 'get_file_info')).toBe(true);
-      expect(isToolAllowed(PLAN_PROFILE, 'diff_files')).toBe(true);
       expect(isToolAllowed(PLAN_PROFILE, 'web_fetch')).toBe(true);
       expect(isToolAllowed(PLAN_PROFILE, 'web_search')).toBe(true);
-      expect(isToolAllowed(PLAN_PROFILE, 'git_status')).toBe(true);
-      expect(isToolAllowed(PLAN_PROFILE, 'git_log')).toBe(true);
+      expect(isToolAllowed(PLAN_PROFILE, 'lsp_definition')).toBe(true);
     });
 
     it('should allow tracking tools', () => {
       expect(isToolAllowed(PLAN_PROFILE, 'todo_write')).toBe(true);
       expect(isToolAllowed(PLAN_PROFILE, 'memory_write')).toBe(true);
-      expect(isToolAllowed(PLAN_PROFILE, 'todo_read')).toBe(true);
-      expect(isToolAllowed(PLAN_PROFILE, 'memory_read')).toBe(true);
     });
 
     it('should allow sub-agent spawning', () => {
@@ -82,18 +75,9 @@ describe('isToolAllowed', () => {
       expect(isToolAllowed(PLAN_PROFILE, 'write_file')).toBe(true);
     });
 
-    it('should allow plan workflow tools (S48)', () => {
-      expect(isToolAllowed(PLAN_PROFILE, 'plan_enter')).toBe(true);
-      expect(isToolAllowed(PLAN_PROFILE, 'plan_exit')).toBe(true);
-      expect(isToolAllowed(PLAN_PROFILE, 'plan_advance')).toBe(true);
-    });
-
-    it('should deny edit/delete/shell tools', () => {
+    it('should deny edit and shell tools', () => {
       expect(isToolAllowed(PLAN_PROFILE, 'edit_file')).toBe(false);
-      expect(isToolAllowed(PLAN_PROFILE, 'delete_file')).toBe(false);
-      expect(isToolAllowed(PLAN_PROFILE, 'move_file')).toBe(false);
       expect(isToolAllowed(PLAN_PROFILE, 'run_shell_command')).toBe(false);
-      expect(isToolAllowed(PLAN_PROFILE, 'git_commit')).toBe(false);
     });
   });
 
@@ -110,7 +94,6 @@ describe('isToolAllowed', () => {
       expect(isToolAllowed(EXPLORE_PROFILE, 'edit_file')).toBe(false);
       expect(isToolAllowed(EXPLORE_PROFILE, 'run_shell_command')).toBe(false);
       expect(isToolAllowed(EXPLORE_PROFILE, 'task_agent')).toBe(false);
-      expect(isToolAllowed(EXPLORE_PROFILE, 'delete_file')).toBe(false);
       expect(isToolAllowed(EXPLORE_PROFILE, 'todo_write')).toBe(false);
     });
   });

@@ -92,7 +92,7 @@ export const StaticHistoryItem: React.FC<StaticHistoryItemProps> = ({ item }) =>
   if (item.type === 'system') {
     return (
       <Box key={item.id} marginY={1}>
-        <Text dimColor>{item.text}</Text>
+        <Text dimColor>{item.content ?? item.text}</Text>
       </Box>
     );
   }

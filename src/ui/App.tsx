@@ -31,8 +31,8 @@ import {
   type ToolStatusFns,
 } from './helpers.js';
 import type { AgentCoreV2 } from '../core/agent.js';
-import { COMPACTION_STAGE1_PCT } from '../core/agent.js';
-import type { SpinnerFns } from '../tools/ai-sdk-adapter.js';
+import { COMPACTION_AUTO_PCT } from '../core/agent.js';
+import type { SpinnerFns } from '../tools/adapter/middleware.js';
 import type { SnapshotManager } from '../snapshots/snapshot-manager.js';
 import type { CustomCommand } from '../core/command-loader.js';
 import type { AgentProfile } from '../core/agent-profiles.js';
@@ -117,7 +117,6 @@ export const App: React.FC<AppProps> = ({
   const { exit } = useApp();
   const [state, dispatch] = useReducer(reducer, initialState);
   const ctrlCCount = useRef(0);
-  const isStreaming = config.get('streaming') ?? (process.env.LLM_RESPONSE !== 'blocking');
   const [staticItems, setStaticItemsRaw] = useState<StaticItem[]>([
     { id: 'banner', type: 'banner', providerName, envVarCount },
   ]);
@@ -144,6 +143,13 @@ export const App: React.FC<AppProps> = ({
   const thoughtsRef = useRef<import('./state/types.js').ThoughtItem[]>([]);
   const autoApproveRef = useRef(false);
   const acceptEditsRef = useRef(false);
+  const interruptedRef = useRef(false);
+
+  // Esc / Ctrl+C×2 while running: abort the turn; it then ends through the normal finish path.
+  const interrupt = useCallback(() => {
+    interruptedRef.current = true;
+    agent.abort();
+  }, [agent]);
 
   // Sync refs with state
   useEffect(() => { liveReasoningRef.current = state.liveReasoning; }, [state.liveReasoning]);
@@ -197,6 +203,17 @@ export const App: React.FC<AppProps> = ({
         return;
       }
 
+      // A turn is running: the agent hands this to the model before its next step.
+      // (InputPrompt keeps slash and ! commands as a draft until the turn ends.)
+      if (state.phase.type === 'running') {
+        agent.enqueue(trimmed);
+        setStaticItems((prev) => [
+          ...prev,
+          { id: `queued-${Date.now()}`, type: 'user-badge', text: trimmed },
+        ]);
+        return;
+      }
+
       // Build command context
       const cmdCtx: CommandContext = {
         agent,
@@ -219,7 +236,6 @@ export const App: React.FC<AppProps> = ({
         providerName,
         modelName,
         envVarCount,
-        isStreaming,
         turnCounter,
         ctrlCCount,
         branchPoints,
@@ -311,6 +327,7 @@ export const App: React.FC<AppProps> = ({
 
       dispatch({ type: 'START_RUN' });
       snapshotManager?.startTurn();
+      interruptedRef.current = false;
 
       const startTime = Date.now();
       let fullResponse = '';
@@ -335,27 +352,11 @@ export const App: React.FC<AppProps> = ({
       }
 
       try {
-        if (isStreaming) {
-          const stream = agent.streamChat(agentInput);
-          for await (const chunk of stream) {
-            if (state.phase.type === 'running' && (state.phase as any).cancelled) break;
-            fullResponse += chunk;
-            dispatch({ type: 'STREAM_CHUNK', chunk });
-          }
-        } else {
-          fullResponse = await agent.chat(agentInput);
-          // Simulate progressive text reveal for better UX in blocking mode
-          const CHARS_PER_TICK = 60;
-          const TICK_MS = 12;
-          let offset = 0;
-          while (offset < fullResponse.length) {
-            const end = Math.min(offset + CHARS_PER_TICK, fullResponse.length);
-            dispatch({ type: 'STREAM_CHUNK', chunk: fullResponse.slice(offset, end) });
-            offset = end;
-            if (offset < fullResponse.length) {
-              await new Promise(r => setTimeout(r, TICK_MS));
-            }
-          }
+        // Streaming or blocking is the agent's transport choice; either way text arrives
+        // as each step produces it.
+        for await (const chunk of agent.streamChat(agentInput)) {
+          fullResponse += chunk;
+          dispatch({ type: 'STREAM_CHUNK', chunk });
         }
       } catch (error: unknown) {
         logError(error, 'Chat');
@@ -399,16 +400,17 @@ export const App: React.FC<AppProps> = ({
       }
 
       if (fullResponse) {
-        const renderedContent = isStreaming ? fullResponse : renderMarkdown(fullResponse);
+        const renderedContent = renderMarkdown(fullResponse);
         const usagePct = agent.getTokenUsagePct();
         const usageItems: StaticItem[] = [];
 
-        if (usagePct >= COMPACTION_STAGE1_PCT) {
+        // Warn from 10 points below automatic compaction; red once the next turn will compact.
+        if (usagePct >= COMPACTION_AUTO_PCT - 0.1) {
           const pctStr = Math.round(usagePct * 100);
           const barLen = 20;
           const filled = Math.round(usagePct * barLen);
           const bar = '█'.repeat(filled) + '░'.repeat(barLen - filled);
-          const color = usagePct >= 0.90 ? chalk.red : chalk.yellow;
+          const color = usagePct >= COMPACTION_AUTO_PCT ? chalk.red : chalk.yellow;
           usageItems.push({
             id: `ctx-${turnId}`,
             type: 'user' as const,
@@ -427,9 +429,16 @@ export const App: React.FC<AppProps> = ({
         ]);
       }
 
+      if (interruptedRef.current) {
+        setStaticItems((prev) => [
+          ...prev,
+          { id: `interrupted-${turnId}`, type: 'system' as const, content: chalk.yellow('  Interrupted.') },
+        ]);
+      }
+
       dispatch({ type: 'FINISH_RUN', response: fullResponse, sessionCostStr });
     },
-    [agent, isStreaming, state.history, state.phase, state.planMode, exit, snapshotManager],
+    [agent, state.history, state.phase, state.planMode, exit, snapshotManager],
   );
 
   // ---------------------------------------------------------------------------
@@ -463,20 +472,6 @@ export const App: React.FC<AppProps> = ({
           pauseFns.pause();
           dispatch({ type: 'PAUSE_RUN' });
         }
-      }
-    },
-    { isActive: state.phase.type === 'running' },
-  );
-
-  // Ctrl+B — background current task
-  useInput(
-    (input, key) => {
-      if (key.ctrl && input === 'b') {
-        dispatch({ type: 'CANCEL_RUN' });
-        setStaticItems(prev => [...prev, {
-          id: `bg-${Date.now()}`, type: 'system' as const,
-          content: chalk.yellow('  Task moved to background.'),
-        }]);
       }
     },
     { isActive: state.phase.type === 'running' },
@@ -574,7 +569,7 @@ export const App: React.FC<AppProps> = ({
         if (state.phase.type === 'running') {
           ctrlCCount.current++;
           if (ctrlCCount.current >= 2) {
-            dispatch({ type: 'CANCEL_RUN' });
+            interrupt();
           }
         } else {
           exit();
@@ -639,6 +634,7 @@ export const App: React.FC<AppProps> = ({
         <Box borderStyle="round" borderColor={theme.colors.border} paddingX={1} width="100%">
           <InputPrompt
             onSubmit={handleSubmit}
+            onInterrupt={interrupt}
             extraCommands={customCommands}
             dimmed={state.phase.type === 'running'}
             vimMode={state.vimMode}
