@@ -1,17 +1,17 @@
 {
   "name": "pistachio",
-  "version": "0.3.8",
+  "version": "0.4.0",
   "type": "module",
-  "description": "",
+  "description": "A small coding agent for the terminal",
   "main": "dist/cli.js",
   "bin": {
     "pistachio": "dist/cli.js"
   },
   "scripts": {
     "build": "tsc && chmod +x dist/cli.js",
-    "start": "NODE_EXTRA_CA_CERTS=./ca-cert.pem node dist/cli.js chat",
+    "start": "NODE_EXTRA_CA_CERTS=./ca-cert.pem node dist/cli.js",
     "test": "vitest run src",
-    "smoke": "node smoke-test.mjs",
+    "eval": "node evals/run.mjs",
     "lint": "eslint 'src/**/*.ts'",
     "format": "prettier --write 'src/**/*.ts'"
   },
@@ -19,46 +19,29 @@
   "author": "",
   "license": "ISC",
   "devDependencies": {
-    "@types/better-sqlite3": "^7.6.13",
-    "@types/diff": "^7.0.2",
-    "@types/marked-terminal": "^6.1.1",
     "@types/node": "^25.2.3",
-    "@types/react": "^19.2.14",
     "@typescript-eslint/eslint-plugin": "^8.56.0",
     "@typescript-eslint/parser": "^8.56.0",
     "eslint": "^10.0.0",
     "eslint-config-prettier": "^10.1.8",
     "eslint-plugin-prettier": "^5.5.5",
-    "ink-testing-library": "^4.0.0",
     "prettier": "^3.8.1",
-    "ts-node": "^10.9.2",
     "typescript": "^5.9.3",
     "vitest": "^4.0.18"
   },
   "dependencies": {
     "@ai-sdk/anthropic": "^3.0.45",
+    "@ai-sdk/google": "^3.0.152",
     "@ai-sdk/google-vertex": "^4.0.61",
     "@ai-sdk/openai": "^3.0.30",
-    "@hono/node-server": "^1.19.9",
-    "@inkjs/ui": "^2.0.0",
     "ai": "^6.0.92",
-    "better-sqlite3": "^12.11.1",
     "chalk": "^5.6.2",
-    "commander": "^14.0.3",
     "conf": "^15.1.0",
-    "diff": "^8.0.3",
     "dotenv": "^17.3.1",
-    "figures": "^6.1.0",
-    "google-auth-library": "^10.5.0",
-    "hono": "^4.12.2",
-    "ignore": "^7.0.5",
-    "ink": "^6.8.0",
-    "js-tiktoken": "^1.0.21",
-    "marked": "^15.0.12",
-    "marked-terminal": "^7.3.0",
     "ollama-ai-provider-v2": "^3.3.1",
-    "react": "^19.2.4",
-    "winston": "^3.19.0",
     "zod": "^4.3.6"
-  }
+  },
+  "files": [
+    "dist"
+  ]
 }
