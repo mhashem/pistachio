@@ -5,7 +5,53 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [0.3.9] - 2026-10-01 — Core loop correctness and tool diet
+## [Unreleased]
+
+## [0.4.0] - 2026-12-06
+
+A rewrite in the style of [Pi](https://github.com/badlogic/pi-mono): a few tools the model already knows, a short prompt, and no orchestration. The source went from about 19,000 lines in 150 files to about 1,150 lines in 7 (`src/{cli,agent,tools,providers,session,prompt,version}.ts`). Verified with `npm test` (17 tests) and `npm run eval`: 4/4 twice on `gemini-3.8-flash` (about 40k tokens per round) and 4/4 twice on local `gpt-oss:20b`.
+
+### Added
+- Gemini Developer API support: set `GEMINI_API_KEY` (or `pistachio config set geminiApiKey <key>`). Without a key, Gemini uses Vertex AI with OAuth2 as before. The stored `apiKey` setting is never used for Gemini, so an OAuth2 setup is not switched over by accident.
+- `--yolo` (alias `--dangerously-skip-permissions`) runs `write`, `edit` and `bash` without asking.
+- `PISTACHIO_PROVIDER` and `PISTACHIO_HOME` environment variables.
+- Context files: `AGENTS.md` or `CLAUDE.md` in every directory from `/` down to the working directory, plus `~/.pistachio/AGENTS.md`.
+- `-p` reports token usage (`tokens: N in, M out`) on stderr.
+- When an `edit` doesn't match, the error shows the closest line in the file. Weaker models otherwise re-send the same wrong `old_string`.
+- When Ollama rejects a malformed tool call (`error parsing tool call`), the model is told and retries instead of the turn ending.
+- `pistachio config unset <key>`.
+
+### Changed
+- **Breaking:** four tools, `read`, `write`, `edit` and `bash`, replace 18. Search, git, directory listing and web access go through `bash`. The `edit` parameters are `path`, `old_string` and `new_string`. The `bash` `timeout` is in milliseconds (default 120000, max 600000).
+- **Breaking:** the command line is `pistachio` (interactive) or `pistachio -p "<prompt>"` (one-shot, also reads piped stdin). `chat` is still accepted as a no-op word. The old subcommands and flags are gone (see Removed).
+- **Breaking:** approvals. `write`, `edit` and `bash` ask yes / no / always. "Always" for `bash` covers only that exact command; for `write` and `edit` it covers all file changes for the session. In `-p` mode without `--yolo` these tools are denied. Approval rules in `.agent/permissions.json` are no longer read.
+- **Breaking:** sessions are JSONL files in `~/.pistachio/sessions/<directory>/`, one message per line, saved after every step. `-c` continues the latest one for the directory. Earlier sessions are not migrated.
+- The interface is a plain readline prompt with streamed output in place of the Ink UI. Calls to `write`, `edit` and `bash` are shown (the command, or the diff) right before their approval question. End a line with `\` to continue it. The commands are `/new`, `/compact` and `/exit`.
+- The system prompt is about 20 lines.
+- Compaction summarizes everything except the last few messages once the estimated context passes 80% of the window. It never separates a tool result from its call. The estimate is the last reported usage plus what was added since, so a large tool result counts before the next request.
+- Gemini's default model is `gemini-3.8-flash`, Ollama's is `qwen3-coder:30b`, and Claude's is `claude-sonnet-4-6`.
+- Vertex AI OAuth2 tokens come from a small fetch-based cache instead of the google-auth-library client.
+- Settings stay in the same config file (Conf `pistachio`), so existing settings keep working.
+- Evals run each task's project alone in its own folder, with the session store next to it, and pass `--yolo` instead of writing a permissions file.
+
+### Removed
+- **Breaking:** subagents (`task_agent`), MCP servers, LSP tools, hooks, skills, custom slash commands, agent profiles and plan mode, worktrees (`--worktree`), snapshots, the todo, memory, web fetch, web search and clarification tools, images and vision, the OS sandbox and bash parser, the model registry, cost tracking and `maxSessionCost`, `effortLevel`, `autoMemory`, `streaming: false` (blocking mode), `--output-format`, and the debug log in `.agent/logs/`.
+- The `mock` provider.
+- Dependencies: `ink`, `react`, `@inkjs/ui`, `commander`, `winston`, `marked`, `marked-terminal`, `js-tiktoken`, `diff`, `figures`, `ignore`, `google-auth-library`, and the dev dependencies `ink-testing-library`, `ts-node`, `@types/react`, `@types/diff` and `@types/marked-terminal`.
+- `smoke-test.mjs`, `test-ollama.mjs`, `fix-agent.mjs` and `fix-llm-stream.mjs`.
+
+### Fixed
+- After Ctrl+C, the next turn no longer picks the cancelled request up again: the history records `[Cancelled by the user]`.
+- Ctrl+C while an approval question is open cancels the question. The next input is no longer taken as its answer.
+- `web_fetch` no longer follows redirects to other hosts (the tool is gone).
+- Evals no longer pass by accident. A model that searched `..` found an earlier run's "All tests now pass" in a sibling folder and repeated it.
+
+### Security
+- Without `--yolo`, every `bash` command is asked unless "always" was chosen for that exact command. There are no allow or deny pattern rules any more. With `--yolo` nothing is asked: use it only in a disposable directory or a container.
+
+## [0.3.9] - 2026-10-01
+
+Core loop correctness and tool diet.
 
 Fixes from the 2026-09-30 audit ("how does Pistachio become a second Claude Code?"). Each bug
 was reproduced by running the compiled code before the change and re-checked after it.
@@ -311,7 +357,9 @@ Related changes:
   turn are never cached.
 - `categorizeError` (`src/core/errors.ts`) and `src/providers/ai-sdk/gemini-errors.ts` are now unused.
 
-## [Unreleased] - The "Ponytail" Architectural Refactor
+## [0.3.8] - 2026-09-20
+
+The "Ponytail" architectural refactor (commits 4f02a2e to 58cf40c; the package version stayed 0.3.8).
 
 ### Removed (Executed in PR #16)
 - **Circuit Breaker (`circuit-breaker.ts`)**: Removed the microservice-style closed/half-open/open state machine in favor of standard AI SDK retries and fast failures.

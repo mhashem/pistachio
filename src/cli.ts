@@ -1,939 +1,333 @@
 #!/usr/bin/env node
-import { Command } from 'commander';
+import * as readline from 'node:readline/promises';
+import { parseArgs } from 'node:util';
 import chalk from 'chalk';
-import { AgentCoreV2 } from './core/agent.js';
-import { ContextManager } from './core/context-manager.js';
-import { createModel } from './providers/ai-sdk/index.js';
-import { selectCompactionModel } from './core/model-registry.js';
-import { adaptTools } from './tools/adapter/index.js';
-import type { SpinnerFns } from './tools/adapter/middleware.js';
-import {
-  EditFileTool,
-  ListDirectoryTool,
-  ReadFileTool,
-  WriteFileTool,
-} from './tools/file-system.js';
-import { MemoryWriteTool } from './tools/memory.js';
-import { AskUserClarificationTool } from './tools/clarification.js';
-import { FindFilesTool, SearchFilesTool } from './tools/search.js';
-import { RunShellCommandTool } from './tools/shell.js';
-import { ShellSession } from './tools/shell-session.js';
-import {
-  isSandboxAvailable,
-  type SandboxConfig,
-  DEFAULT_SANDBOX_CONFIG,
-} from './sandbox/sandbox.js';
-import { TodoStore, TodoWriteTool } from './tools/todo.js';
-import { WebFetchTool } from './tools/web.js';
-import { WebSearchTool } from './tools/web-search.js';
-import { SubagentTool } from './tools/subagent.js';
-import {
-  LspDiagnosticsTool,
-  LspHoverTool,
-  LspDefinitionTool,
-  LspReferencesTool,
-  type LspClientRef,
-} from './tools/lsp-tools.js';
-import { detectPrimaryLanguageServer } from './lsp/detector.js';
-import { LspClient } from './lsp/client.js';
-import { type Tool } from './types/tools.js';
-import type { ToolSet } from 'ai';
-import { config } from './core/config.js';
-import { validateConfig } from './core/config-validator.js';
-import { AgentRegistry } from './core/agent-registry.js';
-import { BUILD_PROFILE, type AgentProfile } from './core/agent-profiles.js';
-import { loadAgentDefinitions } from './core/agent-loader.js';
-import { SessionStore } from './core/session-store.js';
-import { logger, setLoggerSession } from './core/logger.js';
+import Conf from 'conf';
 import * as dotenv from 'dotenv';
-import figures from 'figures';
-import type { ClarificationFns, HitlFns, ToolStatusFns } from './ui/helpers.js';
-import { HookRunner } from './hooks/hook-runner.js';
-import { LLMHooks } from './hooks/llm-hooks.js';
-import { SnapshotManager } from './snapshots/snapshot-manager.js';
-import { loadMcpConfig, buildMcpTools } from './mcp/loader.js';
-import type { McpClient } from './mcp/client.js';
-import { WorktreeManager, isGitRepo, getGitRoot } from './core/worktree.js';
-import { InvokeSkillTool } from './tools/skill.js';
-import { PermissionManager } from './core/permissions.js';
-import { loadCustomCommands } from './core/command-loader.js';
-
-import * as fs from 'fs/promises';
-import * as path from 'path';
-
-// Suppress dotenv's own console output; we surface env info in the session header.
-const dotenvResult = dotenv.config({ quiet: true } as any);
-
+import { Agent, errorText, type AgentEvent } from './agent.js';
+import { systemPrompt } from './prompt.js';
+import {
+  contextWindow,
+  createModel,
+  DEFAULT_MODELS,
+  providerOptions,
+  type ModelConfig,
+  type ProviderName,
+} from './providers.js';
+import { Session } from './session.js';
+import { createTools, type Approve } from './tools.js';
 import { VERSION } from './version.js';
 
-// ---------------------------------------------------------------------------
-// No-op spinner — Ink handles spinner display via React state.
-// The SpinnerFns interface is kept so the AI SDK adapter can signal
-// start/stop, which App.tsx intercepts via the spinnerFns bridge.
-// ---------------------------------------------------------------------------
-class NoOpSpinner {
-  stop(): void {}
-  start(_text: string): void {}
+dotenv.config({ quiet: true });
+
+const HELP = `pistachio ${VERSION} — a small coding agent
+
+Usage:
+  pistachio                     interactive session
+  pistachio -p "prompt"         run one prompt and print the answer (also reads piped stdin)
+  pistachio config [get|set|unset] [key] [value]
+
+Options:
+  --provider <name>   claude | openai | gemini | ollama
+  --model <id>        model id for the provider
+  -c, --continue      continue the last session in this directory
+  --yolo              run write/edit/bash without asking
+  -h, --help          show this help
+  -v, --version       show the version
+
+In a session: /new  /compact  /exit.  Ctrl+C cancels the running turn; twice at the prompt exits.
+Context files: ~/.pistachio/AGENTS.md and AGENTS.md or CLAUDE.md from / down to the working directory.`;
+
+// Settings live where earlier versions kept them, so existing configs keep working.
+const settings = new Conf<Record<string, any>>({ projectName: 'pistachio' });
+
+const { values: opts, positionals } = parseArgs({
+  allowPositionals: true,
+  options: {
+    print: { type: 'string', short: 'p' },
+    provider: { type: 'string' },
+    model: { type: 'string' },
+    continue: { type: 'boolean', short: 'c' },
+    yolo: { type: 'boolean' },
+    'dangerously-skip-permissions': { type: 'boolean' },
+    help: { type: 'boolean', short: 'h' },
+    version: { type: 'boolean', short: 'v' },
+  },
+});
+if (positionals[0] === 'chat') positionals.shift(); // the old subcommand name
+
+function modelConfig(): ModelConfig {
+  const provider = (
+    opts.provider ??
+    process.env.PISTACHIO_PROVIDER ??
+    settings.get('provider') ??
+    'gemini'
+  ).replace(/^anthropic$/, 'claude') as ProviderName;
+  // A stored model belongs to the stored provider; --provider something-else uses that provider's default.
+  const stored = provider === settings.get('provider') ? settings.get('model') : undefined;
+  const envModel = { gemini: process.env.GEMINI_MODEL, ollama: process.env.OLLAMA_MODEL }[
+    provider as string
+  ];
+  const envKey = { claude: process.env.ANTHROPIC_API_KEY, openai: process.env.OPENAI_API_KEY }[
+    provider as string
+  ];
+  const oauth = settings.get('geminiOAuth2') ?? {};
+  return {
+    provider,
+    model: opts.model ?? envModel ?? stored ?? DEFAULT_MODELS[provider],
+    // The shared stored apiKey isn't used for Gemini: it would switch an OAuth2/Vertex setup to the Developer API.
+    apiKey:
+      provider === 'gemini'
+        ? (process.env.GEMINI_API_KEY ?? settings.get('geminiApiKey'))
+        : (envKey ?? settings.get('apiKey')),
+    ollamaHost: process.env.OLLAMA_HOST ?? settings.get('ollamaHost'),
+    gemini: {
+      baseURL: process.env.GEMINI_BASE_URL ?? settings.get('geminiBaseURL'),
+      project: process.env.GEMINI_PROJECT ?? settings.get('geminiProject'),
+      location: process.env.GEMINI_LOCATION ?? settings.get('geminiLocation'),
+      tokenUrl: process.env.GEMINI_OAUTH2_TOKEN_URL ?? oauth.tokenUrl,
+      clientId: process.env.GEMINI_OAUTH2_CLIENT_ID ?? oauth.clientId,
+      clientSecret: process.env.GEMINI_OAUTH2_CLIENT_SECRET ?? oauth.clientSecret,
+    },
+  };
 }
 
-const program = new Command();
+function configCommand([action = 'list', key, ...rest]: string[]) {
+  const value = rest.join(' ');
+  if (action === 'set' && key)
+    settings.set(key, /^-?\d+(\.\d+)?$/.test(value) ? Number(value) : value);
+  else if (action === 'unset' && key) settings.delete(key);
+  else if (action === 'get' && key) console.log(settings.get(key) ?? '');
+  else {
+    const { apiKey, geminiOAuth2, ...shown } = settings.store;
+    console.log(
+      JSON.stringify(
+        { ...shown, apiKey: apiKey && '***', geminiOAuth2: geminiOAuth2 && '***' },
+        null,
+        2,
+      ),
+    );
+    console.log(chalk.dim(settings.path));
+  }
+}
 
-// ---------------------------------------------------------------------------
-// Stdin reader for pipe input (headless mode)
-// ---------------------------------------------------------------------------
+const APPROVED_TOOLS = ['write', 'edit', 'bash'];
+
+// ── Rendering ────────────────────────────────────────────────────────────────
+
+const preview = (s: string, n: number) =>
+  s.split('\n').slice(0, n).join('\n') + (s.split('\n').length > n ? '\n…' : '');
+const indent = (s: string) => s.replace(/^/gm, '  ');
+
+function describeCall(name: string, a: any): string {
+  if (name === 'bash') return `${chalk.bold('bash')} ${a.command}`;
+  if (name === 'read') return `${chalk.bold('read')} ${a.path}${a.offset ? `:${a.offset}` : ''}`;
+  if (name === 'edit') {
+    const lines = (s: string, sign: string, color: (s: string) => string) =>
+      preview(String(s ?? ''), 12)
+        .split('\n')
+        .map((l) => color(`${sign} ${l}`))
+        .join('\n');
+    return `${chalk.bold('edit')} ${a.path}\n${indent(lines(a.old_string, '-', chalk.red))}\n${indent(lines(a.new_string, '+', chalk.green))}`;
+  }
+  if (name === 'write')
+    return `${chalk.bold('write')} ${a.path} ${chalk.dim(`(${String(a.content ?? '').split('\n').length} lines)`)}`;
+  return `${chalk.bold(name)} ${JSON.stringify(a)}`;
+}
+
+/**
+ * Interactive: everything to stdout. Print mode: the answer to stdout, everything else to stderr.
+ * Calls to write/edit/bash are shown by `showCall` when they are approved, so the line comes
+ * right before the question and in the order they run.
+ */
+function renderer(print: boolean) {
+  const out = (s: string) => process.stdout.write(s);
+  const info = (s: string) => (print ? process.stderr : process.stdout).write(s);
+  let atLineStart = true;
+  let inReasoning = false;
+  const newline = () => {
+    if (!atLineStart) info('\n');
+    atLineStart = true;
+  };
+  const showCall = (name: string, args: any) => {
+    newline();
+    info(chalk.cyan('● ') + describeCall(name, args) + '\n');
+  };
+  const onEvent = (e: AgentEvent) => {
+    if (e.type !== 'reasoning' && inReasoning) {
+      inReasoning = false;
+      newline();
+    }
+    switch (e.type) {
+      case 'text':
+        out(e.text);
+        atLineStart = e.text.endsWith('\n');
+        break;
+      case 'reasoning':
+        if (print) break;
+        inReasoning = true;
+        info(chalk.dim.italic(e.text));
+        atLineStart = e.text.endsWith('\n');
+        break;
+      case 'tool-call':
+        if (!APPROVED_TOOLS.includes(e.name)) showCall(e.name, e.args);
+        break;
+      case 'tool-result':
+        if (e.isError) info(chalk.red(indent(preview(e.output, 6))) + '\n');
+        else if (e.name === 'bash')
+          info(chalk.dim(indent(preview(e.output.split('\n').slice(-6).join('\n'), 6))) + '\n');
+        break;
+      case 'compacted':
+        newline();
+        info(chalk.dim(`[compacted context: ~${e.before} → ~${e.after} tokens]\n`));
+        break;
+    }
+  };
+  return { onEvent, showCall };
+}
+
+// ── Main ─────────────────────────────────────────────────────────────────────
+
 async function readStdin(): Promise<string> {
-  return new Promise((resolve) => {
-    let data = '';
-    process.stdin.setEncoding('utf8');
-    process.stdin.on('data', (chunk) => {
-      data += chunk;
-    });
-    process.stdin.on('end', () => resolve(data.trim()));
-    // Timeout if no data arrives within 100ms (means no pipe)
-    setTimeout(() => {
-      if (!data) resolve('');
-    }, 100);
-  });
+  if (process.stdin.isTTY) return '';
+  let data = '';
+  for await (const chunk of process.stdin) data += chunk;
+  return data.trim();
 }
 
-// ---------------------------------------------------------------------------
-// First-run onboarding check
-// ---------------------------------------------------------------------------
+async function main() {
+  if (opts.help) return console.log(HELP);
+  if (opts.version) return console.log(VERSION);
+  if (positionals[0] === 'config') return configCommand(positionals.slice(1));
 
-const ENV_KEY_MAP: Record<string, string[]> = {
-  openai: ['OPENAI_API_KEY'],
-  claude: ['ANTHROPIC_API_KEY'],
-};
+  const cfg = modelConfig();
+  if ((cfg.provider === 'claude' || cfg.provider === 'openai') && !cfg.apiKey) {
+    throw new Error(
+      `No API key for ${cfg.provider}. Set ${cfg.provider === 'claude' ? 'ANTHROPIC_API_KEY' : 'OPENAI_API_KEY'} or run: pistachio config set apiKey <key>`,
+    );
+  }
 
-// ---------------------------------------------------------------------------
-// Main chat session
-// ---------------------------------------------------------------------------
-interface ChatOptions {
-  provider?: string;
-  worktree?: string | true;
-  print?: string;
-  continue?: boolean;
-  outputFormat?: 'text' | 'json';
-  dangerouslySkipPermissions?: boolean;
-}
+  const cwd = process.cwd();
+  const piped = opts.print === undefined && positionals.length === 0 ? await readStdin() : '';
+  const printPrompt = [opts.print, positionals.join(' '), piped].filter(Boolean).join('\n\n');
+  const print = printPrompt !== '';
+  const yolo = Boolean(opts.yolo || opts['dangerously-skip-permissions']);
 
-const startChat = async (options: ChatOptions) => {
-  try {
-    logger.info('Starting Pistachio session');
+  const previous = opts.continue ? Session.latest(cwd) : undefined;
+  const session = previous ?? Session.create(cwd);
+  let rl: readline.Interface | undefined;
+  const always = new Set<string>();
 
-    // -------------------------------------------------------------------
-    // Worktree isolation — create an isolated git worktree if requested
-    // -------------------------------------------------------------------
-    let worktreeManager: WorktreeManager | undefined;
-    let workingDir = process.cwd();
-
-    if (options.worktree !== undefined) {
-      if (!(await isGitRepo(workingDir))) {
-        console.error(chalk.red(`${figures.cross} --worktree requires a git repository`));
-        process.exit(1);
-      }
-      const repoRoot = await getGitRoot(workingDir);
-      const worktreeName = typeof options.worktree === 'string' ? options.worktree : undefined;
-      worktreeManager = new WorktreeManager(repoRoot, worktreeName);
-      workingDir = await worktreeManager.create();
-      process.chdir(workingDir);
-      console.log(chalk.green(`${figures.tick} Working in isolated worktree: ${workingDir}`));
-      console.log(chalk.dim(`  Branch: ${worktreeManager.getBranch()}`));
-    }
-
-    const providerName = options.provider ?? config.get('provider');
-
-    // S52: Config validation at startup (for the provider this run uses)
-    const configIssues = validateConfig(providerName);
-    const configErrors = configIssues.filter((i) => i.level === 'error');
-    const configWarnings = configIssues.filter((i) => i.level === 'warning');
-    for (const w of configWarnings) {
-      logger.warn(`Config: ${w.message}`);
-    }
-    if (configErrors.length > 0) {
-      for (const e of configErrors) {
-        console.error(chalk.red(`${figures.cross} Config error [${e.key}]: ${e.message}`));
-      }
-    }
-
-    const contextManager = new ContextManager();
-    await contextManager.loadContext(process.cwd());
-
-    // Resolve Gemini OAuth2 config (env vars → config store fallback)
-    const geminiOAuth2 =
-      providerName === 'gemini'
-        ? (() => {
-            const tokenUrl =
-              process.env.GEMINI_OAUTH2_TOKEN_URL ?? config.get('geminiOAuth2')?.tokenUrl;
-            const clientId =
-              process.env.GEMINI_OAUTH2_CLIENT_ID ?? config.get('geminiOAuth2')?.clientId;
-            const clientSecret =
-              process.env.GEMINI_OAUTH2_CLIENT_SECRET ?? config.get('geminiOAuth2')?.clientSecret;
-            if (tokenUrl && clientId && clientSecret) {
-              return { tokenUrl, clientId, clientSecret };
-            }
-            return undefined;
-          })()
-        : undefined;
-
-    // Resolve Gemini base URL
-    const geminiBaseURL =
-      providerName === 'gemini'
-        ? (process.env.GEMINI_BASE_URL ?? config.get('geminiBaseURL') ?? undefined)
-        : undefined;
-
-    // Resolve Gemini Project and Location
-    const geminiProject =
-      providerName === 'gemini'
-        ? (process.env.GEMINI_PROJECT ?? config.get('geminiProject') ?? undefined)
-        : undefined;
-    const geminiLocation =
-      providerName === 'gemini'
-        ? (process.env.GEMINI_LOCATION ?? config.get('geminiLocation') ?? undefined)
-        : undefined;
-
-    // Gemini requires OAuth2
-    if (providerName === 'gemini' && !geminiOAuth2) {
-      console.error(chalk.red(`${figures.cross} OAuth2 config required for Gemini.`));
-      console.log(
-        chalk.dim(
-          '  Set env: GEMINI_OAUTH2_TOKEN_URL, GEMINI_OAUTH2_CLIENT_ID, GEMINI_OAUTH2_CLIENT_SECRET',
+  const ui = renderer(print);
+  const approve: Approve = async (name, args, signal) => {
+    ui.showCall(name, args);
+    const key = name === 'bash' ? `bash:${args.command}` : 'files';
+    if (yolo || always.has(key)) return true;
+    if (!rl) {
+      process.stderr.write(
+        chalk.yellow(
+          `  Denied: nobody to ask. Pass --yolo to allow write/edit/bash in print mode.\n`,
         ),
       );
-      process.exit(1);
+      return false;
     }
+    const scope = name === 'bash' ? 'this command' : 'file changes';
+    const question = chalk.yellow(`  Allow? [y]es / [n]o / [a]lways for ${scope} `);
+    // Cancelling the turn cancels the question too, so the next input isn't taken as the answer.
+    const answer = await rl
+      .question(question, { signal: signal ?? new AbortController().signal })
+      .catch(() => 'n');
+    if (/^a/i.test(answer.trim())) always.add(key);
+    return /^[ya]/i.test(answer.trim());
+  };
 
-    // Resolve API key (all providers except mock, ollama, and gemini)
-    let apiKey: string | undefined;
-    if (providerName !== 'mock' && providerName !== 'gemini') {
-      const envKeys = ENV_KEY_MAP[providerName as string] ?? [];
-      apiKey =
-        config.get('apiKey') ||
-        envKeys.reduce<string | undefined>((found, key) => found || process.env[key], undefined);
-      if (!apiKey && providerName !== 'ollama') {
-        console.error(chalk.red(`${figures.cross} API key not set for "${providerName}".`));
-        console.log(chalk.dim('  Run: pistachio config set apiKey <your-key>'));
-        if (envKeys.length > 0) {
-          console.log(chalk.dim(`  Or set env: ${envKeys.join(' or ')}`));
-        }
-        process.exit(1);
-      }
-    }
+  const agent = new Agent({
+    model: createModel(cfg),
+    system: systemPrompt(cwd),
+    tools: createTools(cwd, approve),
+    contextWindow: contextWindow(cfg.provider),
+    providerOptions: providerOptions(cfg),
+    session,
+    messages: previous?.load(),
+    maxSteps: Number(settings.get('maxSteps')) || 100,
+  });
 
-    // Resolve model name. The stored model belongs to the stored provider: with `--provider`
-    // set to another one, that provider's default applies (OpenAI/Claude defaults live in
-    // their factories).
-    const storedModel = providerName === config.get('provider') ? config.get('model') : undefined;
-    const modelName =
-      providerName === 'gemini'
-        ? (process.env.GEMINI_MODEL ?? storedModel ?? 'gemini-2.5-flash')
-        : providerName === 'ollama'
-          ? (process.env.OLLAMA_MODEL ?? storedModel ?? 'llama3.2')
-          : storedModel;
-
-    const geminiOptions =
-      providerName === 'gemini'
-        ? {
-            baseURL: geminiBaseURL,
-            project: geminiProject,
-            location: geminiLocation,
-            oauth2: geminiOAuth2!, // Guaranteed by guard above
-          }
-        : undefined;
-
-    // Ollama-specific: host configuration
-    const host =
-      providerName === 'ollama' ? (process.env.OLLAMA_HOST ?? config.get('ollamaHost')) : undefined;
-
-    if (providerName === 'gemini') {
-      logger.debug(
-        `Gemini: model=${modelName} project=${geminiProject} location=${geminiLocation} baseURL=${geminiBaseURL ?? 'default'} auth=oauth2`,
+  if (print) {
+    try {
+      await agent.prompt(printPrompt, ui.onEvent);
+    } finally {
+      process.stderr.write(
+        chalk.dim(`\ntokens: ${agent.usage.input} in, ${agent.usage.output} out\n`),
       );
-    } else if (providerName === 'ollama') {
-      logger.debug(`Ollama: model=${modelName} host=${host}`);
     }
-
-    let model;
-    try {
-      model = createModel({
-        provider: providerName as any,
-        apiKey,
-        model: modelName,
-        geminiOptions,
-        host,
-      });
-    } catch (err: unknown) {
-      const msg = err instanceof Error ? err.message : String(err);
-      console.error(chalk.red(`${figures.cross} ${msg}`));
-      process.exit(1);
-    }
-
-    // G12: Set provider ID on context for provider-specific prompt sections
-    contextManager.getProjectContext().providerId = providerName;
-
-    // -------------------------------------------------------------------
-    // Global spinner — shared across the session
-    // -------------------------------------------------------------------
-    const globalSpinner = new NoOpSpinner();
-
-    // -------------------------------------------------------------------
-    // Agent + tool registration
-    // -------------------------------------------------------------------
-
-    // HITL callback — wired to React state in App.tsx via HitlConfirm component
-    const hitlFns: HitlFns = {
-      request: () => Promise.resolve({ confirmed: false }), // default deny, overridden by App
-    };
-
-    // Sprint 33: Granular permission manager
-    const permissionManager = new PermissionManager();
-    // Set for -p / piped input: nobody is there to answer a prompt.
-    let headless = false;
-
-    const hitlConfirm = async (
-      toolName: string,
-      message?: string,
-      args?: unknown,
-      diffPreview?: string,
-    ): Promise<boolean> => {
-      globalSpinner.stop();
-
-      // Check granular permissions first (includes session-scoped allows)
-      const decision = permissionManager.evaluate(toolName, args);
-      if (decision === 'allow') return true;
-      if (decision === 'deny') return false;
-      // 'ask' or undefined → fall through to HITL
-
-      // Nobody to ask in headless mode: only rules (above) or the explicit flag approve.
-      // Was "approve everything" from a terminal and "deny everything" when piped.
-      if (options.dangerouslySkipPermissions) return true;
-      if (headless || !process.stdin.isTTY) {
-        process.stderr.write(
-          `Denied ${toolName}: needs approval (add an allow rule in .agent/permissions.json or pass --dangerously-skip-permissions)\n`,
-        );
-        return false;
-      }
-      const response = await hitlFns.request(toolName, message, diffPreview);
-
-      // I1: Session-scoped permission handling (for shell: this command, not all commands)
-      if (response.confirmed && response.allowTool) {
-        permissionManager.addSessionAllow(toolName, args);
-      }
-      // allowAll is handled by App.tsx dispatch (SET_AUTO_APPROVE)
-
-      return response.confirmed;
-    };
-
-    // Clarification callback — wired to React state in App.tsx via ClarificationPrompt
-    const clarificationFns: ClarificationFns = {
-      request: () => Promise.resolve(''), // default empty, overridden by App
-    };
-
-    const clarificationRequest = (question: string): Promise<string> => {
-      globalSpinner.stop();
-      if (!process.stdin.isTTY) return Promise.resolve('');
-      return clarificationFns.request(question);
-    };
-
-    // Tool status callbacks — wired to React state in App.tsx
-    const toolStatusFns: ToolStatusFns = {
-      onStart: () => {},
-      onEnd: () => {},
-    };
-
-    const wrapWithToolStatus = (t: Tool): Tool => {
-      const originalExecute = t.execute.bind(t);
-      return {
-        ...t,
-        execute: async (args: any, options?: { abortSignal?: AbortSignal }) => {
-          const execId = `exec-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
-          const startTime = Date.now();
-          toolStatusFns.onStart(execId, t.name, args);
-          try {
-            const result = await originalExecute(args, options);
-            const durationMs = Date.now() - startTime;
-            const output = typeof result === 'string' ? result : JSON.stringify(result);
-
-            // Enrich with extra metadata for specialized tool blocks
-            const extra: Record<string, any> = { durationMs };
-            if (t.name === 'run_shell_command' && args?.command) {
-              extra.command = args.command;
-
-              // Sprint 42: Track test failures for context injection
-              const cmd = args.command.toLowerCase();
-              const isTest =
-                /\b(vitest|jest|mocha|tap|pytest|cargo test|go test)\b/.test(cmd) ||
-                /\bnpm (run )?test\b/.test(cmd);
-              if (isTest) {
-                if (output.includes('✘ Tests FAILED') || output.includes('FAIL')) {
-                  toolStatusFns.lastTestFailure = output;
-                } else {
-                  toolStatusFns.lastTestFailure = undefined;
-                }
-              }
-            }
-            if ((t.name === 'edit_file' || t.name === 'write_file') && output) {
-              // Count +/- lines if output looks like a diff
-              const lines = output.split('\n');
-              let added = 0;
-              let removed = 0;
-              for (const line of lines) {
-                if (line.startsWith('+') && !line.startsWith('+++')) added++;
-                else if (line.startsWith('-') && !line.startsWith('---')) removed++;
-              }
-              if (added > 0 || removed > 0) {
-                extra.addedLines = added;
-                extra.removedLines = removed;
-              }
-            }
-
-            toolStatusFns.onEnd(execId, t.name, true, undefined, output, extra);
-            return result;
-          } catch (error: unknown) {
-            const msg = error instanceof Error ? error.message : String(error);
-            toolStatusFns.onEnd(execId, t.name, false, msg);
-            throw error;
-          }
-        },
-      };
-    };
-
-    // -------------------------------------------------------------------
-    // Core tools
-    // -------------------------------------------------------------------
-
-    // Lazy ToolSet ref — populated after adaptTools() to break the circular
-    // dependency between SubagentTool and the full adapted ToolSet.
-    const aiToolsRef: ToolSet = {};
-
-    // S44: Agent profile ref — declared early so plan tools can reference it at construction
-    const profileRef: { current: AgentProfile | undefined } = { current: BUILD_PROFILE };
-
-    // -------------------------------------------------------------------
-    // Sandbox configuration
-    // -------------------------------------------------------------------
-    const sandboxConf = config.get('sandbox') ?? DEFAULT_SANDBOX_CONFIG;
-    const sandboxConfig: SandboxConfig = {
-      enabled: sandboxConf.enabled ?? false,
-      allowNetwork: sandboxConf.allowNetwork ?? false,
-      additionalReadPaths: sandboxConf.additionalReadPaths ?? [],
-      additionalWritePaths: sandboxConf.additionalWritePaths ?? [],
-      destructivePatterns: sandboxConf.destructivePatterns ?? [],
-    };
-
-    if (sandboxConfig.enabled) {
-      const platform = isSandboxAvailable();
-      if (platform) {
-        logger.info(`Sandbox enabled — using ${platform}`);
-        console.log(chalk.green(`${figures.tick} Sandbox enabled (${platform})`));
-      } else {
-        logger.warn('Sandbox enabled in config but no sandbox runtime found (sandbox-exec/bwrap)');
-        console.log(
-          chalk.yellow(
-            `${figures.warning ?? '!'} Sandbox enabled but no runtime found — commands will run unsandboxed`,
-          ),
-        );
-      }
-    }
-
-    // Session ID — needed early for Docker container naming
-    const sessionId = `sess-${Date.now()}`;
-    setLoggerSession(sessionId);
-
-    const shellSession = new ShellSession(process.cwd(), sandboxConfig);
-
-    const todoStore = new TodoStore();
-    const todoStoreRef: { current: TodoStore } = { current: todoStore };
-
-    // S51: LSP client ref — lazily initialized when a language server is detected
-    const lspClientRef: LspClientRef = { current: null };
-
-    // Lazy ref for the root agent — populated after construction
-    const rootAgentRef: { current: AgentCoreV2 | null } = { current: null };
-
-    // Skills ref — points to context manager's skills for invoke_skill tool
-    const skillsRef: { current: import('./types/agent.js').Skill[] } = {
-      current: contextManager.getSkills(),
-    };
-
-    const coreTools: Tool[] = [
-      new ReadFileTool(),
-      new WriteFileTool(),
-      new ListDirectoryTool(),
-      new RunShellCommandTool(shellSession),
-      new WebFetchTool(),
-      new WebSearchTool(),
-      new SearchFilesTool(),
-      new FindFilesTool(),
-      new EditFileTool(),
-      new TodoWriteTool(todoStore),
-      new MemoryWriteTool(),
-      new AskUserClarificationTool(clarificationRequest),
-
-      // Sprint 29 → S46: SubagentTool with profiles, session persistence
-      // parentSessionId and sessionStore are set later, after SessionStore is created
-      new SubagentTool(model, {
-        getTools: () => aiToolsRef,
-        parentContext: contextManager.getProjectContext(),
-        repoRoot: process.cwd(),
-        emitFeedback: (event) => (toolStatusFns as any).onEvent?.(event),
-      }),
-      // S51: LSP-powered code intelligence tools
-      new LspDiagnosticsTool(process.cwd(), lspClientRef),
-      new LspHoverTool(process.cwd(), lspClientRef),
-      new LspDefinitionTool(process.cwd(), lspClientRef),
-      new LspReferencesTool(process.cwd(), lspClientRef),
-      // Skill invocation tool
-      new InvokeSkillTool(skillsRef),
-    ];
-
-    // -------------------------------------------------------------------
-    // MCP tools — loaded from .mcp.json if present
-    // -------------------------------------------------------------------
-    let mcpClients: McpClient[] = [];
-    const mcpConfig = await loadMcpConfig(process.cwd());
-    if (mcpConfig) {
-      try {
-        const { tools: mcpTools, clients } = await buildMcpTools(mcpConfig);
-        coreTools.push(...mcpTools);
-        mcpClients = clients;
-        if (mcpTools.length > 0) {
-          logger.info(`MCP: ${mcpTools.length} tool(s) loaded from .mcp.json`);
-        }
-      } catch (err: unknown) {
-        const msg = err instanceof Error ? err.message : String(err);
-        logger.error(`MCP loader error: ${msg}`);
-      }
-    }
-
-    // -------------------------------------------------------------------
-    // S51: LSP auto-detection and startup (non-blocking)
-    // -------------------------------------------------------------------
-    detectPrimaryLanguageServer(process.cwd())
-      .then(async (lspConfig) => {
-        if (!lspConfig) return;
-        logger.info(`LSP: Detected ${lspConfig.language} project — starting ${lspConfig.command}`);
-        try {
-          const client = new LspClient(lspConfig);
-          await client.start();
-          lspClientRef.current = client;
-          logger.info(`LSP: ${lspConfig.language} language server ready`);
-        } catch (err: unknown) {
-          const msg = err instanceof Error ? err.message : String(err);
-          logger.warn(`LSP: Failed to start ${lspConfig.command}: ${msg}`);
-        }
-      })
-      .catch((err: unknown) => {
-        const msg = err instanceof Error ? err.message : String(err);
-        logger.debug(`LSP detection skipped: ${msg}`);
-      });
-
-    const allTools: Tool[] = coreTools.map(wrapWithToolStatus);
-
-    const spinnerFns: SpinnerFns = {
-      stop: () => globalSpinner.stop(),
-      start: (text: string) => globalSpinner.start(text),
-    };
-
-    // Sprint 42: Plan mode ref — shared with adaptTools to block mutating tools
-    const planModeRef = { current: false };
-
-    // Phase 4: Pause gate for cooperative pause/resume
-    const { PauseGate } = await import('./core/pause-gate.js');
-    const pauseGate = new PauseGate();
-
-    // -------------------------------------------------------------------
-    // S44: Agent profile system — registry + active profile ref
-    // -------------------------------------------------------------------
-    const agentRegistry = new AgentRegistry();
-    agentRegistry.loadCustomProfiles(process.cwd());
-
-    // I1: Load declarative agent definitions from .agent/agents/*.md
-    // Note: loadCustomProfiles() above also loads .md files synchronously.
-    // This async path is kept for backward compatibility; duplicate registers are harmless.
-    const agentDefsDir = path.join(process.cwd(), '.agent', 'agents');
-    const customAgentDefs = await loadAgentDefinitions(agentDefsDir);
-    for (const def of customAgentDefs) {
-      agentRegistry.register(def.profile);
-    }
-
-    // M1: Wire agentRegistry to SubagentTool so custom agent types are resolvable
-    const subagentToolForRegistry = coreTools.find((t) => t.name === 'task_agent') as
-      | SubagentTool
-      | undefined;
-    if (subagentToolForRegistry) {
-      subagentToolForRegistry.agentRegistry = agentRegistry;
-    }
-
-    // profileRef declared earlier (before coreTools construction)
-
-    // -------------------------------------------------------------------
-    // Snapshot manager — undo/redo for file changes
-    // -------------------------------------------------------------------
-    const snapshotManager = new SnapshotManager(process.cwd());
-
-    // -------------------------------------------------------------------
-    // Hook runner — lifecycle hooks for tool execution
-    // -------------------------------------------------------------------
-    const hookRunner = new HookRunner(sessionId);
-
-    // Fire SessionStart hooks (non-blocking)
-    hookRunner.runHooks('SessionStart').catch((err: unknown) => {
-      const msg = err instanceof Error ? err.message : String(err);
-      logger.error(`SessionStart hook error: ${msg}`);
-    });
-
-    // Phase 6: Image buffer ref — populated after agent is created
-    const imageBufferRef: { current: import('./core/agent.js').BufferedImage[] | null } = {
-      current: null,
-    };
-
-    const aiTools = adaptTools(
-      allTools,
-      (toolName, _args, message, diffPreview) =>
-        hitlConfirm(toolName, message as string | undefined, _args, diffPreview),
-      spinnerFns,
-      hookRunner,
-      snapshotManager,
-      planModeRef,
-      sandboxConfig.destructivePatterns,
-      profileRef,
-      pauseGate,
-      imageBufferRef,
-      (event) => toolStatusFns.onEvent?.(event),
-    );
-
-    // Sprint 29: Populate lazy ref so SubagentTool can access the full ToolSet at execute() time
-    Object.assign(aiToolsRef, aiTools);
-
-    logger.info(
-      `Session ready — sessionId: ${sessionId}, provider: ${providerName}, model: ${modelName ?? providerName}, tools: ${allTools.length} (${coreTools.length} core + ${allTools.length - coreTools.length} mcp)`,
-    );
-
-    // LLM-level hook chain — register hooks here to transform system prompts,
-    // LLM params, or HTTP headers on every call (Sprint 23).
-    const llmHooks = new LLMHooks();
-
-    // -------------------------------------------------------------------
-    // S45: SQLite session persistence
-    // -------------------------------------------------------------------
-    let sessionStore: SessionStore | undefined;
-    try {
-      sessionStore = new SessionStore();
-      sessionStore.create({ id: sessionId, agentName: 'build' });
-      logger.info(`Session created: ${sessionId}`);
-
-      // S46: Wire sessionStore and parentSessionId to SubagentTool
-      const subagentTool = coreTools.find((t) => t.name === 'task_agent') as
-        | SubagentTool
-        | undefined;
-      if (subagentTool) {
-        subagentTool.sessionStore = sessionStore;
-        subagentTool.parentSessionId = sessionId;
-      }
-    } catch (err: unknown) {
-      const msg = err instanceof Error ? err.message : String(err);
-      logger.warn(`SessionStore init failed (falling back to in-memory): ${msg}`);
-      sessionStore = undefined;
-    }
-
-    // G7: Auto-select cheaper model for compaction/summarization
-    let compactionModel;
-    const compactionModelId = selectCompactionModel(providerName);
-    if (compactionModelId && compactionModelId !== modelName) {
-      try {
-        compactionModel = createModel({
-          provider: providerName as any,
-          apiKey,
-          model: compactionModelId,
-          geminiOptions,
-          host,
-        });
-        logger.info(`G7: Using ${compactionModelId} for compaction (cheaper than ${modelName})`);
-      } catch {
-        // Fall back to primary model if cheaper model creation fails
-        logger.info(`G7: Compaction model ${compactionModelId} unavailable, using primary model`);
-      }
-    }
-
-    const agent = new AgentCoreV2(
-      model,
-      contextManager.getProjectContext(),
-      contextManager.getSkills(),
-      aiTools,
-      {
-        maxSteps: config.get('maxSteps'),
-        streaming: config.get('streaming'),
-        llmHooks,
-        profile: BUILD_PROFILE,
-        sessionStore,
-        sessionId,
-        hookRunner,
-        compactionModel,
-        todoStore,
-      },
-    );
-    rootAgentRef.current = agent;
-    // Phase 6: Wire image buffer to agent
-    imageBufferRef.current = agent.imageBuffer;
-
-    // -------------------------------------------------------------------
-    // Session continue — restore last session if -c flag used
-    // S45: Try SQLite first, fall back to JSON files
-    // -------------------------------------------------------------------
-    if (options.continue) {
-      let resumed = false;
-
-      // Try SQLite first
-      if (sessionStore) {
-        try {
-          const latest = sessionStore.getLatest(process.cwd(), sessionId);
-          if (latest) {
-            const messages = sessionStore.getMessages(latest.id);
-            if (messages.length > 0) {
-              agent.loadHistory(messages as any);
-              sessionStore.replaceMessages(sessionId, messages); // so the next -c continues from here
-              logger.info(`Resumed session from SQLite: ${latest.id} (${latest.title})`);
-              if (!options.print) {
-                console.log(chalk.green(`${figures.tick} Resumed session: ${latest.title}`));
-              }
-              resumed = true;
-            }
-          }
-        } catch {
-          // Fall through to JSON
-        }
-      }
-
-      // Fall back to JSON files
-      if (!resumed) {
-        const sessDir = path.join(process.cwd(), '.agent', 'sessions');
-        try {
-          const files = (await fs.readdir(sessDir))
-            .filter((f) => f.endsWith('.json'))
-            .sort()
-            .reverse();
-          if (files.length > 0) {
-            const lastSession = path.join(sessDir, files[0]);
-            const raw = await fs.readFile(lastSession, 'utf-8');
-            const messages = JSON.parse(raw);
-            agent.loadHistory(messages);
-            logger.info(`Resumed session from JSON: ${files[0]}`);
-            if (!options.print) {
-              console.log(chalk.green(`${figures.tick} Resumed session: ${files[0]}`));
-            }
-          }
-        } catch {
-          // No sessions to resume — continue fresh
-        }
-      }
-    }
-
-    // -------------------------------------------------------------------
-    // Sprint 31: Headless mode — non-interactive, single-prompt execution
-    // -------------------------------------------------------------------
-    const headlessPrompt = options.print ?? (!process.stdin.isTTY ? await readStdin() : undefined);
-
-    if (headlessPrompt) {
-      logger.info(`Headless mode: prompt="${headlessPrompt.slice(0, 100)}"`);
-      headless = true;
-
-      try {
-        const response = await agent.chat(headlessPrompt);
-
-        if (options.outputFormat === 'json') {
-          const result = {
-            response,
-            model: modelName ?? providerName,
-            provider: providerName,
-            cost: agent.getSessionCost(),
-          };
-          process.stdout.write(JSON.stringify(result, null, 2) + '\n');
-        } else {
-          process.stdout.write(response + '\n');
-        }
-      } catch (error: unknown) {
-        const msg = error instanceof Error ? error.message : String(error);
-        if (options.outputFormat === 'json') {
-          process.stdout.write(JSON.stringify({ error: msg }) + '\n');
-        } else {
-          process.stderr.write(chalk.red(`Error: ${msg}\n`));
-        }
-        process.exit(1);
-      }
-
-      // Clean up and exit
-      for (const client of mcpClients) client.close();
-      process.exit(0);
-    }
-
-    // -------------------------------------------------------------------
-    // Interactive mode — Ink rendering
-    // -------------------------------------------------------------------
-    const envVarCount = dotenvResult.parsed ? Object.keys(dotenvResult.parsed).length : 0;
-    logger.info('Agent initialized and tools registered — UI rendering starting');
-
-    // Sprint 34: Load custom slash commands
-    const customCommands = await loadCustomCommands(process.cwd());
-
-    const React = await import('react');
-    const { render } = await import('ink');
-    const { App } = await import('./ui/App.js');
-    const { needsOnboarding } = await import('./ui/Onboarding.js');
-
-    // Clean up worktree on exit
-    if (worktreeManager) {
-      const wm = worktreeManager;
-      const cleanupWorktree = async () => {
-        if (await wm.hasChanges()) {
-          console.log(chalk.yellow(`\n  Worktree kept (has changes): ${wm.getPath()}`));
-          console.log(chalk.dim(`  Branch: ${wm.getBranch()}`));
-        } else {
-          await wm.remove();
-        }
-      };
-      process.on('exit', () => {
-        cleanupWorktree().catch(() => {});
-      });
-    }
-
-    // Close MCP server processes and SQLite on exit
-    let cleanedUp = false;
-    const cleanup = () => {
-      if (cleanedUp) return;
-      cleanedUp = true;
-
-      for (const client of mcpClients) {
-        client.close();
-      }
-      // S51: Stop LSP server
-      if (lspClientRef.current) {
-        lspClientRef.current.stop().catch(() => {});
-        lspClientRef.current = null;
-      }
-      if (sessionStore) {
-        sessionStore.updateStatus(sessionId, 'idle');
-        sessionStore.close();
-      }
-    };
-    process.on('exit', cleanup);
-    process.on('SIGINT', () => {
-      cleanup();
-      process.exit(0);
-    });
-
-    // Phase 4: Pause/resume callback bridge
-    const pauseFns = {
-      pause: () => {
-        pauseGate.pause();
-        contextManager.snapshotMtimes().catch(() => {});
-      },
-      resume: async () => {
-        const changedFiles = await contextManager.diffWorkspaceFiles();
-        if (changedFiles.length > 0) {
-          agent.injectSyntheticContext(
-            `[SYSTEM] Files changed while paused: ${changedFiles.join(', ')}. Review these changes.`,
-          );
-        }
-        pauseGate.resume();
-        return changedFiles;
-      },
-      cancel: () => {
-        agent.abort();
-        pauseGate.resume(); // Unblock any waiting tools
-      },
-      isPaused: () => pauseGate.isPaused,
-    };
-
-    render(
-      React.createElement(App, {
-        agent,
-        providerName: String(providerName),
-        modelName: String(modelName ?? providerName),
-        envVarCount,
-        spinnerFns,
-        toolStatusFns,
-        hitlFns,
-        clarificationFns,
-        snapshotManager,
-        showOnboarding: needsOnboarding(providerName),
-        customCommands,
-        planModeRef,
-        profileRef,
-        sessionStore,
-
-        pauseFns,
-        hookRunner,
-        agentRegistry,
-        skills: contextManager.getSkills(),
-        todoStoreRef,
-      }),
-    );
-  } catch (error: unknown) {
-    const msg = error instanceof Error ? error.message : String(error);
-    logger.error(`Fatal startup error: ${msg}`, {
-      stack: error instanceof Error ? error.stack : undefined,
-    });
-    console.error(chalk.red(`  ${figures.cross} ${msg}`));
-    process.exit(1);
+    process.stdout.write('\n');
+    return;
   }
-};
 
-// ---------------------------------------------------------------------------
-// CLI program definition
-// ---------------------------------------------------------------------------
-program.name('pistachio').description('AI Code Agent CLI').version(VERSION);
+  console.log(
+    chalk.bold('pistachio') +
+      chalk.dim(
+        ` ${VERSION} · ${cfg.provider}/${cfg.model} · ${yolo ? 'yolo' : 'asks before write/edit/bash'}`,
+      ),
+  );
+  if (previous)
+    console.log(chalk.dim(`Continuing ${previous.file} (${agent.messages.length} messages)`));
+  console.log(
+    chalk.dim('/new /compact /exit · Ctrl+C cancels · end a line with \\ for more lines\n'),
+  );
 
-program
-  .command('chat', { isDefault: true })
-  .description('Start an interactive chat session')
-  .option('--provider <provider>', 'LLM provider (gemini, openai, mock)')
-  .option('-p, --print <prompt>', 'Run a single prompt non-interactively (headless mode)')
-  .option('-c, --continue', 'Continue the most recent session')
-  .option('-w, --worktree [name]', 'Run in an isolated git worktree')
-  .option('--output-format <format>', 'Output format: text (default) or json', 'text')
-  .option(
-    '--dangerously-skip-permissions',
-    'Run tools without asking for approval; deny rules still apply (use only in a sandbox)',
-  )
-  .action(startChat);
+  rl = readline.createInterface({ input: process.stdin, output: process.stdout, historySize: 200 });
+  let running: AbortController | undefined;
+  let lastSigint = 0;
+  rl.on('SIGINT', () => {
+    if (running) {
+      running.abort();
+      return;
+    }
+    if (Date.now() - lastSigint < 1500) process.exit(0);
+    lastSigint = Date.now();
+    process.stdout.write(chalk.dim('\n(Ctrl+C again to exit)\n'));
+    rl!.write(null, { ctrl: true, name: 'u' });
+    rl!.prompt();
+  });
+  rl.on('close', () => process.exit(0));
 
-const configCmd = program.command('config').description('Manage persistent configuration');
+  for (;;) {
+    // ponytail: multi-line input by trailing backslash; a real editor widget if pasting gets painful.
+    let input = await rl.question(chalk.green('› '));
+    while (input.endsWith('\\'))
+      input = input.slice(0, -1) + '\n' + (await rl.question(chalk.green('… ')));
+    input = input.trim();
+    if (!input) continue;
+    if (input === '/exit' || input === '/quit') break;
+    if (input === '/new') {
+      agent.clear();
+      session.file = Session.create(cwd).file; // new file from here on
+      console.log(chalk.dim('Started a new session.\n'));
+      continue;
+    }
 
-configCmd
-  .command('set <key> <value>')
-  .description('Set a configuration value')
-  .action((key: string, value: string) => {
+    running = new AbortController();
+    const started = Date.now();
     try {
-      // Coerce CLI strings to native types so JSON Schema validation passes.
-      // JSON.parse handles booleans, numbers, arrays, and objects natively.
-      let coerced: unknown;
-      try {
-        coerced = JSON.parse(value);
-      } catch {
-        coerced = value;
-      }
-
-      config.set(key as any, coerced as any);
-      console.log(chalk.green(`${figures.tick} Config "${key}" → ${JSON.stringify(coerced)}`));
-    } catch (error: unknown) {
-      const msg = error instanceof Error ? error.message : String(error);
-      console.error(chalk.red(`${figures.cross} ${msg}`));
+      if (input === '/compact') await agent.compact(ui.onEvent, running.signal);
+      else await agent.prompt(input, ui.onEvent, running.signal);
+    } catch (e) {
+      console.log(chalk.red(`\n${errorText(e)}`));
     }
-  });
+    const cancelled = running.signal.aborted;
+    running = undefined;
+    const secs = ((Date.now() - started) / 1000).toFixed(1);
+    console.log(
+      chalk.dim(
+        `\n${cancelled ? 'cancelled · ' : ''}${secs}s · context ~${agent.contextTokens()} / ${contextWindow(cfg.provider)} tokens\n`,
+      ),
+    );
+  }
+  rl.close();
+}
 
-configCmd
-  .command('get [key]')
-  .description('Get a configuration value (or all values)')
-  .action((key?: string) => {
-    if (key) {
-      console.log(`${key}: ${config.get(key as any)}`);
-    } else {
-      console.log(JSON.stringify(config.store, null, 2));
-    }
-  });
-
-// Default: show help
-program.action(() => program.help());
-
-program.parse(process.argv);
+main().catch((e) => {
+  console.error(chalk.red(errorText(e)));
+  process.exit(1);
+});
