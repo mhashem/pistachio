@@ -9,7 +9,7 @@
   },
   "scripts": {
     "build": "tsc && chmod +x dist/cli.js",
-    "start": "NODE_EXTRA_CA_CERTS=./ca-cert.pem node dist/cli.js",
+    "start": "node dist/cli.js",
     "test": "vitest run src",
     "eval": "node evals/run.mjs",
     "lint": "eslint 'src/**/*.ts'",

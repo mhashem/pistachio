@@ -61,3 +61,6 @@ pistachio-debug.log
 evals/logs/
 
 *.mov
+# Certificates / keys
+*.pem
+*.key
