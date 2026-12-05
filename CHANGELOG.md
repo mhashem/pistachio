@@ -372,3 +372,6 @@ The "Ponytail" architectural refactor (commits 4f02a2e to 58cf40c; the package v
 - **Session Store (`session-store.ts`)**: Replacing the 500-line raw SQLite (`better-sqlite3`) implementation with a simple, lightweight JSON Lines (`.jsonl`) append-only transcript format.
 - **Context Manager (`context-manager.ts`)**: Deprecating custom `.gitignore` parsing and manual repo mapping in favor of standard CLI tools (e.g., `fd` or `tree`) and lightweight `fs` utilities.
 - **Agent Orchestration**: Removing rigidly enforced "Assess -> Route -> Plan -> Implement" state machines to allow the AI SDK's native ReAct loop to operate more efficiently without artificial constraints.
+
+[Unreleased]: https://github.com/mhashem/pistachio/compare/v4.0.0...HEAD
+[0.4.0]: https://github.com/mhashem/pistachio/releases/tag/v4.0.0
