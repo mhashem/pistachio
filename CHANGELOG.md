@@ -9,7 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [0.4.0] - 2026-12-06
 
-Pre-release. Pistachio is versioned as 0.x until 1.0: the minor number counts the real development cycles (February build-out, March 3.6 work, the September and October cleanup, this rewrite). This release was first tagged `v0.4.0` and renumbered the same day. Earlier entries keep the numbers they shipped with.
+Pre-release. Pistachio is versioned as 0.x until 1.0: the minor number counts the real development cycles: 0.1 the early-February build-out, 0.2 the late-February feature sprints, 0.3 the March to October work, 0.4 this rewrite. Earlier releases first shipped as 0.2.x to 4.0.0 and were renumbered into this scheme.
 
 A rewrite in the style of [Pi](https://github.com/badlogic/pi-mono): a few tools the model already knows, a short prompt, and no orchestration. The source went from about 19,000 lines in 150 files to about 1,150 lines in 7 (`src/{cli,agent,tools,providers,session,prompt,version}.ts`). Verified with `npm test` (17 tests) and `npm run eval`: 4/4 twice on `gemini-3.8-flash` (about 40k tokens per round) and 4/4 twice on local `gpt-oss:20b`.
 
@@ -62,7 +62,7 @@ Theme: the harness must hand the model faithful tool results and never corrupt o
 The last part halves the tool list and fixes what the evals showed local models tripping on.
 
 ### Fixed
-- **Reads returned a stub instead of the file.** Since c4aec27 (v0.3.7) every `read_file`,
+- **Reads returned a stub instead of the file.** Since ac2e50d (v0.3.7) every `read_file`,
   `read_file_window`, `find_files` and `list_directory` result over 500 chars was replaced by
   `[Summary: Read file — N lines … Use read_file again to see full content.]`, so models invented
   file contents. Tools now return the real output; only the existing head/tail truncation above
@@ -362,7 +362,7 @@ Related changes:
 
 ## [0.3.8] - 2026-09-20
 
-The "Ponytail" architectural refactor (commits 4f02a2e to 58cf40c; the package version stayed 0.3.8).
+The "Ponytail" architectural refactor (commits 2021be8 to b972457; the package version stayed 0.3.8).
 
 ### Removed (Executed in PR #16)
 - **Circuit Breaker (`circuit-breaker.ts`)**: Removed the microservice-style closed/half-open/open state machine in favor of standard AI SDK retries and fast failures.
