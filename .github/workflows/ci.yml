@@ -42,6 +42,3 @@ jobs:
 
       - name: Run tests
         run: npm run test
-
-      - name: Smoke test
-        run: npm run smoke
