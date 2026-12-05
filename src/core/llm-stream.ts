@@ -1,10 +1,13 @@
 /**
  * LLMStream — pure LLM call layer extracted from AgentCoreV2.
  *
+ * Each call is ONE step: a single model request plus the tool calls it makes.
+ * AgentCoreV2 runs the loop over steps, so it can save, compact, deliver queued
+ * input and stop between them.
+ *
  * Responsibilities:
  *   - Accept typed StreamInput and produce typed results/chunks
- *   - Loop detection (repeated tool call signatures per turn)
- *   - Step counting and structured logging
+ *   - Step logging + repeat detection via a StepHandler the agent keeps per turn
  *   - Parallel initialization of call-time metadata
  *   - Provider-specific transforms (Sprint 22: ProviderTransform middleware)
  *   - LLM-level hook chain (Sprint 23: LLMHooks — system/params/headers)
@@ -14,28 +17,17 @@
  *   - Message storage / history management     → AgentCoreV2
  *   - Token counting / context pruning          → AgentCoreV2 + TokenManager
  *   - Auto-compaction decisions                 → AgentCoreV2
- *   - Tool registration / HITL / snapshots      → ai-sdk-adapter
+ *   - Tool registration / HITL / snapshots      → tools/adapter
  */
 import type { LanguageModel, ModelMessage, ToolSet } from 'ai';
-import {
-  generateObject,
-  generateText,
-  jsonSchema,
-  stepCountIs,
-  streamText,
-  tool,
-  wrapLanguageModel,
-} from 'ai';
+import { generateObject, generateText, jsonSchema, streamText, tool, wrapLanguageModel } from 'ai';
 import { logger } from './logger.js';
 import { ProviderTransform } from '../providers/transform.js';
 import type { LLMHooks } from '../hooks/llm-hooks.js';
 import { session } from './session.js';
-import { createModel, formatGeminiError, parseGeminiError } from '../providers/ai-sdk/index.js';
-import { getModelCapabilities } from './model-registry.js';
-import { ContextOverflowError, categorizeError } from './errors.js';
+import { getModelCapabilities, isOllamaCloudModel, providerKey } from './model-registry.js';
+import { ContextOverflowError } from './errors.js';
 import { TokenManager } from './token-manager.js';
-
-import { config } from './config.js';
 
 // ── Types ─────────────────────────────────────────────────────────────────────
 
@@ -63,7 +55,6 @@ interface CallInput {
   system: string;
   messages: ModelMessage[];
   tools?: ToolSet;
-  maxSteps?: number;
   /** Turn number, used only for structured log messages. */
   turn: number;
   /** Role of the agent making the call (e.g. 'planner', 'implementer'). */
@@ -74,29 +65,34 @@ interface CallInput {
    * for stream() it fires per chunk as they arrive.
    */
   onReasoning?: (chunk: string) => void;
-  /** Fires when the agent exhausts maxSteps or a call-signature loop is detected. */
-  onMaxStepsReached?: (summary: StepLimitSummary) => void;
   /**
    * Optional LLM-level hook chain (Sprint 23).
    * Runs system/params/headers transforms before each LLM call.
    */
   hooks?: LLMHooks;
-  /** Fires after each step with current progress. */
+  /** Fires after each step with current progress (ignored when `stepHandler` is given). */
   onStepProgress?: (step: number, maxSteps: number, toolName?: string) => void;
+  /** Step log + repeat detection shared across a turn's steps (see makeStepHandler). */
+  stepHandler?: StepHandler;
+  /** Cancels the in-flight request; tools receive it too. */
+  abortSignal?: AbortSignal;
 }
 
 /** Metadata resolved after any LLM call completes. */
 export interface StreamMeta {
   responseMessages: ModelMessage[];
   finishReason: string;
-  /** True when the exact same set of tool calls was seen twice in a single turn. */
+  /** True once the same tool calls returned the same output 3 steps in a row this turn. */
   loopDetected: boolean;
-  /** True if the turn stopped due to step limit, token length, or loop. */
+  /** True when the step was cancelled through `abortSignal`. */
   interrupted: boolean;
+  /** Steps taken so far this turn (from the StepHandler). */
   stepCount: number;
   /** Token counts — available after stream/generate completes. */
   inputTokens?: number;
   outputTokens?: number;
+  /** Set when the stream ended on an API error; finished steps are still in responseMessages. */
+  error?: unknown;
 }
 
 /** Return value of LLMStream.generate(). */
@@ -105,12 +101,10 @@ export interface GenerateResult extends StreamMeta {
 }
 
 /** Inputs for generateObject calls. */
-export interface ObjectInput extends Omit<CallInput, 'tools' | 'maxSteps' | 'onMaxStepsReached'> {
+export interface ObjectInput extends Omit<CallInput, 'tools' | 'stepHandler'> {
   schema: Record<string, unknown>;
   schemaName?: string;
   schemaDescription?: string;
-  /** Optional abort signal for cancellation. */
-  abortSignal?: AbortSignal;
 }
 
 /** Return value of LLMStream.generateObject(). */
@@ -128,151 +122,6 @@ export interface StreamInput extends CallInput {
    * requiring a wrapper return type on the async generator.
    */
   onComplete?: (meta: StreamMeta) => void;
-}
-
-// ── Resilience helpers ────────────────────────────────────────────────────────
-
-const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
-
-
-// ── Auto-fallback helpers ─────────────────────────────────────────────────────
-
-/**
- * Parse a fallback model spec string into provider + model ID.
- * Format: "provider:model" (e.g. "openai:gpt-4o") or just "model" (inherits current provider).
- * Exported for unit testing.
- */
-export function parseFallbackSpec(
-  spec: string,
-  currentProvider: string,
-): { provider: string; model: string } {
-  const colonIdx = spec.indexOf(':');
-  if (colonIdx > 0) {
-    return { provider: spec.slice(0, colonIdx), model: spec.slice(colonIdx + 1) };
-  }
-  return { provider: currentProvider, model: spec };
-}
-
-/**
- * Create a fallback LanguageModel from the configured fallbackModel string.
- * Returns undefined if no fallback is configured.
- * Exported for unit testing.
- */
-export function createFallbackModel(currentProvider: string): LanguageModel | undefined {
-  const fallbackSpec = config.get('fallbackModel');
-  if (!fallbackSpec) return undefined;
-
-  const { provider, model } = parseFallbackSpec(fallbackSpec, currentProvider);
-
-  // Resolve API key / host for the fallback provider
-  const apiKey =
-    config.get('apiKey') || process.env.OPENAI_API_KEY || process.env.ANTHROPIC_API_KEY;
-  const host =
-    provider === 'ollama' ? (process.env.OLLAMA_HOST ?? config.get('ollamaHost')) : undefined;
-
-  // For Gemini fallback, resolve OAuth2 config
-  let geminiOptions: any;
-  if (provider === 'gemini') {
-    const tokenUrl = process.env.GEMINI_OAUTH2_TOKEN_URL ?? config.get('geminiOAuth2')?.tokenUrl;
-    const clientId = process.env.GEMINI_OAUTH2_CLIENT_ID ?? config.get('geminiOAuth2')?.clientId;
-    const clientSecret =
-      process.env.GEMINI_OAUTH2_CLIENT_SECRET ?? config.get('geminiOAuth2')?.clientSecret;
-    const geminiBaseURL = process.env.GEMINI_BASE_URL ?? config.get('geminiBaseURL') ?? undefined;
-    const geminiProject = process.env.GEMINI_PROJECT ?? config.get('geminiProject') ?? undefined;
-    const geminiLocation = process.env.GEMINI_LOCATION ?? config.get('geminiLocation') ?? undefined;
-    if (tokenUrl && clientId && clientSecret) {
-      geminiOptions = {
-        baseURL: geminiBaseURL,
-        project: geminiProject,
-        location: geminiLocation,
-        oauth2: { tokenUrl, clientId, clientSecret },
-      };
-    }
-  }
-
-  try {
-    return createModel({
-      provider: provider as any,
-      apiKey,
-      model,
-      host,
-      geminiOptions,
-    });
-  } catch (err) {
-    logger.warn(`Failed to create fallback model (${provider}:${model}): ${err}`);
-    return undefined;
-  }
-}
-
-/**
- * Returns true when the given error is a rate-limit error.
- */
-function isRateLimitError(error: unknown, providerId?: string): boolean {
-  return categorizeError(error, providerId).category === 'rate-limit';
-}
-
-/**
- * Returns true for transient API errors that are safe to retry.
- * Checks Gemini-specific error structure first, then falls back to generic HTTP status codes.
- * Exported for unit testing.
- */
-export function isRetryable(error: any, providerId?: string): boolean {
-  // Check Gemini-specific error classification first if we know it is gemini
-  if (providerId === 'gemini') {
-    const geminiError = parseGeminiError(error);
-    if (geminiError) return geminiError.retryable;
-  }
-
-  // Generic fallback
-  const retryableStatus = [429, 500, 502, 503, 529];
-  return retryableStatus.includes(error?.status) || error?.code === 'ECONNRESET';
-}
-
-/**
- * Wraps an async function with exponential backoff retry logic.
- * Uses categorizeError() for structured error classification.
- * Non-retryable errors (auth, refusal, budget) are rethrown immediately.
- * Exported for unit testing.
- */
-export async function withRetry<T>(
-  fn: () => Promise<T>,
-  providerId?: string,
-  maxRetries = 3,
-): Promise<T> {
-  let lastError: any;
-  for (let attempt = 0; attempt < maxRetries; attempt++) {
-    try {
-      return await fn();
-    } catch (error: any) {
-      const classified = categorizeError(error, providerId);
-
-      if (!classified.retryable) {
-        logger.error(
-          `LLM call failed (${classified.category}): ${classified.message}${classified.suggestion ? ` — ${classified.suggestion}` : ''}`,
-        );
-        if (providerId === 'gemini') {
-          const geminiErr = parseGeminiError(error);
-          if (geminiErr) {
-            logger.error(`Gemini error (${geminiErr.category}): ${geminiErr.message}`);
-          }
-        }
-        throw error;
-      }
-
-      lastError = error;
-      const baseDelay = classified.category === 'rate-limit' ? 2000 : 1000;
-      const jitter = Math.random() * baseDelay * 0.5;
-      const delay = Math.min(baseDelay * 2 ** attempt + jitter, 30_000);
-      const detail =
-        (providerId === 'gemini' ? formatGeminiError(error) : undefined) ||
-        `${classified.category}: ${error?.status ?? error?.code ?? 'unknown'}`;
-      logger.warn(
-        `LLM call failed (attempt ${attempt + 1}/${maxRetries}, ${classified.category}), retrying in ${delay}ms — ${detail}`,
-      );
-      await sleep(delay);
-    }
-  }
-  throw lastError;
 }
 
 /**
@@ -372,7 +221,6 @@ function buildRequestBodyLog(params: {
   system: string;
   messages: ModelMessage[];
   tools: ToolSet;
-  maxSteps: number;
   turn: number;
   agentRole?: string;
   llmOptions: Record<string, any>;
@@ -409,7 +257,6 @@ function buildRequestBodyLog(params: {
     model: params.modelId,
     turn: params.turn,
     agentRole: params.agentRole,
-    maxSteps: params.maxSteps,
     system: truncateStr(params.system, 500),
     messages: truncatedMessages,
     messageCount: params.messages.length,
@@ -430,14 +277,12 @@ function buildRequestBodyLog(params: {
  */
 async function resolveCallContext(
   model: LanguageModel,
-): Promise<{ providerId: string; rawProviderId: string; modelId: string }> {
+): Promise<{ providerId: string; modelId: string }> {
   const [rawProviderId, modelId] = await Promise.all([
     Promise.resolve((model as any).provider ?? 'unknown'),
     Promise.resolve((model as any).modelId ?? 'unknown'),
   ]);
-  // Normalize Vertex AI provider ID to 'gemini' for downstream consumers
-  const providerId = rawProviderId.startsWith('google.vertex') ? 'gemini' : rawProviderId;
-  return { providerId, rawProviderId, modelId };
+  return { providerId: providerKey(rawProviderId), modelId };
 }
 
 /**
@@ -455,8 +300,12 @@ async function resolveCallContext(
  *   2. Only flag as loop when BOTH input AND output match for 3+ consecutive steps
  *   3. If inputs match but outputs differ → progress, not a loop
  *   4. Non-tool steps (text-only) reset the consecutive counter
+ *
+ * The agent creates one per turn and passes it to every step's call.
  */
-function makeStepHandler(
+export type StepHandler = ReturnType<typeof makeStepHandler>;
+
+export function makeStepHandler(
   turn: number,
   agentRole?: string,
   onStepProgress?: (step: number, maxSteps: number, toolName?: string) => void,
@@ -582,7 +431,7 @@ function makeStepHandler(
  *   4. ConfigPipeline      — resolve temperature/topP options (Sprint 24)
  */
 async function prepareCall(input: CallInput | ObjectInput) {
-  const { providerId, rawProviderId, modelId } = await resolveCallContext(input.model);
+  const { providerId, modelId } = await resolveCallContext(input.model);
 
   // Sprint 22: Wrap model with provider-specific middleware (e.g. Anthropic caching)
   const middleware = ProviderTransform.createMiddleware(providerId);
@@ -599,10 +448,15 @@ async function prepareCall(input: CallInput | ObjectInput) {
 
   // Simplified config merging
   const llmOptions = { ...ProviderTransform.options(providerId) };
-  let providerOptions: any;
 
   // Pre-call overflow guard: estimate payload size vs model context window
   const caps = getModelCapabilities(modelId, providerId);
+
+  // Ollama runs local models with a 4,096-token context unless num_ctx is sent per request.
+  const providerOptions =
+    providerId === 'ollama' && !isOllamaCloudModel(modelId)
+      ? { ollama: { options: { num_ctx: caps.contextWindow } } }
+      : undefined;
   const outputReserve = Math.min(caps.maxOutputTokens, Math.floor(caps.contextWindow * 0.15));
   const availableForInput = caps.contextWindow - outputReserve;
 
@@ -661,7 +515,6 @@ export const LLMStream = {
       system,
       messages: input.messages,
       tools: {},
-      maxSteps: 0,
       turn: input.turn,
       agentRole: input.agentRole,
       llmOptions,
@@ -669,53 +522,29 @@ export const LLMStream = {
     });
     logger.info(`[Turn ${input.turn}] LLM API request: ${JSON.stringify(requestBodyLog, null, 2)}`);
 
-    const makeObjectCall = (callModel: any, callProviderOptions: any) =>
-      generateObject({
-        model: callModel,
-        system,
-        messages: input.messages,
-        schema: jsonSchema(input.schema as any),
-        schemaName: input.schemaName,
-        schemaDescription: input.schemaDescription,
-        ...(input.abortSignal && { abortSignal: input.abortSignal }),
-        ...(llmOptions.temperature !== undefined && { temperature: llmOptions.temperature }),
-        ...(llmOptions.topP !== undefined && { topP: llmOptions.topP }),
-        ...(llmOptions.topK !== undefined && { topK: llmOptions.topK }),
-        ...(llmOptions.maxOutputTokens !== undefined && {
-          maxOutputTokens: llmOptions.maxOutputTokens,
-        }),
-        ...(callProviderOptions && { providerOptions: callProviderOptions }),
-      });
-
-    let result: Awaited<ReturnType<typeof generateObject>>;
-    let effectiveProviderId = providerId;
-    let effectiveModelId = modelId;
-
-    try {
-      result = await withRetry(() => makeObjectCall(model as any, providerOptions), providerId);
-    } catch (primaryError: any) {
-      if (!isRateLimitError(primaryError, providerId)) throw primaryError;
-      const fallbackModel = createFallbackModel(providerId);
-      if (!fallbackModel) throw primaryError;
-
-      const fbCtx = await resolveCallContext(fallbackModel);
-      effectiveProviderId = fbCtx.providerId;
-      effectiveModelId = fbCtx.modelId;
-      logger.warn(
-        `Rate limit exhausted on ${providerId}/${modelId} — falling back to ${effectiveProviderId}/${effectiveModelId}`,
-      );
-      result = await withRetry(
-        () => makeObjectCall(fallbackModel as any, undefined),
-        effectiveProviderId,
-      );
-    }
+    const result = await generateObject({
+      model: model as any,
+      system,
+      messages: input.messages,
+      schema: jsonSchema(input.schema as any),
+      schemaName: input.schemaName,
+      schemaDescription: input.schemaDescription,
+      ...(input.abortSignal && { abortSignal: input.abortSignal }),
+      ...(llmOptions.temperature !== undefined && { temperature: llmOptions.temperature }),
+      ...(llmOptions.topP !== undefined && { topP: llmOptions.topP }),
+      ...(llmOptions.topK !== undefined && { topK: llmOptions.topK }),
+      ...(llmOptions.maxOutputTokens !== undefined && {
+        maxOutputTokens: llmOptions.maxOutputTokens,
+      }),
+      ...(providerOptions && { providerOptions }),
+    });
 
     const usage = result.usage;
     session.recordUsage(
       usage?.inputTokens ?? 0,
       usage?.outputTokens ?? 0,
-      effectiveProviderId,
-      effectiveModelId,
+      providerId,
+      modelId,
       (usage as any)?.cachedInputTokens,
     );
     session.checkBudget();
@@ -728,10 +557,8 @@ export const LLMStream = {
   },
 
   /**
-   * Blocking LLM call via generateText().
-   *
-   * Use for: compact/summarise flows, tests, any scenario where streaming
-   * is not needed.  The agent's normal streaming chat path uses stream() below.
+   * One blocking step via generateText(): a model request plus the tools it calls.
+   * Used when streaming is off (e.g. proxies that block SSE).
    */
   async generate(input: CallInput): Promise<GenerateResult> {
     const { model, system, llmOptions, providerId, modelId, providerOptions, requestUrl } =
@@ -756,8 +583,6 @@ export const LLMStream = {
       logger.debug(`[Turn ${input.turn}] LiteLLM proxy detected — injected _noop tool`);
     }
 
-    const maxSteps = input.maxSteps ?? 1;
-
     logger.debug(
       `[Turn ${input.turn}] LLMStream.generate — provider: ${providerId}, model: ${modelId}, messages: ${input.messages.length}`,
     );
@@ -771,7 +596,6 @@ export const LLMStream = {
       system,
       messages: input.messages,
       tools: resolvedTools,
-      maxSteps,
       turn: input.turn,
       agentRole: input.agentRole,
       llmOptions,
@@ -779,65 +603,38 @@ export const LLMStream = {
     });
     logger.info(`[Turn ${input.turn}] LLM API request: ${JSON.stringify(requestBodyLog, null, 2)}`);
 
-    const { onStepFinish, getLoopDetected, getStepCount, getStepLog } = makeStepHandler(
-      input.turn,
-      input.agentRole,
-      input.onStepProgress,
-      maxSteps,
-    );
+    const steps =
+      input.stepHandler ?? makeStepHandler(input.turn, input.agentRole, input.onStepProgress, 1);
 
-    const makeGenerateCall = (callModel: any, callProviderOptions: any) =>
-      generateText({
-        model: callModel,
-        system,
-        messages: input.messages,
-        tools: resolvedTools,
-        stopWhen: stepCountIs(maxSteps),
-        onStepFinish,
-        experimental_repairToolCall: makeRepairFn(resolvedTools) as any,
-        ...(llmOptions.temperature !== undefined && { temperature: llmOptions.temperature }),
-        ...(llmOptions.topP !== undefined && { topP: llmOptions.topP }),
-        ...(llmOptions.topK !== undefined && { topK: llmOptions.topK }),
-        ...(llmOptions.maxOutputTokens !== undefined && {
-          maxOutputTokens: llmOptions.maxOutputTokens,
-        }),
-        ...(callProviderOptions && { providerOptions: callProviderOptions }),
-      });
+    // One step (the SDK's default stopWhen). No retry around it: the AI SDK already
+    // retries the request itself, and tools that ran must not run again.
+    const result = await generateText({
+      model: model as any,
+      system,
+      messages: input.messages,
+      tools: resolvedTools,
+      onStepFinish: steps.onStepFinish,
+      experimental_repairToolCall: makeRepairFn(resolvedTools) as any,
+      ...(input.abortSignal && { abortSignal: input.abortSignal }),
+      ...(llmOptions.temperature !== undefined && { temperature: llmOptions.temperature }),
+      ...(llmOptions.topP !== undefined && { topP: llmOptions.topP }),
+      ...(llmOptions.topK !== undefined && { topK: llmOptions.topK }),
+      ...(llmOptions.maxOutputTokens !== undefined && {
+        maxOutputTokens: llmOptions.maxOutputTokens,
+      }),
+      ...(providerOptions && { providerOptions }),
+    });
 
-    let result: Awaited<ReturnType<typeof generateText>>;
-    let effectiveProviderId = providerId;
-    let effectiveModelId = modelId;
-
-    try {
-      result = await withRetry(() => makeGenerateCall(model as any, providerOptions), providerId);
-    } catch (primaryError: any) {
-      // Auto-fallback: if rate-limited and a fallback model is configured, retry once with it
-      if (!isRateLimitError(primaryError, providerId)) throw primaryError;
-      const fallbackModel = createFallbackModel(providerId);
-      if (!fallbackModel) throw primaryError;
-
-      const fbCtx = await resolveCallContext(fallbackModel);
-      effectiveProviderId = fbCtx.providerId;
-      effectiveModelId = fbCtx.modelId;
-      logger.warn(
-        `Rate limit exhausted on ${providerId}/${modelId} — falling back to ${effectiveProviderId}/${effectiveModelId}`,
-      );
-      result = await withRetry(
-        () => makeGenerateCall(fallbackModel as any, undefined),
-        effectiveProviderId,
-      );
-    }
-
-    const loopDetected = getLoopDetected();
-    const stepCount = getStepCount();
+    const loopDetected = steps.getLoopDetected();
+    const stepCount = steps.getStepCount();
 
     // Sprint 28: Record token usage for session cost tracking
     const usage = result.usage;
     session.recordUsage(
       usage?.inputTokens ?? 0,
       usage?.outputTokens ?? 0,
-      effectiveProviderId,
-      effectiveModelId,
+      providerId,
+      modelId,
       (usage as any)?.cachedInputTokens,
     );
     session.checkBudget();
@@ -866,43 +663,25 @@ export const LLMStream = {
       }
     }
 
-    // Detect when the agent was stopped mid-progress:
-    // - finishReason 'length' = token limit hit
-    // - stepCount >= maxSteps = model wanted more steps but was capped (finishReason might be 'tool-calls' or 'stop')
-    // - loopDetected = 3+ consecutive identical tool calls
-    const stoppedMidProgress =
-      result.finishReason === 'length' || stepCount >= maxSteps || loopDetected;
-
-    if (stoppedMidProgress) {
-      logger.warn(
-        `[Turn ${input.turn}] Max steps reached — finishReason: ${result.finishReason}, steps: ${stepCount}/${maxSteps}, loopDetected: ${loopDetected}`,
-      );
-      input.onMaxStepsReached?.({
-        stepCount,
-        maxSteps,
-        loopDetected,
-        finishReason: result.finishReason,
-        stepLog: getStepLog(),
-      });
-    }
-
     return {
       text: result.text ?? '',
       finishReason: result.finishReason,
       responseMessages: result.response.messages,
       loopDetected,
-      interrupted: stoppedMidProgress,
+      interrupted: false,
       stepCount,
+      inputTokens: usage?.inputTokens,
+      outputTokens: usage?.outputTokens,
     };
   },
 
   /**
-   * Streaming LLM call via streamText().
+   * One streamed step via streamText(): a model request plus the tools it calls.
    *
    * Yields text chunks as they arrive from the model.
    * Fires input.onReasoning for each reasoning-delta part (extended thinking).
-   * Fires input.onComplete with final StreamMeta after the stream ends.
-   * Fires input.onMaxStepsReached if maxSteps or a loop is detected.
+   * Fires input.onComplete with final StreamMeta after the stream ends; API errors and
+   * cancellation are reported there rather than thrown.
    */
   async *stream(input: StreamInput): AsyncIterable<string> {
     const { model, system, llmOptions, providerId, modelId, providerOptions, requestUrl } =
@@ -926,8 +705,6 @@ export const LLMStream = {
       logger.debug(`[Turn ${input.turn}] LiteLLM proxy detected — injected _noop tool`);
     }
 
-    const maxSteps = input.maxSteps ?? 1;
-
     logger.debug(
       `[Turn ${input.turn}] LLMStream.stream — provider: ${providerId}, model: ${modelId}, messages: ${input.messages.length}`,
     );
@@ -941,7 +718,6 @@ export const LLMStream = {
       system,
       messages: input.messages,
       tools: resolvedTools,
-      maxSteps,
       turn: input.turn,
       agentRole: input.agentRole,
       llmOptions,
@@ -949,149 +725,67 @@ export const LLMStream = {
     });
     logger.info(`[Turn ${input.turn}] LLM API request: ${JSON.stringify(requestBodyLog, null, 2)}`);
 
-    const { onStepFinish, getLoopDetected, getStepCount, getStepLog } = makeStepHandler(
-      input.turn,
-      input.agentRole,
-      input.onStepProgress,
-      maxSteps,
-    );
+    const steps =
+      input.stepHandler ?? makeStepHandler(input.turn, input.agentRole, input.onStepProgress, 1);
+    const stepsBefore = steps.getStepCount();
 
-    // Retry loop for stream — wraps streamText + fullStream iteration
-    let lastStreamError: any;
-    const maxStreamRetries = 3;
-    let response: Awaited<ReturnType<typeof streamText>['response']> | undefined;
-    let finishReason: string | undefined;
-    let streamUsage: Awaited<ReturnType<typeof streamText>['usage']> | undefined;
-    let effectiveProviderId = providerId;
-    let effectiveModelId = modelId;
+    const result = streamText({
+      model: model as any,
+      system,
+      messages: input.messages,
+      tools: resolvedTools,
+      onStepFinish: steps.onStepFinish,
+      experimental_repairToolCall: makeRepairFn(resolvedTools) as any,
+      ...(input.abortSignal && { abortSignal: input.abortSignal }),
+      // Errors arrive as 'error' parts below; the default handler prints them over the Ink UI.
+      onError: () => {},
+      ...(llmOptions.temperature !== undefined && { temperature: llmOptions.temperature }),
+      ...(llmOptions.topP !== undefined && { topP: llmOptions.topP }),
+      ...(llmOptions.topK !== undefined && { topK: llmOptions.topK }),
+      ...(llmOptions.maxOutputTokens !== undefined && {
+        maxOutputTokens: llmOptions.maxOutputTokens,
+      }),
+      ...(providerOptions && { providerOptions }),
+    });
 
-    const makeStreamCall = (callModel: any, callProviderOptions: any) =>
-      streamText({
-        model: callModel,
-        system,
-        messages: input.messages,
-        tools: resolvedTools,
-        stopWhen: stepCountIs(maxSteps),
-        onStepFinish,
-        experimental_repairToolCall: makeRepairFn(resolvedTools) as any,
-        ...(llmOptions.temperature !== undefined && { temperature: llmOptions.temperature }),
-        ...(llmOptions.topP !== undefined && { topP: llmOptions.topP }),
-        ...(llmOptions.topK !== undefined && { topK: llmOptions.topK }),
-        ...(llmOptions.maxOutputTokens !== undefined && {
-          maxOutputTokens: llmOptions.maxOutputTokens,
-        }),
-        ...(callProviderOptions && { providerOptions: callProviderOptions }),
-      });
-
-    /** Run the stream loop with retries for a given model. Returns true on success. */
-    const runStreamLoop = async function* (
-      callModel: any,
-      callProviderOptions: any,
-      callProviderId: string,
-      retries: number,
-    ): AsyncGenerator<string, boolean> {
-      for (let streamAttempt = 0; streamAttempt < retries; streamAttempt++) {
-        try {
-          const result = makeStreamCall(callModel, callProviderOptions);
-
-          for await (const part of result.fullStream) {
-            const p = part as any;
-            if (p.type === 'text-delta') {
-              const chunk = (p.text ?? '') as string;
-              if (chunk) yield chunk;
-            } else if (p.type === 'reasoning-delta' && input.onReasoning) {
-              input.onReasoning((p.delta ?? '') as string);
-            }
-          }
-
-          // Stream complete — resolve final state
-          response = await result.response;
-          finishReason = await result.finishReason;
-          streamUsage = await result.usage;
-          lastStreamError = null;
-          return true; // Success
-        } catch (streamError: any) {
-          const classified = categorizeError(streamError, callProviderId);
-          if (!classified.retryable || streamAttempt >= retries - 1) {
-            lastStreamError = streamError;
-            return false; // Failed — caller decides what to do
-          }
-          lastStreamError = streamError;
-          const baseDelay = classified.category === 'rate-limit' ? 2000 : 1000;
-          const jitter = Math.random() * baseDelay * 0.5;
-          const delay = Math.min(baseDelay * 2 ** streamAttempt + jitter, 30_000);
-          logger.warn(
-            `Stream failed (attempt ${streamAttempt + 1}/${retries}, ${classified.category}), retrying in ${Math.round(delay)}ms`,
-          );
-          await sleep(delay);
-        }
+    let streamError: unknown;
+    let aborted = false;
+    for await (const part of result.fullStream) {
+      const p = part as any;
+      if (p.type === 'text-delta') {
+        const chunk = (p.text ?? '') as string;
+        if (chunk) yield chunk;
+      } else if (p.type === 'reasoning-delta' && input.onReasoning) {
+        input.onReasoning((p.delta ?? '') as string);
+      } else if (p.type === 'error') {
+        streamError = p.error;
+      } else if (p.type === 'abort') {
+        aborted = true;
       }
-      return false;
-    };
-
-    // Run primary model stream with retries
-    const primaryStream = runStreamLoop(
-      model as any,
-      providerOptions,
-      providerId,
-      maxStreamRetries,
-    );
-    let primaryDone = false;
-    // Exhaust the async generator, yielding text chunks along the way
-    while (true) {
-      const next = await primaryStream.next();
-      if (next.done) {
-        primaryDone = next.value as boolean;
-        break;
-      }
-      yield next.value;
     }
 
-    // If primary failed due to rate limit, attempt fallback
-    if (!primaryDone && lastStreamError && isRateLimitError(lastStreamError, providerId)) {
-      const fallbackModel = createFallbackModel(providerId);
-      if (fallbackModel) {
-        const fbCtx = await resolveCallContext(fallbackModel);
-        effectiveProviderId = fbCtx.providerId;
-        effectiveModelId = fbCtx.modelId;
-        logger.warn(
-          `Rate limit exhausted on ${providerId}/${modelId} — falling back to ${effectiveProviderId}/${effectiveModelId}`,
-        );
-
-        const fallbackStream = runStreamLoop(
-          fallbackModel as any,
-          undefined,
-          effectiveProviderId,
-          maxStreamRetries,
-        );
-        let fallbackDone = false;
-        while (true) {
-          const next = await fallbackStream.next();
-          if (next.done) {
-            fallbackDone = next.value as boolean;
-            break;
-          }
-          yield next.value;
-        }
-
-        if (!fallbackDone && lastStreamError) throw lastStreamError;
-      } else {
-        throw lastStreamError;
-      }
-    } else if (!primaryDone && lastStreamError) {
-      throw lastStreamError;
+    const loopDetected = steps.getLoopDetected();
+    const stepCount = steps.getStepCount();
+    // A step that finished before an error or abort already ran its tools, so its messages
+    // are kept. If it didn't finish, the SDK rejects these promises instead.
+    const settled = stepCount > stepsBefore || (streamError === undefined && !aborted);
+    const response = settled ? await result.response : undefined;
+    const streamUsage = settled ? await result.usage : undefined;
+    const resolvedFinishReason = settled
+      ? await result.finishReason
+      : streamError !== undefined
+        ? 'error'
+        : 'abort';
+    if (streamError !== undefined) {
+      logger.error(`[Turn ${input.turn}] Stream error after ${stepCount} step(s): ${streamError}`);
     }
-
-    const loopDetected = getLoopDetected();
-    const stepCount = getStepCount();
-    const resolvedFinishReason = finishReason ?? 'unknown';
 
     // Sprint 28: Record token usage for session cost tracking
     session.recordUsage(
       streamUsage?.inputTokens ?? 0,
       streamUsage?.outputTokens ?? 0,
-      effectiveProviderId,
-      effectiveModelId,
+      providerId,
+      modelId,
       (streamUsage as any)?.cachedInputTokens,
     );
     session.checkBudget();
@@ -1100,30 +794,15 @@ export const LLMStream = {
       `[Turn ${input.turn}] LLMStream.stream done — finishReason: ${resolvedFinishReason}, steps: ${stepCount}, tokens: ${streamUsage?.inputTokens ?? 0}in/${streamUsage?.outputTokens ?? 0}out`,
     );
 
-    const stoppedMidProgress =
-      resolvedFinishReason === 'length' || stepCount >= maxSteps || loopDetected;
-
-    if (stoppedMidProgress) {
-      logger.warn(
-        `[Turn ${input.turn}] Max steps reached — finishReason: ${resolvedFinishReason}, steps: ${stepCount}/${maxSteps}, loopDetected: ${loopDetected}`,
-      );
-      input.onMaxStepsReached?.({
-        stepCount,
-        maxSteps,
-        loopDetected,
-        finishReason: resolvedFinishReason,
-        stepLog: getStepLog(),
-      });
-    }
-
     const meta: StreamMeta = {
       responseMessages: response?.messages ?? [],
       finishReason: resolvedFinishReason,
       loopDetected,
-      interrupted: stoppedMidProgress,
+      interrupted: aborted,
       stepCount,
       inputTokens: streamUsage?.inputTokens,
       outputTokens: streamUsage?.outputTokens,
+      ...(streamError !== undefined && { error: streamError }),
     };
 
     input.onComplete?.(meta);

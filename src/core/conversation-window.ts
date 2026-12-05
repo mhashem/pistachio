@@ -88,7 +88,7 @@ export class ConversationWindow {
    *
    * The summary is merged with any existing summary (incremental).
    *
-   * @returns The new summary text.
+   * @returns The new summary text, or '' when nothing is old enough to summarize.
    */
   async summarizeOldTurns(
     allMessages: ModelMessage[],
@@ -103,7 +103,8 @@ export class ConversationWindow {
       logger.debug(
         `ConversationWindow: ${groups.length} groups <= window size ${cfg.recentWindowSize}, no summarization needed`,
       );
-      return this.summary;
+      // Not this.summary: compact() would then prepend the existing summary stub again.
+      return '';
     }
 
     const oldGroupCount = groups.length - cfg.recentWindowSize;

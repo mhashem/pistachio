@@ -20,7 +20,7 @@ describe('SLASH_COMMANDS registry', () => {
     expect(names).toContain('/history');
     expect(names).toContain('/settings');
     expect(names).toContain('/export');
-    expect(names).toContain('/resume');
+    expect(names).not.toContain('/resume'); // never had a handler; `pistachio -c` resumes
   });
 
   it('every command has a non-empty description', () => {

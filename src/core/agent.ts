@@ -4,7 +4,14 @@ import { ProjectContext, Skill } from '../types/agent.js';
 import { PromptBuilder } from './prompt-builder.js';
 import { logger } from './logger.js';
 import { TokenManager } from './token-manager.js';
-import { LLMStream, type StepLimitSummary } from './llm-stream.js';
+import {
+  LLMStream,
+  makeStepHandler,
+  type GenerateResult,
+  type StepHandler,
+  type StepLimitSummary,
+  type StreamMeta,
+} from './llm-stream.js';
 import { Message } from '../types/provider.js';
 import type { LLMHooks } from '../hooks/llm-hooks.js';
 import { ContextOverflowError } from './errors.js';
@@ -14,7 +21,7 @@ import type { AgentProfile } from './agent-profiles.js';
 import { SessionStore } from './session-store.js';
 import * as fsSync from 'fs';
 import * as path from 'path';
-import { getModelCapabilities } from './model-registry.js';
+import { getModelCapabilities, providerKey } from './model-registry.js';
 import { ConversationWindow } from './conversation-window.js';
 
 import { supportsVision } from './vision.js';
@@ -29,35 +36,31 @@ export interface BufferedImage {
   height: number;
 }
 
-/** G4: Graduated compaction stages — progressive context reduction. */
-/** Stage 1: Aggressive microcompaction (lower protection threshold). */
-export const COMPACTION_STAGE1_PCT = 0.7;
-/** Stage 2: Fast pruning — drop lowest-scored message groups. */
-export const COMPACTION_STAGE2_PCT = 0.8;
-/** Stage 3: Full LLM compaction (summarization). */
-export const COMPACTION_AUTO_PCT = 0.9;
+/**
+ * Context use at which the history is summarized (checked when a turn starts and between steps).
+ * Below the pre-call guard in LLMStream, which keeps 15% of small windows for output.
+ */
+export const COMPACTION_AUTO_PCT = 0.8;
 
 /**
- * Default maximum number of tool-call round-trips per user turn.
- * Can be overridden via AgentCoreV2 constructor options or pistachio config.
+ * Default maximum number of tool-call round-trips per user turn. Reaching it pauses the
+ * turn and lets the user continue. Can be overridden via constructor options or config.
  */
-const DEFAULT_MAX_STEPS = 25;
+const DEFAULT_MAX_STEPS = 100;
 
 /**
  * AgentCoreV2 — AI SDK-powered agent core.
  *
- * Replaces the hand-rolled tool loop and provider wire-format code
- * with AI SDK's `generateText()` / `streamText()` + `maxSteps`.
- *
- * Key differences from AgentCore v1:
- * - Messages are stored in AI SDK `ModelMessage[]` format
- * - Tool loop is handled by `maxSteps` (no manual while-loop)
- * - Provider wire-format conversion is handled by AI SDK internally
- * - HITL, truncation, and spinner are handled by tool adapter wrappers
+ * Owns the agent loop (runTurn): each step is one model request plus its tool calls
+ * (LLMStream), and between steps the agent saves, compacts, delivers queued user input
+ * and decides whether to continue. Provider wire formats are handled by the AI SDK;
+ * HITL, truncation and spinner by the tool adapter.
  */
 export interface AgentOptions {
-  /** Maximum tool-call round-trips per turn. Defaults to 25. */
+  /** Maximum tool-call round-trips per turn. Defaults to 100. */
   maxSteps?: number;
+  /** Stream model output. Off for proxies that block SSE; defaults to false. */
+  streaming?: boolean;
   /** Optional LLM-level hook chain (system/params/headers transforms). */
   llmHooks?: LLMHooks;
   /** Agent profile — defines persona, tool restrictions, and behavior. Defaults to 'build'. */
@@ -101,6 +104,13 @@ export class AgentCoreV2 {
   private llmHooks?: LLMHooks;
   private turnCount = 0;
   private lastTurnInterrupted = false;
+  private turnAbort?: AbortController;
+  private streaming: boolean;
+  /** Text typed while a turn runs, delivered before the next step. */
+  private queuedInput: string[] = [];
+  /** Token count per history message; messages are never mutated, so each is counted once. */
+  private messageTokens = new WeakMap<ModelMessage, number>();
+  private systemPromptTokens = { text: '', tokens: 0 };
   /** Resolved model ID for capability lookups. */
   private modelId: string;
   /** Resolved provider ID for capability lookups. */
@@ -136,10 +146,11 @@ export class AgentCoreV2 {
     this.sessionStore = options.sessionStore;
     this.sessionId = options.sessionId;
     this.modelId = (model as any).modelId ?? 'unknown';
-    this.providerId = (model as any).provider ?? 'unknown';
+    this.providerId = providerKey((model as any).provider ?? 'unknown');
     this.compactionModel = options.compactionModel ?? model;
     this.hookRunner = options.hookRunner;
     this.todoStore = options.todoStore;
+    this.streaming = options.streaming ?? false;
 
     // C3: Store context and skills for post-compaction system prompt refresh
     this.context = context;
@@ -159,308 +170,241 @@ export class AgentCoreV2 {
     return this.lastTurnInterrupted;
   }
 
+  /** Cancels the running turn: the in-flight LLM request and any tool honouring the signal. */
+  abort(): void {
+    this.turnAbort?.abort();
+  }
+
+  /** Text typed while a turn runs; handed to the model before its next step. */
+  enqueue(text: string): void {
+    this.queuedInput.push(text);
+  }
+
+  /** Runs one user turn and returns the final answer (headless mode, subagents). */
   async chat(userInput: string): Promise<string> {
-    this.turnCount++;
-    const turn = this.turnCount;
-    const tokensBefore = this.getTokenUsagePct();
-    logger.info(
-      `[Turn ${turn}] User input (${userInput.length} chars, history: ${this.messages.length} msgs, ctx: ${(tokensBefore * 100).toFixed(1)}%): ${userInput.slice(0, 200)}${userInput.length > 200 ? '…' : ''}`,
-    );
-    this.messages.push({ role: 'user', content: userInput });
-
-    // S45: Persist user message to SQLite
-    this.persistMessage({ role: 'user', content: userInput });
-
-    // Auto-title on first user message
-    if (this.turnCount === 1) {
-      this.autoTitle(userInput);
-    }
-
-    // Emit turn-start event
-    this.onTurnStart?.(turn, this.profile?.name, Math.round(tokensBefore * 100));
-
-    // G4: Graduated compaction — progressive context reduction
-    if (tokensBefore >= COMPACTION_AUTO_PCT) {
-      logger.info(`[Turn ${turn}] Token usage ≥90% — Stage 3: full LLM compaction`);
-      this.onFeedback?.({
-        type: 'compaction-triggered',
-        stage: 3,
-        contextPct: Math.round(tokensBefore * 100),
-        timestamp: Date.now(),
-      });
-      await this.compact();
-    } else if (tokensBefore >= COMPACTION_STAGE2_PCT) {
-      logger.info(
-        `[Turn ${turn}] Token usage ≥80% — Stage 2: aggressive microcompaction + pruning`,
-      );
-      this.onFeedback?.({
-        type: 'compaction-triggered',
-        stage: 2,
-        contextPct: Math.round(tokensBefore * 100),
-        timestamp: Date.now(),
-      });
-      this.microcompact(20_000); // Lower protection threshold
-    } else if (tokensBefore >= COMPACTION_STAGE1_PCT) {
-      logger.info(`[Turn ${turn}] Token usage ≥70% — Stage 1: microcompaction`);
-      this.onFeedback?.({
-        type: 'compaction-triggered',
-        stage: 1,
-        contextPct: Math.round(tokensBefore * 100),
-        timestamp: Date.now(),
-      });
-      this.microcompact();
-    }
-
-
-    const pruned = this.pruneForAISDK();
-
-    // Phase 6: Inject buffered images as multimodal user message parts
-    if (this.imageBuffer.length > 0 && supportsVision(this.modelId, this.providerId)) {
-      const imageParts: any[] = this.imageBuffer.map((img) => ({
-        type: 'image',
-        image: Buffer.from(img.base64, 'base64'),
-        mimeType: img.mimeType,
-      }));
-      // Add description text
-      const descriptions = this.imageBuffer.map((img) => img.description).join('\n');
-      const multimodalMsg: ModelMessage = {
-        role: 'user',
-        content: [
-          { type: 'text', text: `[Screenshots attached]\n${descriptions}` },
-          ...imageParts,
-        ] as any,
-      };
-      pruned.push(multimodalMsg);
-      this.messages.push(multimodalMsg);
-      logger.info(`[Turn ${turn}] Injected ${this.imageBuffer.length} image(s) into LLM context`);
-      this.imageBuffer = [];
-    }
-
-    logger.debug(
-      `[Turn ${turn}] Sending ${pruned.length} msgs to LLM (pruned from ${this.messages.length})`,
-    );
-
-    // I4: Filter tool schemas based on agent profile context
-    const activeTools = filterToolSchemas(this.tools, { planMode: this.profile?.name === 'plan' });
-
-    let result;
-    try {
-      result = await LLMStream.generate({
-        model: this.model,
-        system: this.systemPrompt,
-        messages: pruned,
-        tools: activeTools,
-        maxSteps: this.maxSteps,
-        turn,
-        agentRole: this.profile?.name,
-        onReasoning: this.onReasoning,
-        onMaxStepsReached: this.onMaxStepsReached,
-        onStepProgress: this.onStepProgress,
-        hooks: this.llmHooks,
-      });
-    } catch (error) {
-      if (error instanceof ContextOverflowError) {
-        logger.warn(`[Turn ${turn}] ContextOverflow caught — compacting and retrying`);
-        await this.compact();
-        const retryPruned = this.pruneForAISDK();
-        result = await LLMStream.generate({
-          model: this.model,
-          system: this.systemPrompt,
-          messages: retryPruned,
-          tools: activeTools,
-          maxSteps: this.maxSteps,
-          turn,
-          agentRole: this.profile?.name,
-          onReasoning: this.onReasoning,
-          onMaxStepsReached: this.onMaxStepsReached,
-          onStepProgress: this.onStepProgress,
-          hooks: this.llmHooks,
-        });
-      } else {
-        throw error;
-      }
-    }
-
-    this.lastTurnInterrupted = result.interrupted;
-
-    // Persist all response messages (assistant + tool results from all steps)
-    this.messages.push(...result.responseMessages);
-
-    // S45: Persist response messages to SQLite
-    this.persistResponseMessages(result.responseMessages);
-
-
-
-    // T2-2: Microcompaction — prune old tool outputs when context > 50%
-    const postTurnUsage = this.getTokenUsagePct();
-    if (postTurnUsage > 0.5) {
-      this.microcompact();
-    }
-
-    const tokensAfter = this.getTokenUsagePct();
-    logger.info(
-      `[Turn ${turn}] Done — finishReason: ${result.finishReason}, steps: ${result.stepCount}, responseLen: ${result.text?.length ?? 0} chars, ctx: ${(tokensAfter * 100).toFixed(1)}%`,
-    );
-
-    if (result.text) {
-      logger.info(
-        `[Turn ${turn}] Assistant: ${result.text.slice(0, 300)}${result.text.length > 300 ? '…' : ''}`,
-      );
-
-      // G14: Inject todo completion reminder if agent seems done but todos remain
-      if (this.todoStore) {
-        const pending = this.todoStore.list().filter((i) => !i.done);
-        if (pending.length > 0 && this.looksLikeCompletion(result.text)) {
-          const summary = pending.map((i) => `[${i.id}] ${i.text}`).join(', ');
-          const nudge = `[SYSTEM REMINDER] You have ${pending.length} incomplete todo item(s): ${summary}. Finish all outstanding work before reporting done.`;
-          this.messages.push({ role: 'user', content: nudge });
-        }
-      }
-
-      return result.text;
-    }
-
+    const turn = this.runTurn(userInput);
+    let next = await turn.next();
+    while (!next.done) next = await turn.next();
+    if (next.value || this.lastTurnInterrupted) return next.value;
     return "I'm not sure how to respond to that.";
   }
 
+  /** Runs one user turn, yielding the model's text as it is produced. */
   async *streamChat(userInput: string): AsyncIterable<string> {
-    this.turnCount++;
-    const turn = this.turnCount;
-    const tokensBefore = this.getTokenUsagePct();
+    yield* this.runTurn(userInput);
+  }
+
+  /**
+   * The agent loop: one model step at a time until the model stops calling tools.
+   * Between steps it saves the step, keeps the context in budget, hands over text the
+   * user typed meanwhile, and stops on cancel, a repeating loop or the step cap.
+   * Returns the final answer, or the text produced so far when stopped early.
+   */
+  private async *runTurn(userInput: string): AsyncGenerator<string, string> {
+    this.turnAbort = new AbortController();
+    const abortSignal = this.turnAbort.signal;
+    const turn = ++this.turnCount;
+    this.lastTurnInterrupted = false;
+    this.queuedInput = [];
+    const usageAtStart = this.getTokenUsagePct();
     logger.info(
-      `[Turn ${turn}] User input/stream (${userInput.length} chars, history: ${this.messages.length} msgs, ctx: ${(tokensBefore * 100).toFixed(1)}%): ${userInput.slice(0, 200)}${userInput.length > 200 ? '…' : ''}`,
+      `[Turn ${turn}] User input (${userInput.length} chars, history: ${this.messages.length} msgs, ctx: ${(usageAtStart * 100).toFixed(1)}%): ${userInput.slice(0, 200)}${userInput.length > 200 ? '…' : ''}`,
     );
-    this.messages.push({ role: 'user', content: userInput });
-
-    // S45: Persist user message to SQLite
-    this.persistMessage({ role: 'user', content: userInput });
-
-    // Auto-title on first user message
-    if (this.turnCount === 1) {
-      this.autoTitle(userInput);
-    }
-
-    // Emit turn-start event
-    this.onTurnStart?.(turn, this.profile?.name, Math.round(tokensBefore * 100));
-
-    // G4: Graduated compaction — progressive context reduction (stream path)
-    if (tokensBefore >= COMPACTION_AUTO_PCT) {
-      logger.info(`[Turn ${turn}] Token usage ≥90% — Stage 3: full LLM compaction`);
-      this.onFeedback?.({
-        type: 'compaction-triggered',
-        stage: 3,
-        contextPct: Math.round(tokensBefore * 100),
-        timestamp: Date.now(),
-      });
-      await this.compact();
-    } else if (tokensBefore >= COMPACTION_STAGE2_PCT) {
-      logger.info(
-        `[Turn ${turn}] Token usage ≥80% — Stage 2: aggressive microcompaction + pruning`,
-      );
-      this.onFeedback?.({
-        type: 'compaction-triggered',
-        stage: 2,
-        contextPct: Math.round(tokensBefore * 100),
-        timestamp: Date.now(),
-      });
-      this.microcompact(20_000);
-    } else if (tokensBefore >= COMPACTION_STAGE1_PCT) {
-      logger.info(`[Turn ${turn}] Token usage ≥70% — Stage 1: microcompaction`);
-      this.onFeedback?.({
-        type: 'compaction-triggered',
-        stage: 1,
-        contextPct: Math.round(tokensBefore * 100),
-        timestamp: Date.now(),
-      });
-      this.microcompact();
-    }
-
-
-    const pruned = this.pruneForAISDK();
-    logger.debug(
-      `[Turn ${turn}] Sending ${pruned.length} msgs to LLM (pruned from ${this.messages.length})`,
-    );
-
-    // onComplete fires synchronously after the stream ends — captures response messages
-    // without requiring a complex return type on the async generator.
-    let streamMeta:
-      | {
-          responseMessages: ModelMessage[];
-          finishReason: string;
-          stepCount: number;
-          interrupted: boolean;
-        }
-      | undefined;
+    this.addMessages([{ role: 'user', content: userInput }]);
+    if (turn === 1) this.autoTitle(userInput);
+    this.onTurnStart?.(turn, this.profile?.name, Math.round(usageAtStart * 100));
+    await this.compactIfNeeded(turn);
 
     // I4: Filter tool schemas based on agent profile context
-    const streamActiveTools = filterToolSchemas(this.tools, {
-      planMode: this.profile?.name === 'plan',
-    });
+    const tools = filterToolSchemas(this.tools, { planMode: this.profile?.name === 'plan' });
+    const steps = makeStepHandler(turn, this.profile?.name, this.onStepProgress, this.maxSteps);
+    let finalText = '';
+    let allText = '';
 
-    let fullContent = '';
-    const makeStreamInput = (msgs: ModelMessage[]) => ({
-      model: this.model,
-      system: this.systemPrompt,
-      messages: msgs,
-      tools: streamActiveTools,
-      maxSteps: this.maxSteps,
-      turn,
-      agentRole: this.profile?.name,
-      onReasoning: this.onReasoning,
-      onMaxStepsReached: this.onMaxStepsReached,
-      onStepProgress: this.onStepProgress,
-      onComplete: (meta: import('./llm-stream.js').StreamMeta) => {
-        streamMeta = meta;
-        if (meta.inputTokens !== undefined && meta.outputTokens !== undefined) {
-          this.onTokens?.(meta.inputTokens, meta.outputTokens);
-        }
-      },
-      hooks: this.llmHooks,
-    });
-    try {
-      for await (const chunk of LLMStream.stream(makeStreamInput(pruned))) {
-        fullContent += chunk;
-        yield chunk;
+    for (let first = true; ; first = false) {
+      if (this.queuedInput.length > 0) {
+        this.addMessages([{ role: 'user', content: this.queuedInput.splice(0).join('\n\n') }]);
+        if (allText) yield '\n\n';
       }
-    } catch (error) {
-      if (error instanceof ContextOverflowError) {
-        logger.warn(`[Turn ${turn}] ContextOverflow in stream — compacting and retrying`);
-        await this.compact();
-        const retryPruned = this.pruneForAISDK();
-        for await (const chunk of LLMStream.stream(makeStreamInput(retryPruned))) {
-          fullContent += chunk;
+      if (!first) await this.compactIfNeeded(turn);
+
+      const step = yield* this.runStep(turn, tools, steps, abortSignal);
+      this.addMessages(step.responseMessages);
+      if (step.inputTokens !== undefined && step.outputTokens !== undefined) {
+        this.onTokens?.(step.inputTokens, step.outputTokens);
+      }
+      // Surface API errors only after the step's messages (its tools already ran) are saved.
+      if (step.error !== undefined) throw step.error;
+      if (step.text) {
+        finalText = step.text;
+        allText += step.text;
+      }
+
+      if (abortSignal.aborted) {
+        logger.info(`[Turn ${turn}] Interrupted by user`);
+        this.lastTurnInterrupted = true;
+        this.queuedInput = [];
+        return allText;
+      }
+      // Continue while the step ran tools, as the AI SDK's own loop does: finishReason alone
+      // is unreliable (Ollama reports 'stop' for steps that called tools).
+      const ranTools = step.responseMessages.some((m) => m.role === 'tool');
+      const stepCount = steps.getStepCount();
+      const loopDetected = steps.getLoopDetected();
+      if (
+        step.finishReason === 'length' ||
+        loopDetected ||
+        (ranTools && stepCount >= this.maxSteps)
+      ) {
+        logger.warn(
+          `[Turn ${turn}] Stopped — finishReason: ${step.finishReason}, steps: ${stepCount}/${this.maxSteps}, loopDetected: ${loopDetected}`,
+        );
+        this.lastTurnInterrupted = true;
+        this.onMaxStepsReached?.({
+          stepCount,
+          maxSteps: this.maxSteps,
+          loopDetected,
+          finishReason: step.finishReason,
+          stepLog: steps.getStepLog(),
+        });
+        const reason = loopDetected
+          ? 'the same tool calls kept returning the same result'
+          : step.finishReason === 'length'
+            ? 'the output limit was reached'
+            : 'the step limit was reached';
+        // A subagent's parent gets this as the result, so say why rather than nothing.
+        return allText || `(Stopped after ${stepCount} steps: ${reason}.)`;
+      }
+      // Keep going while the model is calling tools, or the user added something meanwhile.
+      if (!ranTools && this.queuedInput.length === 0) break;
+    }
+
+    logger.info(
+      `[Turn ${turn}] Done — steps: ${steps.getStepCount()}, responseLen: ${finalText.length} chars, ctx: ${(this.getTokenUsagePct() * 100).toFixed(1)}%`,
+    );
+    if (finalText) {
+      logger.info(
+        `[Turn ${turn}] Assistant: ${finalText.slice(0, 300)}${finalText.length > 300 ? '…' : ''}`,
+      );
+      this.nudgeIfTodosRemain(finalText);
+    }
+    return finalText;
+  }
+
+  /** One model request plus the tools it calls; yields text as it arrives. */
+  private async *runStep(
+    turn: number,
+    tools: ToolSet,
+    steps: StepHandler,
+    abortSignal: AbortSignal,
+  ): AsyncGenerator<string, GenerateResult> {
+    for (let attempt = 0; ; attempt++) {
+      // The history goes out as stored: no per-request pruning or format round-trip, which
+      // dropped reasoning parts and provider metadata and changed the cached prefix.
+      const messages = [...this.messages];
+      this.attachBufferedImages(turn, messages);
+      logger.debug(`[Turn ${turn}] Sending ${messages.length} msgs to LLM`);
+      const input = {
+        model: this.model,
+        system: this.systemPrompt,
+        messages,
+        tools,
+        turn,
+        agentRole: this.profile?.name,
+        onReasoning: this.onReasoning,
+        hooks: this.llmHooks,
+        stepHandler: steps,
+        abortSignal,
+      };
+      try {
+        if (!this.streaming) {
+          const result = await LLMStream.generate(input);
+          if (result.text) yield result.text;
+          return result;
+        }
+        let meta: StreamMeta | undefined;
+        let text = '';
+        for await (const chunk of LLMStream.stream({ ...input, onComplete: (m) => (meta = m) })) {
+          text += chunk;
           yield chunk;
         }
-      } else {
-        throw error;
+        return { ...meta!, text };
+      } catch (error) {
+        // The pre-call guard throws before anything is sent, so the step can be retried:
+        // summarize, then once more keeping fewer recent message groups verbatim.
+        if (error instanceof ContextOverflowError && attempt < 2) {
+          logger.warn(`[Turn ${turn}] ContextOverflow — compacting and retrying the step`);
+          await this.compact(undefined, attempt === 0 ? 10 : 2);
+          continue;
+        }
+        if (!abortSignal.aborted) throw error;
+        return {
+          text: '',
+          responseMessages: [],
+          finishReason: 'abort',
+          loopDetected: false,
+          interrupted: true,
+          stepCount: steps.getStepCount(),
+        };
       }
     }
+  }
 
-    // Persist all response messages (set by onComplete above)
-    if (streamMeta) {
-      this.messages.push(...streamMeta.responseMessages);
+  /** Summarizes older history once context use reaches COMPACTION_AUTO_PCT. */
+  private async compactIfNeeded(turn: number): Promise<void> {
+    const usage = this.getTokenUsagePct();
+    if (usage < COMPACTION_AUTO_PCT) return;
+    logger.info(`[Turn ${turn}] Token usage ${(usage * 100).toFixed(0)}% — compacting`);
+    this.onFeedback?.({
+      type: 'compaction-triggered',
+      stage: 3,
+      contextPct: Math.round(usage * 100),
+      timestamp: Date.now(),
+    });
+    await this.compact();
+  }
 
-      // S45: Persist response messages to SQLite
-      this.persistResponseMessages(streamMeta.responseMessages);
-      this.lastTurnInterrupted = streamMeta.interrupted;
+  /**
+   * Phase 6: buffered screenshots / @image mentions are sent once, as a user message with
+   * image parts appended to this request; history keeps only the text, so later requests
+   * don't resend the images.
+   */
+  private attachBufferedImages(turn: number, messages: ModelMessage[]): void {
+    if (this.imageBuffer.length === 0 || !supportsVision(this.modelId, this.providerId)) return;
+    // splice, not reassignment: tools hold a reference to this array
+    const images = this.imageBuffer.splice(0);
+    const text = `[Screenshots attached]\n${images.map((i) => i.description).join('\n')}`;
+    messages.push({
+      role: 'user',
+      content: [
+        { type: 'text', text },
+        ...images.map((i) => ({
+          type: 'image',
+          image: Buffer.from(i.base64, 'base64'),
+          mimeType: i.mimeType,
+        })),
+      ] as any,
+    });
+    this.messages.push({ role: 'user', content: text });
+    logger.info(`[Turn ${turn}] Injected ${images.length} image(s) into LLM context`);
+  }
 
-      // T2-2: Microcompaction — prune old tool outputs when context > 50%
-      const postStreamUsage = this.getTokenUsagePct();
-      if (postStreamUsage > 0.5) {
-        this.microcompact();
-      }
-    }
+  /** G14: the model sounds done but todos remain — remind it at the start of the next turn. */
+  private nudgeIfTodosRemain(text: string): void {
+    const pending = this.todoStore?.list().filter((i) => !i.done) ?? [];
+    if (pending.length === 0 || !this.looksLikeCompletion(text)) return;
+    const summary = pending.map((i) => `[${i.id}] ${i.text}`).join(', ');
+    this.messages.push({
+      role: 'user',
+      content: `[SYSTEM REMINDER] You have ${pending.length} incomplete todo item(s): ${summary}. Finish all outstanding work before reporting done.`,
+    });
+  }
 
-    const tokensAfter = this.getTokenUsagePct();
-    logger.info(
-      `[Turn ${turn}] Done — finishReason: ${streamMeta?.finishReason ?? 'unknown'}, steps: ${streamMeta?.stepCount ?? 0}, responseLen: ${fullContent.length} chars, ctx: ${(tokensAfter * 100).toFixed(1)}%`,
-    );
-
-    if (fullContent) {
-      logger.info(
-        `[Turn ${turn}] Assistant (stream): ${fullContent.slice(0, 300)}${fullContent.length > 300 ? '…' : ''}`,
-      );
-    }
+  /** Appends to history and to the session transcript. */
+  private addMessages(messages: ModelMessage[]): void {
+    if (messages.length === 0) return;
+    this.messages.push(...messages);
+    this.persistResponseMessages(messages);
   }
 
   /**
@@ -473,12 +417,11 @@ export class AgentCoreV2 {
     options: { schemaName?: string; schemaDescription?: string; abortSignal?: AbortSignal } = {},
   ): Promise<T> {
     const turn = ++this.turnCount;
-    const pruned = this.pruneForAISDK();
 
     const result = await LLMStream.generateObject<T>({
       model: this.model,
       system: this.systemPrompt,
-      messages: [...pruned, { role: 'user', content: userInput }],
+      messages: [...this.messages, { role: 'user', content: userInput }],
       schema,
       schemaName: options.schemaName,
       schemaDescription: options.schemaDescription,
@@ -521,12 +464,26 @@ export class AgentCoreV2 {
    * Includes the system prompt so the estimate matches what gets sent to the API.
    */
   getTokenUsagePct(): number {
+    // Called before every step and on every UI render, so counts are cached per message
+    // instead of re-tokenizing the whole history (that took ~240 ms at ~500 KB).
     const caps = getModelCapabilities(this.modelId, this.providerId);
-    const legacy: Message[] = [
-      { role: 'system', content: this.systemPrompt },
-      ...this.coreToLegacyMessages(this.messages),
-    ];
-    return this.tokenManager.countMessagesTokens(legacy) / caps.contextWindow;
+    if (this.systemPromptTokens.text !== this.systemPrompt) {
+      this.systemPromptTokens = {
+        text: this.systemPrompt,
+        tokens: this.tokenManager.countMessagesTokens([{ role: 'system', content: this.systemPrompt }]),
+      };
+    }
+    let tokens = this.systemPromptTokens.tokens;
+    for (const message of this.messages) {
+      let count = this.messageTokens.get(message);
+      if (count === undefined) {
+        // -2: countMessagesTokens adds a once-per-conversation overhead
+        count = this.tokenManager.countMessagesTokens(this.coreToLegacyMessages([message])) - 2;
+        this.messageTokens.set(message, count);
+      }
+      tokens += count;
+    }
+    return tokens / caps.contextWindow;
   }
 
   /**
@@ -565,7 +522,7 @@ export class AgentCoreV2 {
    *
    * Returns the summary text so the caller can display it.
    */
-  async compact(focus?: string): Promise<string> {
+  async compact(focus?: string, recentWindowSize = 10): Promise<string> {
     if (this.messages.length === 0) return '';
 
     const tokensBeforeCompact = this.getTokenUsagePct();
@@ -576,7 +533,7 @@ export class AgentCoreV2 {
     // Use incremental rolling-window summarization
     const summary = await this.window.summarizeOldTurns(
       this.messages,
-      { recentWindowSize: 10, summaryBudgetTokens: 2000 },
+      { recentWindowSize, summaryBudgetTokens: 2000 },
       this.compactionModel,
       focus,
     );
@@ -587,7 +544,7 @@ export class AgentCoreV2 {
     }
 
     // Replace full history with window-managed messages (summary + recent)
-    this.messages = this.window.toMessages(this.messages);
+    this.messages = this.window.toMessages(this.messages, { recentWindowSize });
 
     // C3+: Re-read memory from disk before rebuilding system prompt.
     // memory_write and user edits may have changed .agent/memory.md since startup.
@@ -638,30 +595,8 @@ export class AgentCoreV2 {
   }
 
   /**
-   * Prune messages for AI SDK consumption using TokenManager.
-   * Converts to legacy format for pruning (TokenManager operates on Message[]),
-   * then converts back to ModelMessage[].
-   */
-  private pruneForAISDK(): ModelMessage[] {
-    const caps = getModelCapabilities(this.modelId, this.providerId);
-    const legacyMessages: Message[] = [
-      { role: 'system', content: this.systemPrompt },
-      ...this.coreToLegacyMessages(this.messages),
-    ];
-    const pruned = this.tokenManager.scoredPruneMessages(legacyMessages, caps.contextWindow);
-    const dropped = legacyMessages.length - pruned.length;
-    if (dropped > 0) {
-      logger.debug(
-        `pruneForAISDK: dropped ${dropped} msgs (${legacyMessages.length} → ${pruned.length}) to fit context window`,
-      );
-    }
-    // Remove system message (AI SDK handles it separately via `system` param)
-    return this.legacyToModelMessages(pruned.filter((m) => m.role !== 'system'));
-  }
-
-  /**
    * Convert AI SDK ModelMessage[] to Pistachio legacy Message[].
-   * Used for: TokenManager pruning, session export, getMessages().
+   * Used for: token counting, session export, getMessages().
    */
   private coreToLegacyMessages(messages: ModelMessage[]): Message[] {
     const result: Message[] = [];
@@ -727,7 +662,7 @@ export class AgentCoreV2 {
 
   /**
    * Convert Pistachio legacy Message[] to AI SDK ModelMessage[].
-   * Used for: session resume (loadHistory), feeding pruned messages back.
+   * Used for: session resume (loadHistory).
    */
   private legacyToModelMessages(messages: Message[]): ModelMessage[] {
     const result: ModelMessage[] = [];
@@ -835,24 +770,6 @@ export class AgentCoreV2 {
       this.sessionStore.updateTitle(this.sessionId, title);
     } catch {
       // Non-critical
-    }
-  }
-
-  // ─── T2-2: Microcompaction ─────────────────────────────────────────────
-
-  /**
-   * Prune old tool outputs in-place to delay expensive full compaction.
-   * Converts to legacy format, prunes, and converts back.
-   * @param protectRecentTokens — tokens of recent tool output to protect (default 40k, G4 Stage 2 uses 20k)
-   */
-  private microcompact(protectRecentTokens?: number): void {
-    const legacy = this.coreToLegacyMessages(this.messages);
-    const pruned = this.tokenManager.pruneToolOutputs(legacy, protectRecentTokens);
-    if (pruned !== legacy) {
-      this.messages = this.legacyToModelMessages(pruned);
-      logger.info(
-        `Microcompaction: pruned old tool outputs (protect: ${protectRecentTokens ?? 40_000} tokens)`,
-      );
     }
   }
 

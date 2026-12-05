@@ -135,6 +135,18 @@ describe('SessionStore', () => {
       store.updateStatus('done', 'completed');
       expect(store.getLatest()).toBeUndefined();
     });
+
+    it('getLatest only returns sessions from the given project directory', () => {
+      store.create({ id: 'here' });
+      expect(store.getLatest()?.id).toBe('here');
+      expect(store.getLatest('/some/other/project')).toBeUndefined();
+    });
+
+    it('getLatest skips the session that was just started', () => {
+      store.create({ id: 'previous' });
+      store.create({ id: 'current' });
+      expect(store.getLatest(process.cwd(), 'current')?.id).toBe('previous');
+    });
   });
 
   // ─── Message CRUD ────────────────────────────────────────────────────

@@ -3,6 +3,7 @@ import * as path from 'path';
 import { Tool } from '../types/tools.js';
 import { applyEdits } from '../core/file-utils.js';
 import { validateSyntax } from '../core/ast-utils.js';
+import { config } from '../core/config.js';
 
 /**
  * Paths (relative to workspace root) the agent must never read, write, or list.
@@ -33,78 +34,50 @@ const validatePath = (targetPath: string): string => {
   return resolvedPath;
 };
 
-// ---------------------------------------------------------------------------
-// Existing tools
-// ---------------------------------------------------------------------------
-
 export class ReadFileTool implements Tool {
   name = 'read_file';
-  description = 'Read the content of a file in the workspace.';
+  description =
+    'Read a file in the workspace. A file too large for one call comes back in pages that end ' +
+    'with the line range shown and the offset to continue from.';
   isSafe = true;
   parameters = {
     type: 'object',
     properties: {
       path: { type: 'string', description: 'The path to the file to read.' },
+      offset: { type: 'number', description: 'First line to read (1-indexed). Default 1.' },
+      limit: { type: 'number', description: 'Maximum number of lines to read.' },
     },
     required: ['path'],
   };
 
-  async execute({ path: filePath }: { path: string }): Promise<string> {
-    const validatedPath = validatePath(filePath);
-    return await fs.readFile(validatedPath, 'utf-8');
-  }
-}
-
-export class ReadFileWindowTool implements Tool {
-  name = 'read_file_window';
-  description =
-    'Read a specific line range from a file. Use get_file_info first to check the total line count, ' +
-    'then page through only the section you need. Lines are 1-indexed. ' +
-    'Output includes a header showing the range and line numbers prefixed to each line.';
-  isSafe = true;
-  parameters = {
-    type: 'object',
-    properties: {
-      path: { type: 'string', description: 'Path to the file to read.' },
-      start_line: {
-        type: 'number',
-        description: 'First line to read (1-indexed, inclusive).',
-      },
-      end_line: {
-        type: 'number',
-        description: 'Last line to read (1-indexed, inclusive). Omit to read to end of file.',
-      },
-    },
-    required: ['path', 'start_line'],
-  };
-
   async execute({
     path: filePath,
-    start_line,
-    end_line,
+    offset,
+    limit,
   }: {
     path: string;
-    start_line: number;
-    end_line?: number;
+    offset?: number;
+    limit?: number;
   }): Promise<string> {
-    const validatedPath = validatePath(filePath);
-    const content = await fs.readFile(validatedPath, 'utf-8');
+    const content = await fs.readFile(validatePath(filePath), 'utf-8');
+    // Leave room for the page note so output truncation never cuts the middle out of a page.
+    const budget = (config.get('toolOutputMaxTokens') ?? 5_000) * 4 - 100;
+    if (!offset && !limit && content.length <= budget) return content;
+
     const lines = content.split('\n');
-    const total = lines.length;
-
-    const startIdx = Math.max(0, start_line - 1);
-    const endIdx = end_line !== undefined ? Math.min(end_line, total) : total;
-
-    if (startIdx >= total) {
-      return `Error: start_line ${start_line} exceeds file length (${total} lines).`;
+    if (lines.at(-1) === '') lines.pop();
+    const start = Math.max(1, Math.floor(offset ?? 1));
+    if (start > lines.length) {
+      return `Error: offset ${start} is past the end of the file (${lines.length} lines).`;
     }
-
-    const slice = lines.slice(startIdx, endIdx);
-    const header = `[Lines ${startIdx + 1}–${endIdx} of ${total}]`;
-    const numbered = slice
-      .map((l, i) => `${String(startIdx + i + 1).padStart(4, ' ')}: ${l}`)
-      .join('\n');
-    return `${header}\n${numbered}`;
+    const last = Math.min(lines.length, limit ? start + Math.floor(limit) - 1 : lines.length);
+    let end = start - 1; // last line included, 1-indexed
+    for (let size = 0; end < last && size + lines[end].length + 1 <= budget; end++) {
+      size += lines[end].length + 1;
+    }
+    end = Math.max(end, start); // a single over-long line still goes out, truncated downstream
+    const more = end < lines.length ? ` Continue with offset=${end + 1}.` : '';
+    return `${lines.slice(start - 1, end).join('\n')}\n\n[Lines ${start}–${end} of ${lines.length}.${more}]`;
   }
 }
 
@@ -158,182 +131,62 @@ export class ListDirectoryTool implements Tool {
   }
 }
 
-// ---------------------------------------------------------------------------
-// New tools
-// ---------------------------------------------------------------------------
-
-export class CreateDirectoryTool implements Tool {
-  name = 'create_directory';
-  description = 'Create a directory (and any missing parent directories) in the workspace.';
-  isSafe = false;
-  parameters = {
-    type: 'object',
-    properties: {
-      path: { type: 'string', description: 'Directory path to create.' },
-    },
-    required: ['path'],
-  };
-
-  confirmMessage = (args: any) => `Agent wants to create directory "${args.path}"`;
-
-  async execute({ path: dirPath }: { path: string }): Promise<string> {
-    const validatedPath = validatePath(dirPath);
-    await fs.mkdir(validatedPath, { recursive: true });
-    return `Created directory "${dirPath}"`;
-  }
-}
-
-export class MoveFileTool implements Tool {
-  name = 'move_file';
-  description =
-    'Move or rename a file or directory within the workspace. Creates the destination parent directory if it does not exist.';
-  isSafe = false;
-  parameters = {
-    type: 'object',
-    properties: {
-      source: { type: 'string', description: 'Current path of the file or directory.' },
-      destination: { type: 'string', description: 'Target path after the move.' },
-    },
-    required: ['source', 'destination'],
-  };
-
-  confirmMessage = (args: any) => `Agent wants to move "${args.source}" → "${args.destination}"`;
-
-  async execute({ source, destination }: { source: string; destination: string }): Promise<string> {
-    const srcPath = validatePath(source);
-    const destPath = validatePath(destination);
-    await fs.mkdir(path.dirname(destPath), { recursive: true });
-    await fs.rename(srcPath, destPath);
-    return `Moved "${source}" → "${destination}"`;
-  }
-}
-
-export class DeleteFileTool implements Tool {
-  name = 'delete_file';
-  description =
-    'Delete a single file from the workspace. Refuses to delete directories — use the shell for that. This action cannot be undone.';
-  isSafe = false;
-  parameters = {
-    type: 'object',
-    properties: {
-      path: { type: 'string', description: 'Path to the file to delete.' },
-    },
-    required: ['path'],
-  };
-
-  confirmMessage = (args: any) => `Agent wants to permanently DELETE "${args.path}"`;
-
-  async execute({ path: filePath }: { path: string }): Promise<string> {
-    const validatedPath = validatePath(filePath);
-    const stat = await fs.stat(validatedPath);
-    if (stat.isDirectory()) {
-      return `Error: "${filePath}" is a directory. delete_file only deletes files. Use run_shell_command with "rm -rf" (with caution) for directories.`;
-    }
-    await fs.unlink(validatedPath);
-    return `Deleted "${filePath}"`;
-  }
-}
-
-export class DiffFilesTool implements Tool {
-  name = 'diff_files';
-  description =
-    'Produce a unified diff between two files, or between a file and provided content. ' +
-    'Use before applying edits to preview changes, or to compare two file versions. ' +
-    'Returns standard unified diff format, or "(no differences)" if files are identical.';
-  isSafe = true;
-  parameters = {
-    type: 'object',
-    properties: {
-      path_a: {
-        type: 'string',
-        description: 'First file path (required).',
-      },
-      path_b: {
-        type: 'string',
-        description: 'Second file path to compare against. Mutually exclusive with content_b.',
-      },
-      content_b: {
-        type: 'string',
-        description: 'Content string to diff against path_a. Mutually exclusive with path_b.',
-      },
-      context_lines: {
-        type: 'number',
-        description: 'Lines of context around each change (default 3).',
-      },
-    },
-    required: ['path_a'],
-  };
-
-  async execute({
-    path_a,
-    path_b,
-    content_b,
-    context_lines = 3,
-  }: {
-    path_a: string;
-    path_b?: string;
-    content_b?: string;
-    context_lines?: number;
-  }): Promise<string> {
-    const textA = await fs.readFile(validatePath(path_a), 'utf-8');
-    const textB = path_b ? await fs.readFile(validatePath(path_b), 'utf-8') : (content_b ?? '');
-    const label = path_b ?? '<content>';
-    if (textA === textB) return '(no differences)';
-    const { createPatch } = await import('diff');
-    return createPatch(path_a, textA, textB, path_a, label, { context: context_lines });
-  }
+/**
+ * edit_file's changes: one as old_string/new_string, or several as `edits`. A flat call is what
+ * models write most reliably; qwen3-coder's multi-line `edits` arrays broke Ollama's tool-call
+ * parser on every attempt in the evals.
+ */
+export function editsOf(args: {
+  old_string?: unknown;
+  new_string?: unknown;
+  edits?: unknown;
+}): Array<{ old_string: string; new_string: string; line_hint?: number }> {
+  return (args.edits ??
+    (args.old_string === undefined
+      ? undefined
+      : [{ old_string: args.old_string, new_string: args.new_string }])) as never;
 }
 
 export class EditFileTool implements Tool {
   name = 'edit_file';
   description =
-    'Apply multiple targeted string replacements to a file in one atomic operation. ' +
-    'Edits are applied in order — each edit sees the result of previous ones. ' +
-    'Fails with a clear error if any old_string is not found; the file is NOT modified on failure. ' +
-    'Prefer this over multiple patch_file calls when making several changes to the same file.';
+    'Replace text in a file: old_string, which must match exactly one place (indentation ' +
+    'differences are tolerated), becomes new_string. For several changes to one file, pass ' +
+    '`edits` instead; they apply in order, and if any fails the file is not modified.';
   isSafe = false;
   parameters = {
     type: 'object',
     properties: {
       path: { type: 'string', description: 'Path to the file to edit.' },
+      old_string: {
+        type: 'string',
+        description: 'Exact text to replace. Include enough surrounding lines to make it unique.',
+      },
+      new_string: { type: 'string', description: 'Replacement text.' },
       edits: {
         type: 'array',
-        description: 'Ordered list of find-and-replace operations.',
+        description: 'Several changes, instead of old_string/new_string.',
         items: {
           type: 'object',
-          properties: {
-            old_string: {
-              type: 'string',
-              description:
-                'Exact text to find. Include enough surrounding context to make it unique in the file.',
-            },
-            new_string: {
-              type: 'string',
-              description: 'Replacement text.',
-            },
-            line_hint: {
-              type: 'number',
-              description:
-                'Optional line number hint for faster matching. Search starts ±30 lines from this position.',
-            },
-          },
+          properties: { old_string: { type: 'string' }, new_string: { type: 'string' } },
           required: ['old_string', 'new_string'],
         },
       },
     },
-    required: ['path', 'edits'],
+    required: ['path'],
   };
 
   confirmMessage = (args: any) =>
-    `Agent wants to apply ${args.edits?.length ?? 0} edit(s) to "${args.path}"`;
+    `Agent wants to apply ${editsOf(args)?.length ?? 0} edit(s) to "${args.path}"`;
 
-  async execute({
-    path: filePath,
-    edits,
-  }: {
+  async execute(args: {
     path: string;
-    edits: Array<{ old_string: string; new_string: string; line_hint?: number }>;
+    old_string?: string;
+    new_string?: string;
+    edits?: Array<{ old_string: string; new_string: string }>;
   }): Promise<string> {
+    const filePath = args.path;
+    const edits = editsOf(args);
     const validatedPath = validatePath(filePath);
     const content = await fs.readFile(validatedPath, 'utf-8');
 
@@ -350,46 +203,5 @@ export class EditFileTool implements Tool {
     await fs.mkdir(path.dirname(validatedPath), { recursive: true });
     await fs.writeFile(validatedPath, updated, 'utf-8');
     return `Applied ${edits.length} edit(s) to "${filePath}"`;
-  }
-}
-
-export class GetFileInfoTool implements Tool {
-  name = 'get_file_info';
-  description =
-    'Get metadata about a file or directory: type, size in bytes, line count (files only), and last-modified timestamp. Use this before reading a large file to decide whether to read it in full.';
-  isSafe = true;
-  parameters = {
-    type: 'object',
-    properties: {
-      path: { type: 'string', description: 'Path to the file or directory.' },
-    },
-    required: ['path'],
-  };
-
-  async execute({ path: targetPath }: { path: string }): Promise<string> {
-    const validatedPath = validatePath(targetPath);
-    const stat = await fs.stat(validatedPath);
-
-    let lines: number | null = null;
-    if (stat.isFile()) {
-      try {
-        const content = await fs.readFile(validatedPath, 'utf-8');
-        lines = content.split('\n').length;
-      } catch {
-        // binary or unreadable — leave null
-      }
-    }
-
-    return JSON.stringify(
-      {
-        path: targetPath,
-        type: stat.isDirectory() ? 'directory' : 'file',
-        size: stat.size,
-        lines,
-        modified: stat.mtime.toISOString(),
-      },
-      null,
-      2,
-    );
   }
 }

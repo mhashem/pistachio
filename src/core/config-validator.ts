@@ -18,12 +18,12 @@ const VALID_PROVIDERS = ['gemini', 'openai', 'claude', 'anthropic', 'ollama'];
 /**
  * Validate config and return any issues found.
  * Errors are fatal (should block startup); warnings are informational.
+ * `provider` is the one this run uses (`--provider` overrides the stored one).
  */
-export function validateConfig(): ConfigIssue[] {
+export function validateConfig(provider: string = config.get('provider')): ConfigIssue[] {
   const issues: ConfigIssue[] = [];
 
   // Provider validation
-  const provider = config.get('provider');
   if (!provider) {
     issues.push({
       key: 'provider',

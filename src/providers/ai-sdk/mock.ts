@@ -41,7 +41,9 @@ export function createMockModel(): LanguageModel {
       return {
         stream: simulateReadableStream({
           chunks: [
-            { type: 'text-delta' as const, delta: responseText },
+            { type: 'text-start' as const, id: 't' },
+            { type: 'text-delta' as const, id: 't', delta: responseText },
+            { type: 'text-end' as const, id: 't' },
             {
               type: 'finish' as const,
               finishReason: { unified: 'stop' as const, raw: undefined },

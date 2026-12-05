@@ -6,19 +6,28 @@ import type { Tool } from '../../types/tools.js';
 import type { HookRunner } from '../../hooks/hook-runner.js';
 import type { SnapshotManager } from '../../snapshots/snapshot-manager.js';
 import type { AgentProfile } from '../../core/agent-profiles.js';
-import type { SpinnerFns } from '../ai-sdk-adapter.js';
 import type { FeedbackEvent } from '../../ui/state/types.js';
+
+export type HitlFn = (
+  toolName: string,
+  args: unknown,
+  message?: string,
+  diffPreview?: string,
+) => Promise<boolean>;
+
+export interface SpinnerFns {
+  stop: () => void;
+  start: (text: string) => void;
+  setTokens?: (input: number, output: number) => void;
+}
 
 export interface ToolExecutionContext {
   tool: Tool;
   args: any;
+  /** Aborted when the user cancels the turn. */
+  abortSignal?: AbortSignal;
   spinnerFns?: SpinnerFns;
-  hitlFn?: (
-    toolName: string,
-    args: unknown,
-    message?: string,
-    diffPreview?: string,
-  ) => Promise<boolean>;
+  hitlFn?: HitlFn;
   hookRunner?: HookRunner;
   snapshotManager?: SnapshotManager;
   planModeRef?: { current: boolean };

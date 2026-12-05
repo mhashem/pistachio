@@ -3,24 +3,15 @@
  *
  * Covers:
  *   - makeRepairFn: case normalization + 'invalid' handler routing
- *   - isRetryable: status code classification
- *   - withRetry: exponential backoff behaviour
  *   - hasToolCalls: message inspection
  *   - isLiteLLMProxy: env var + provider ID detection
- *   - LLMStream.generate: retry integration + LiteLLM _noop injection
+ *   - LLMStream.generate: failures are not retried as a whole turn + LiteLLM _noop injection
  */
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { LanguageModel, ToolSet } from 'ai';
 import { jsonSchema, tool } from 'ai';
 import { MockLanguageModelV3 } from 'ai/test';
-import {
-  hasToolCalls,
-  isLiteLLMProxy,
-  isRetryable,
-  makeRepairFn,
-  withRetry,
-  LLMStream,
-} from '../llm-stream.js';
+import { hasToolCalls, isLiteLLMProxy, makeRepairFn, LLMStream } from '../llm-stream.js';
 
 vi.mock('../logger.js', () => ({
   logger: {
@@ -38,7 +29,6 @@ const baseInput = {
   system: 'You are a test agent.',
   messages: [{ role: 'user' as const, content: 'Hello' }],
   tools: {} as any,
-  maxSteps: 5,
   turn: 1,
 };
 
@@ -123,103 +113,6 @@ describe('makeRepairFn', () => {
   });
 });
 
-// ── isRetryable ───────────────────────────────────────────────────────────────
-
-describe('isRetryable', () => {
-  it.each([429, 500, 502, 503, 529])('returns true for status %i', (status) => {
-    expect(isRetryable({ status })).toBe(true);
-  });
-
-  it('returns true for ECONNRESET', () => {
-    expect(isRetryable({ code: 'ECONNRESET' })).toBe(true);
-  });
-
-  it.each([400, 401, 403, 404, 422])('returns false for non-retryable status %i', (status) => {
-    expect(isRetryable({ status })).toBe(false);
-  });
-
-  it('returns false for plain Error with no status', () => {
-    expect(isRetryable(new Error('oops'))).toBe(false);
-  });
-});
-
-// ── withRetry ─────────────────────────────────────────────────────────────────
-
-describe('withRetry', () => {
-  beforeEach(() => {
-    vi.useFakeTimers();
-  });
-  afterEach(() => {
-    vi.useRealTimers();
-  });
-
-  it('returns result immediately on success', async () => {
-    const fn = vi.fn().mockResolvedValue('ok');
-    const result = await withRetry(fn);
-    expect(result).toBe('ok');
-    expect(fn).toHaveBeenCalledTimes(1);
-  });
-
-  it('retries on 429 and succeeds on second attempt', async () => {
-    const fn = vi.fn().mockRejectedValueOnce({ status: 429 }).mockResolvedValueOnce('success');
-
-    const promise = withRetry(fn, undefined, 3);
-    // Advance past first retry delay (rate-limit: 2000ms + up to 1000ms jitter)
-    await vi.advanceTimersByTimeAsync(3100);
-    const result = await promise;
-
-    expect(result).toBe('success');
-    expect(fn).toHaveBeenCalledTimes(2);
-  });
-
-  it('retries on 503 and succeeds on third attempt', async () => {
-    const fn = vi
-      .fn()
-      .mockRejectedValueOnce({ status: 503 })
-      .mockRejectedValueOnce({ status: 503 })
-      .mockResolvedValueOnce('third time');
-
-    const promise = withRetry(fn, undefined, 3);
-    // Advance past both retry delays (with jitter headroom)
-    await vi.advanceTimersByTimeAsync(2100); // retry 1: 1000ms + up to 500ms jitter
-    await vi.advanceTimersByTimeAsync(3100); // retry 2: 2000ms + up to 500ms jitter
-    const result = await promise;
-
-    expect(result).toBe('third time');
-    expect(fn).toHaveBeenCalledTimes(3);
-  });
-
-  it('throws after maxRetries exhausted', async () => {
-    const err = { status: 529 };
-    const fn = vi.fn().mockRejectedValue(err);
-
-    // Attach rejection handler BEFORE advancing timers to prevent unhandled rejection.
-    const p = withRetry(fn, undefined, 3);
-    const assertion = expect(p).rejects.toEqual(err);
-    // Advance through all delays with jitter headroom
-    await vi.advanceTimersByTimeAsync(15_000);
-    await assertion;
-
-    expect(fn).toHaveBeenCalledTimes(3);
-  });
-
-  it('does not retry on 400 — throws immediately', async () => {
-    const err = { status: 400 };
-    const fn = vi.fn().mockRejectedValue(err);
-
-    await expect(withRetry(fn, undefined, 3)).rejects.toEqual(err);
-    expect(fn).toHaveBeenCalledTimes(1);
-  });
-
-  it('does not retry on 401 — throws immediately', async () => {
-    const err = { status: 401 };
-    const fn = vi.fn().mockRejectedValue(err);
-
-    await expect(withRetry(fn, undefined, 3)).rejects.toEqual(err);
-    expect(fn).toHaveBeenCalledTimes(1);
-  });
-});
-
 // ── hasToolCalls ──────────────────────────────────────────────────────────────
 
 describe('hasToolCalls', () => {
@@ -282,40 +175,10 @@ describe('isLiteLLMProxy', () => {
   });
 });
 
-// ── LLMStream.generate retry integration ──────────────────────────────────────
+// ── LLMStream.generate failure handling ───────────────────────────────────────
 
-describe('LLMStream.generate — retry integration', () => {
-  beforeEach(() => {
-    vi.useFakeTimers();
-  });
-  afterEach(() => {
-    vi.useRealTimers();
-  });
-
-  it('retries on retryable error and returns result on success', async () => {
-    let callCount = 0;
-    const model = new MockLanguageModelV3({
-      doGenerate: async () => {
-        callCount++;
-        if (callCount === 1) throw { status: 429 };
-        return {
-          content: [{ type: 'text', text: 'retry worked' }],
-          finishReason: { unified: 'stop', raw: undefined },
-          usage: { inputTokens: 10, outputTokens: 5 },
-          warnings: [],
-        } as any;
-      },
-    }) as LanguageModel;
-
-    const promise = LLMStream.generate({ ...baseInput, model });
-    // 429 = rate-limit → 2000ms + up to 1000ms jitter backoff
-    await vi.advanceTimersByTimeAsync(3100);
-    const result = await promise;
-
-    expect(result.text).toBe('retry worked');
-    expect(callCount).toBe(2);
-  });
-
+// (No replay of earlier steps on failure: covered in agent.test.ts, where the loop lives.)
+describe('LLMStream.generate — failures', () => {
   it('throws on non-retryable error without retrying', async () => {
     let callCount = 0;
     const model = new MockLanguageModelV3({

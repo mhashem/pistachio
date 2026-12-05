@@ -1,7 +1,7 @@
 import * as fs from 'fs';
 import * as path from 'path';
 import { fileURLToPath } from 'url';
-import type { ProjectContext, Skill } from './context-manager.js';
+import type { ProjectContext, Skill } from '../types/agent.js';
 import type { AgentProfile } from './agent-profiles.js';
 import { config } from './config.js';
 
@@ -37,14 +37,18 @@ export class PromptBuilder {
 - Prefer specific file staging over \`git add -A\` or \`git add .\`` : '';
     
     const memoryUsage = config.get('autoMemory')?.enabled !== false ? 
-'\n**Memory:** Use `memory_write` to save project-specific discoveries (build commands, patterns, fixes). Use `memory_read` to check notes from previous sessions.' : '';
+'\n**Memory:** Use `memory_write` to save project-specific discoveries (build commands, patterns, fixes). Saved notes appear under "Project Memory" in later sessions.' : '';
 
+    // Function replacers: agent .md bodies may contain $& / $$, which must stay literal
     prompt = prompt
-      .replace('{{GIT_RULES}}', gitRules)
-      .replace('{{PROFILE_EXTENSION}}', profile?.systemPromptExtension || '')
-      .replace('{{MEMORY_USAGE}}', memoryUsage);
+      .replace('{{GIT_RULES}}', () => gitRules)
+      .replace('{{PROFILE_EXTENSION}}', () => profile?.systemPromptExtension || '')
+      .replace('{{MEMORY_USAGE}}', () => memoryUsage);
 
-    const parts = [prompt];
+    const parts = [
+      prompt,
+      `\n## Environment\n- Working directory: ${process.cwd()}\n- Platform: ${process.platform}\n- Date: ${new Date().toISOString().slice(0, 10)}`,
+    ];
 
     // Dynamic Context Sections
     if (context.name || context.description || context.fileTree || context.repoMap) {
@@ -75,45 +79,17 @@ export class PromptBuilder {
       }
     }
 
+    // Names only: invoke_skill returns the instructions when a skill is used.
     if (skills.length > 0) {
       const skillParts: string[] = [
         '\n## Available Skills',
-        'When a user request matches one of these skills, follow its instructions exactly.\n',
+        'When a user request matches one of these skills, call `invoke_skill` with its name and follow the instructions it returns.\n',
+        ...skills.map((s) => `- **${s.name}**: ${s.description}`),
       ];
-      for (const skill of skills) {
-        skillParts.push(`### Skill: ${skill.name}`);
-        skillParts.push(`**Description:** ${skill.description}`);
-        skillParts.push(`**Instructions:**\n${skill.instructions}\n`);
-      }
       parts.push(skillParts.join('\n'));
     }
 
     return parts.join('\n');
-  }
-
-  buildSplitPrompt(
-    context: ProjectContext,
-    skills: Skill[],
-    profile?: AgentProfile,
-  ): { stable: string; dynamic: string } {
-    const full = this.buildSystemPrompt(context, skills, profile);
-    const dynamicMarkers = [
-      '## Project Context',
-      '## Project Memory',
-      '## Git Context',
-      '## Custom Instructions',
-      '## Provider Notes',
-      '## Available Skills',
-    ];
-    let splitIdx = full.length;
-    for (const marker of dynamicMarkers) {
-      const idx = full.indexOf(marker);
-      if (idx !== -1 && idx < splitIdx) splitIdx = idx;
-    }
-    return {
-      stable: full.slice(0, splitIdx).trimEnd(),
-      dynamic: full.slice(splitIdx).trim(),
-    };
   }
 
   private getProviderHints(providerId: string): string | null {

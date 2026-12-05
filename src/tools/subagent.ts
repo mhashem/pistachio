@@ -136,15 +136,18 @@ export class SubagentTool implements Tool {
     this.emitFeedback = options.emitFeedback;
   }
 
-  async execute({
-    subagent_type,
-    description,
-    prompt,
-  }: {
-    subagent_type: string;
-    description: string;
-    prompt: string;
-  }): Promise<string> {
+  async execute(
+    {
+      subagent_type,
+      description,
+      prompt,
+    }: {
+      subagent_type: string;
+      description: string;
+      prompt: string;
+    },
+    options?: { abortSignal?: AbortSignal },
+  ): Promise<string> {
     // Concurrency check
     if (activeSubagents >= MAX_CONCURRENT) {
       return `Error: Maximum ${MAX_CONCURRENT} concurrent subagents reached. Wait for existing subagents to complete.`;
@@ -264,7 +267,7 @@ export class SubagentTool implements Tool {
       [], // no skills — subagents execute, not customise
       subTools,
       {
-        maxSteps: profile.maxSteps ?? 10,
+        maxSteps: profile.maxSteps ?? 50,
         profile,
         sessionStore: this.sessionStore,
         sessionId: childSessionId,
@@ -294,23 +297,26 @@ export class SubagentTool implements Tool {
     };
 
     try {
-      // T3-7: Enforce timeout per profile (default 5 minutes)
+      // T3-7: Enforce timeout per profile (default 5 minutes). Timeout and parent
+      // cancellation both stop the child's LLM calls and tools, not just stop waiting.
       const timeoutMs = profile.timeout ?? 300_000;
-      const abortController = new AbortController();
-      const timeoutId = setTimeout(() => abortController.abort(), timeoutMs);
+      let timedOut = false;
+      const timeoutId = setTimeout(() => {
+        timedOut = true;
+        subAgent.abort();
+      }, timeoutMs);
+      const onParentAbort = () => subAgent.abort();
+      options?.abortSignal?.addEventListener('abort', onParentAbort, { once: true });
 
       let result: string;
       try {
-        result = await Promise.race([
-          subAgent.chat(prompt),
-          new Promise<never>((_, reject) => {
-            abortController.signal.addEventListener('abort', () =>
-              reject(new Error(`Subagent "${description}" timed out after ${timeoutMs / 1000}s`)),
-            );
-          }),
-        ]);
+        result = await subAgent.chat(prompt);
       } finally {
         clearTimeout(timeoutId);
+        options?.abortSignal?.removeEventListener('abort', onParentAbort);
+      }
+      if (timedOut) {
+        throw new Error(`Subagent "${description}" timed out after ${timeoutMs / 1000}s`);
       }
 
       // Mark child session as completed

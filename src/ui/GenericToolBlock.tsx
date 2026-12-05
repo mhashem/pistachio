@@ -22,7 +22,7 @@ interface GenericToolBlockProps {
 
 /**
  * Fallback block for tools without a specialized renderer
- * (list_directory, search_files, find_files, diff_files, etc.):
+ * (list_directory, todo_write, MCP tools, etc.):
  *
  *   ● tool_name(arg)
  *     └ first line of output
@@ -36,7 +36,7 @@ export const GenericToolBlock: React.FC<GenericToolBlockProps> = ({ toolStatus }
   const variant: StatusDotVariant =
     status === 'success' ? 'success' : status === 'error' ? 'error' : 'warning';
 
-  // For diff_files, show inline diff viewer
+  // Output that is a unified diff gets the diff viewer
   const showDiff = !!(output && isDiffOutput(output));
 
   // Compute match/file counts for search tools
@@ -62,7 +62,7 @@ export const GenericToolBlock: React.FC<GenericToolBlockProps> = ({ toolStatus }
         const firstLine = output.split('\n')[0];
         outputLines = [firstLine.slice(0, 100) + (firstLine.length > 100 ? '...' : '')];
       }
-    } else if (name === 'todo_write' || name === 'todo_read') {
+    } else if (name === 'todo_write') {
       // For todo tools, only show the action summary in the static log
       // to avoid printing the entire checklist over and over.
       if (status === 'success') {
@@ -88,7 +88,7 @@ export const GenericToolBlock: React.FC<GenericToolBlockProps> = ({ toolStatus }
         </TreeConnector>
       )}
 
-      {/* Inline diff viewer for diff_files */}
+      {/* Inline diff viewer for diff-shaped output */}
       {showDiff && <DiffViewer diff={output!} />}
 
       {/* Plain output — tree-indented, truncated */}

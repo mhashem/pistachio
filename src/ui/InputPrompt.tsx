@@ -87,6 +87,8 @@ type VimModeState = 'NORMAL' | 'INSERT';
 
 interface InputPromptProps {
   onSubmit: (text: string) => void;
+  /** Esc with no menu open while a turn is running (`dimmed`). */
+  onInterrupt?: () => void;
   /** Additional slash commands (e.g. custom commands from .agent/commands/). */
   extraCommands?: ReadonlyArray<SlashCommand>;
   /** When true, renders the prompt in dim color (visible but inactive during execution). */
@@ -95,7 +97,7 @@ interface InputPromptProps {
   vimMode?: boolean;
 }
 
-export const InputPrompt: React.FC<InputPromptProps> = ({ onSubmit, extraCommands = [], dimmed, vimMode = false }) => {
+export const InputPrompt: React.FC<InputPromptProps> = ({ onSubmit, onInterrupt, extraCommands = [], dimmed, vimMode = false }) => {
   const [editor] = useState(() => new LineEditor());
   // We mirror editor state in React to trigger re-renders
   const [editorState, setEditorState] = useState({
@@ -182,6 +184,9 @@ export const InputPrompt: React.FC<InputPromptProps> = ({ onSubmit, extraCommand
 
   const submit = useCallback(
     (text: string) => {
+      // A turn is running: plain text is queued for the agent (App), but slash and ! commands
+      // stay as a draft until the turn ends.
+      if (dimmed && /^[/!]/.test(text.trim())) return;
       if (text.trim()) {
         historyRef.current.push(text);
         if (historyRef.current.length > 100) historyRef.current.shift();
@@ -200,7 +205,7 @@ export const InputPrompt: React.FC<InputPromptProps> = ({ onSubmit, extraCommand
       updateState();
       onSubmit(text);
     },
-    [editor, onSubmit, updateState],
+    [editor, onSubmit, updateState, dimmed],
   );
 
   /** U4: Accept the currently selected file from the @-completion menu. */
@@ -414,7 +419,7 @@ export const InputPrompt: React.FC<InputPromptProps> = ({ onSubmit, extraCommand
       return;
     }
 
-    // Escape: dismiss menu
+    // Escape: dismiss a menu, otherwise interrupt the running turn
     if (key.escape) {
       if (fileMenuActive) {
         setFileMenuActive(false);
@@ -424,7 +429,9 @@ export const InputPrompt: React.FC<InputPromptProps> = ({ onSubmit, extraCommand
       }
       if (menuActive) {
         setMenuActive(false);
+        return;
       }
+      if (dimmed) onInterrupt?.();
       return;
     }
 

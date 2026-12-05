@@ -1,24 +1,29 @@
 /**
- * Granular permission system — allow/deny/ask rules with glob patterns.
+ * Granular permission system — allow/deny/ask rules.
  *
  * Rules are loaded from:
  *   1. ~/.config/pistachio/permissions.json (global)
  *   2. .agent/permissions.json (project-level)
  *
- * Evaluation order: deny → ask → allow (deny always wins).
- * If no rule matches, falls back to the tool's isSafe property.
+ * Syntax: "Tool" (every call) or "Tool(pattern)", with aliases such as Bash, Read, Edit.
+ *   - Shell: `*` matches anything; "npm test:*" means `npm test` with or without arguments.
+ *   - Paths/URLs: `*` stays within one path segment, `**` spans segments.
+ *
+ * Evaluation order: deny → ask → allow; no match → the tool's isSafe decides.
+ * Shell commands are judged per part (chains, pipes, newlines, subshells, $( )): a deny or
+ * ask rule matching any part wins, and allow rules only auto-approve when every part is
+ * allowed (by a rule, an "always" answer, or READ_ONLY_COMMAND) and the command contains
+ * nothing the splitter can't vouch for (background &, redirection, subshells, substitutions).
+ * Anything else is asked.
  */
 
 import { readFileSync, existsSync } from 'fs';
 import * as path from 'path';
 import { logger } from './logger.js';
+import { globToRegExp } from './file-utils.js';
+import { splitChainedCommands } from '../sandbox/bash-parser.js';
 
 export type PermissionDecision = 'allow' | 'deny' | 'ask';
-
-export interface PermissionRule {
-  /** Glob pattern: "ToolName" or "ToolName(pattern)" e.g. "Bash(npm test *)" */
-  pattern: string;
-}
 
 export interface PermissionsConfig {
   allow?: string[];
@@ -26,181 +31,108 @@ export interface PermissionsConfig {
   ask?: string[];
 }
 
-/**
- * Converts a permission pattern like "Bash(npm test *)" into a regex.
- * - "Bash" matches tool name "run_shell_command" with any args
- * - "Bash(npm test *)" matches run_shell_command where command starts with "npm test"
- * - "*" matches any single segment, "**" matches anything
- */
-function patternToRegex(pattern: string): RegExp {
-  // Parse ToolName(argPattern)
-  const match = pattern.match(/^(\w+)(?:\((.+)\))?$/);
-  if (!match) {
-    // Treat as literal tool name match
-    return new RegExp(`^${escapeRegex(pattern)}$`);
+const SHELL_TOOL = 'run_shell_command';
+const FETCH_TOOL = 'web_fetch';
+
+const hostOf = (url?: string): string | undefined => {
+  try {
+    return new URL(url ?? '').host || undefined;
+  } catch {
+    return undefined;
   }
-
-  const toolAlias = match[1];
-  const argPattern = match[2];
-
-  // Map aliases to actual tool names
-  const toolName = TOOL_ALIASES[toolAlias] ?? toolAlias;
-  const toolRegex = escapeRegex(toolName);
-
-  if (!argPattern) {
-    // Match tool name only (any args)
-    return new RegExp(`^${toolRegex}$`);
-  }
-
-  // Convert glob to regex for arg matching
-  const argRegex = argPattern
-    .replace(/[.+^${}()|[\]\\]/g, '\\$&')
-    .replace(/\*\*/g, '\u0000')
-    .replace(/\*/g, '[^/]*')
-    .replace(/\u0000/g, '.*');
-
-  return new RegExp(`^${toolRegex}:${argRegex}$`);
-}
-
-function escapeRegex(s: string): string {
-  return s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-}
+};
 
 /** Friendly aliases → actual tool names. */
 const TOOL_ALIASES: Record<string, string> = {
-  Bash: 'run_shell_command',
+  Bash: SHELL_TOOL,
+  Shell: SHELL_TOOL,
   Read: 'read_file',
   Write: 'write_file',
   Edit: 'edit_file',
-  Delete: 'delete_file',
-  Move: 'move_file',
   Search: 'search_files',
   Find: 'find_files',
   Fetch: 'web_fetch',
   WebSearch: 'web_search',
-  Shell: 'run_shell_command',
-  Diff: 'diff_files',
-  Git: 'git_commit', // most dangerous git op
 };
 
 /**
- * Builds the "match key" for a tool call: toolName or toolName:primaryArg.
+ * Shell commands that only read workspace state, approved without asking (deny and ask
+ * rules still apply). git's --output writes a file and --no-index reads any file.
  */
-function buildMatchKey(toolName: string, args?: unknown): string {
-  if (!args || typeof args !== 'object') return toolName;
-  const a = args as Record<string, any>;
+const READ_ONLY_COMMAND =
+  /^(?:pwd|cd|ls|git (?:status|diff|log|show))(?:\s(?!.*--(?:output|no-index)).*)?$/s;
 
-  // Extract primary argument for matching
-  let primary = '';
-  switch (toolName) {
-    case 'run_shell_command':
-      primary = a.command ?? '';
-      break;
-    case 'read_file':
-    case 'write_file':
-    case 'edit_file':
-    case 'delete_file':
-    case 'get_file_info':
-      primary = a.path ?? '';
-      break;
-    case 'web_fetch':
-      primary = a.url ?? '';
-      break;
-    case 'search_files':
-      primary = a.pattern ?? '';
-      break;
-    default:
-      return toolName;
-  }
+interface Rule {
+  tool: string;
+  /** Matches the whole argument (a path, a URL, or one part of a shell command). No pattern = every call. */
+  exact?: RegExp;
+  /** Shell only: the pattern appearing anywhere in the command, at a command boundary. */
+  anywhere?: RegExp;
+}
 
-  return primary ? `${toolName}:${primary}` : toolName;
+const escapeRegex = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+
+function parseRule(pattern: string): Rule {
+  const match = pattern.match(/^(\w+)(?:\((.+)\))?$/s);
+  if (!match) return { tool: pattern };
+  const tool = TOOL_ALIASES[match[1]] ?? match[1];
+  const arg = match[2];
+  if (!arg) return { tool };
+  if (tool !== SHELL_TOOL) return { tool, exact: globToRegExp(arg) };
+
+  // Commands aren't paths, so `*` spans anything (including `/`).
+  const body = arg.endsWith(':*')
+    ? `${escapeRegex(arg.slice(0, -2))}(?:\\s.*)?`
+    : arg.split('*').map(escapeRegex).join('.*');
+  return {
+    tool,
+    exact: new RegExp(`^${body}$`, 's'),
+    anywhere: new RegExp(`(?:^|[\\s;&|(\`$])${body}(?=$|[\\s;&|)\`])`, 's'),
+  };
+}
+
+/**
+ * The parts of a shell command (split on ; && || | and newlines), or null when it holds
+ * something the splitter can't vouch for: subshells, $( ) or backticks, a background &,
+ * or redirection other than 2>&1. Such commands are never auto-approved.
+ */
+function commandParts(command: string): string[] | null {
+  const text = command.replace(/\s2>&1(?=\s|$)/g, '');
+  if (/[`<>()]|(?<!&)&(?!&)/.test(text)) return null;
+  return text.split('\n').flatMap((line) => splitChainedCommands(line).map((c) => c.text));
+}
+
+/** The argument rules are matched against, per tool. */
+function primaryArg(toolName: string, args?: unknown): string | undefined {
+  const a = (args ?? {}) as Record<string, unknown>;
+  const value =
+    toolName === SHELL_TOOL
+      ? a.command
+      : ['read_file', 'write_file', 'edit_file'].includes(toolName)
+        ? a.path
+        : toolName === 'web_fetch'
+          ? a.url
+          : toolName === 'search_files'
+            ? a.pattern
+            : undefined;
+  return typeof value === 'string' ? value : undefined;
 }
 
 export class PermissionManager {
-  private allowRules: RegExp[] = [];
-  private denyRules: RegExp[] = [];
-  private askRules: RegExp[] = [];
-  /** Session-scoped allow rules — per-tool auto-approve for the current session. */
-  private sessionAllowRules = new Set<string>();
+  private allowRules: Rule[];
+  private denyRules: Rule[];
+  private askRules: Rule[];
+  /** "Always allow" answers given this session: whole tools, shell commands, fetched hosts. */
+  private sessionTools = new Set<string>();
+  private sessionCommands = new Set<string>();
+  private sessionHosts = new Set<string>();
 
-  constructor() {
-    this.loadConfig();
-  }
-
-  /**
-   * Add a session-scoped allow rule for a specific tool.
-   * All subsequent calls to this tool will be auto-approved for the session.
-   */
-  addSessionAllow(toolName: string): void {
-    this.sessionAllowRules.add(toolName);
-    logger.info(`Session-scoped allow added for tool: ${toolName}`);
-  }
-
-  /** Check if a tool has a session-scoped allow rule. */
-  hasSessionAllow(toolName: string): boolean {
-    return this.sessionAllowRules.has(toolName);
-  }
-
-  /** Clear all session-scoped allow rules. */
-  clearSessionAllows(): void {
-    this.sessionAllowRules.clear();
-  }
-
-  /**
-   * Evaluate a tool call against permission rules.
-   * Returns 'allow', 'deny', or 'ask'.
-   * If no rule matches, returns undefined (use isSafe fallback).
-   */
-  evaluate(toolName: string, args?: unknown): PermissionDecision | undefined {
-    const key = buildMatchKey(toolName, args);
-
-    // Deny always wins
-    for (const rule of this.denyRules) {
-      if (rule.test(key) || rule.test(toolName)) return 'deny';
-    }
-
-    // Session-scoped allow — per-tool auto-approve
-    if (this.sessionAllowRules.has(toolName)) return 'allow';
-
-    // Then check ask
-    for (const rule of this.askRules) {
-      if (rule.test(key) || rule.test(toolName)) return 'ask';
-    }
-
-    // Then check allow
-    for (const rule of this.allowRules) {
-      if (rule.test(key) || rule.test(toolName)) return 'allow';
-    }
-
-    // No rule matched — fall back to isSafe
-    return undefined;
-  }
-
-  /** Returns true if any permission rules are configured. */
-  hasRules(): boolean {
-    return this.allowRules.length > 0 || this.denyRules.length > 0 || this.askRules.length > 0;
-  }
-
-  private loadConfig(): void {
-    const globalPath = path.join(
-      process.env.HOME || '~',
-      '.config',
-      'pistachio',
-      'permissions.json',
-    );
-    const projectPath = path.join(process.cwd(), '.agent', 'permissions.json');
-
-    const globalConfig = this.loadFile(globalPath);
-    const projectConfig = this.loadFile(projectPath);
-
-    // Merge: global + project
-    const allAllow = [...(globalConfig.allow ?? []), ...(projectConfig.allow ?? [])];
-    const allDeny = [...(globalConfig.deny ?? []), ...(projectConfig.deny ?? [])];
-    const allAsk = [...(globalConfig.ask ?? []), ...(projectConfig.ask ?? [])];
-
-    this.allowRules = allAllow.map(patternToRegex);
-    this.denyRules = allDeny.map(patternToRegex);
-    this.askRules = allAsk.map(patternToRegex);
+  /** Rules default to the global + project permissions.json files. */
+  constructor(rules?: PermissionsConfig) {
+    const config = rules ?? this.loadConfig();
+    this.allowRules = (config.allow ?? []).map(parseRule);
+    this.denyRules = (config.deny ?? []).map(parseRule);
+    this.askRules = (config.ask ?? []).map(parseRule);
 
     const total = this.allowRules.length + this.denyRules.length + this.askRules.length;
     if (total > 0) {
@@ -208,6 +140,70 @@ export class PermissionManager {
         `Permissions: ${this.allowRules.length} allow, ${this.denyRules.length} deny, ${this.askRules.length} ask rules`,
       );
     }
+  }
+
+  /**
+   * Remember an "always allow" answer for this session. For shell commands that covers this
+   * command (each part of a chain), for web_fetch this host; not every future call.
+   */
+  addSessionAllow(toolName: string, args?: unknown): void {
+    const arg = primaryArg(toolName, args);
+    if (toolName === SHELL_TOOL && arg !== undefined) {
+      for (const part of commandParts(arg) ?? [arg.trim()]) this.sessionCommands.add(part);
+    } else if (toolName === FETCH_TOOL) {
+      const host = hostOf(arg);
+      if (host) this.sessionHosts.add(host); // never "every URL"
+    } else {
+      this.sessionTools.add(toolName);
+    }
+    logger.info(`Session-scoped allow added for ${arg ?? toolName}`);
+  }
+
+  /**
+   * Evaluate a tool call against permission rules.
+   * Returns 'allow', 'deny', or 'ask'; undefined when no rule applies (use isSafe).
+   */
+  evaluate(toolName: string, args?: unknown): PermissionDecision | undefined {
+    const arg = primaryArg(toolName, args);
+    if (toolName === SHELL_TOOL && arg !== undefined) return this.evaluateShell(arg);
+
+    const matches = (r: Rule) =>
+      r.tool === toolName && (!r.exact || (arg !== undefined && r.exact.test(arg)));
+    if (this.denyRules.some(matches)) return 'deny';
+    if (this.sessionTools.has(toolName)) return 'allow';
+    if (toolName === FETCH_TOOL && this.sessionHosts.has(hostOf(arg) ?? '')) return 'allow';
+    if (this.askRules.some(matches)) return 'ask';
+    if (this.allowRules.some(matches)) return 'allow';
+    return undefined;
+  }
+
+  private evaluateShell(command: string): PermissionDecision | undefined {
+    const shellRules = (rules: Rule[]) => rules.filter((r) => r.tool === SHELL_TOOL);
+    const mentioned = (r: Rule) => !r.anywhere || r.anywhere.test(command);
+    if (shellRules(this.denyRules).some(mentioned)) return 'deny';
+    if (shellRules(this.askRules).some(mentioned)) return 'ask';
+
+    const allow = shellRules(this.allowRules);
+    if (allow.some((r) => !r.exact)) return 'allow'; // plain "Bash": every command
+    if (this.sessionCommands.has(command.trim())) return 'allow';
+    const parts = commandParts(command);
+    const allowed = (part: string) =>
+      READ_ONLY_COMMAND.test(part) ||
+      this.sessionCommands.has(part) ||
+      allow.some((r) => r.exact!.test(part));
+    return parts && parts.length > 0 && parts.every(allowed) ? 'allow' : undefined;
+  }
+
+  private loadConfig(): PermissionsConfig {
+    const files = [
+      path.join(process.env.HOME || '~', '.config', 'pistachio', 'permissions.json'),
+      path.join(process.cwd(), '.agent', 'permissions.json'),
+    ].map((f) => this.loadFile(f));
+    return {
+      allow: files.flatMap((c) => c.allow ?? []),
+      deny: files.flatMap((c) => c.deny ?? []),
+      ask: files.flatMap((c) => c.ask ?? []),
+    };
   }
 
   private loadFile(filePath: string): PermissionsConfig {

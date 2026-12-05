@@ -26,7 +26,9 @@ describe('UI E2E (App Integration)', () => {
     doStream: async () => ({
       stream: simulateReadableStream({
         chunks: [
-          { type: 'text-delta' as const, delta: 'Mocked assistant response' },
+          { type: 'text-start' as const, id: 't' },
+          { type: 'text-delta' as const, id: 't', delta: 'Mocked assistant response' },
+          { type: 'text-end' as const, id: 't' },
           {
             type: 'finish' as const,
             finishReason: { unified: 'stop' as const, raw: undefined },

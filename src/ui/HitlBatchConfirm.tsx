@@ -9,6 +9,7 @@ import React from 'react';
 import { Box, Text, useInput } from 'ink';
 import { theme } from './theme.js';
 import { KeyboardHint } from './KeyboardHint.js';
+import { alwaysLabel } from './HitlConfirm.js';
 
 export interface BatchedToolRequest {
   toolName: string;
@@ -46,7 +47,7 @@ export const HitlBatchConfirm: React.FC<HitlBatchConfirmProps> = ({
 
   const INDIVIDUAL_OPTIONS = [
     { label: 'Yes', value: 'yes' as const },
-    { label: 'Yes, always for this tool', value: 'allow_tool' as const },
+    { label: alwaysLabel(requests[reviewIdx]?.toolName), value: 'allow_tool' as const },
     { label: 'No', value: 'no' as const },
   ];
 

@@ -19,7 +19,7 @@ interface UpdateBlockProps {
 }
 
 /**
- * Specialized block for `edit_file`, `write_file`, `delete_file`, `move_file`:
+ * Specialized block for `edit_file`, `write_file`:
  *
  *   ⏺ Write(filepath)
  *     ⎿  Wrote N lines to filepath
@@ -34,11 +34,7 @@ export const UpdateBlock: React.FC<UpdateBlockProps> = ({ toolStatus }) => {
     status === 'success' ? 'success' : status === 'error' ? 'error' : 'warning';
 
   // Determine display label
-  const label =
-    name === 'write_file' ? 'Write' :
-    name === 'delete_file' ? 'Delete' :
-    name === 'move_file' ? 'Move' :
-    'Update';
+  const label = name === 'write_file' ? 'Write' : 'Update';
 
   // Build summary text
   const hasDiffSummary = (addedLines !== undefined && addedLines > 0) || (removedLines !== undefined && removedLines > 0);

@@ -210,7 +210,9 @@ export const PROVIDER_DEFAULTS: Record<string, ModelCapabilities> = {
     tokenizer: 'gemini',
   },
   ollama: {
-    contextWindow: 32_768,
+    // Sent to Ollama as num_ctx (llm-stream prepareCall); Ollama's own default is 4,096,
+    // smaller than Pistachio's system prompt + tool schemas. Same env var the Ollama server reads.
+    contextWindow: Number(process.env.OLLAMA_CONTEXT_LENGTH) || 32_768,
     maxOutputTokens: 4_096,
     inputPrice: 0,
     outputPrice: 0,
@@ -230,12 +232,25 @@ const UNKNOWN_FALLBACK: ModelCapabilities = {
 };
 
 /**
+ * AI SDK `model.provider` strings ("anthropic.messages", "openai.responses",
+ * "ollama.responses", "google.vertex.chat") → the keys used here and in ProviderTransform.
+ */
+export function providerKey(provider: string): string {
+  return provider.startsWith('google.vertex') ? 'gemini' : provider.split('.')[0];
+}
+
+/** Ollama cloud models ("…-cloud") run remotely; local num_ctx sizing doesn't apply to them. */
+export function isOllamaCloudModel(modelId: string): boolean {
+  return modelId.endsWith('-cloud');
+}
+
+/**
  * Resolve capabilities for a model.
  *
  * Lookup priority:
  *   1. Exact match in MODEL_REGISTRY
- *   2. Provider-level fallback
- *   3. Conservative 128K default
+ *   2. Provider-level fallback (accepts raw AI SDK provider strings)
+ *   3. Conservative 128K default (also used for Ollama cloud models, whose window varies)
  */
 export function getModelCapabilities(modelId: string, providerId?: string): ModelCapabilities {
   // 1. Exact match
@@ -244,8 +259,10 @@ export function getModelCapabilities(modelId: string, providerId?: string): Mode
   }
 
   // 2. Provider fallback
-  if (providerId && PROVIDER_DEFAULTS[providerId]) {
-    return PROVIDER_DEFAULTS[providerId];
+  const key = providerId ? providerKey(providerId) : undefined;
+  if (key === 'ollama' && isOllamaCloudModel(modelId)) return UNKNOWN_FALLBACK;
+  if (key && PROVIDER_DEFAULTS[key]) {
+    return PROVIDER_DEFAULTS[key];
   }
 
   // 3. Unknown

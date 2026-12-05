@@ -9,6 +9,6 @@
     }
   ],
   "defaultToolAccess": "allow",
-  "maxSteps": 10,
+  "maxSteps": 50,
   "canSpawnSubagents": false
 }

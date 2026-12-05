@@ -1,10 +1,25 @@
 import { describe, it, expect } from 'vitest';
 import {
   getModelCapabilities,
+  providerKey,
   selectCompactionModel,
   MODEL_REGISTRY,
   PROVIDER_DEFAULTS,
 } from '../model-registry.js';
+
+describe('providerKey', () => {
+  it.each([
+    ['anthropic.messages', 'anthropic'],
+    ['openai.responses', 'openai'],
+    ['openai.chat', 'openai'],
+    ['ollama.responses', 'ollama'],
+    ['google.vertex.chat', 'gemini'],
+    ['gemini', 'gemini'],
+    ['mock-provider', 'mock-provider'],
+  ])('%s → %s', (raw, key) => {
+    expect(providerKey(raw)).toBe(key);
+  });
+});
 
 describe('getModelCapabilities', () => {
   it('returns exact match for known model', () => {
@@ -41,6 +56,20 @@ describe('getModelCapabilities', () => {
     expect(caps.contextWindow).toBe(32_768);
     expect(caps.maxOutputTokens).toBe(4_096);
     expect(caps.inputPrice).toBe(0);
+  });
+
+  it('accepts raw AI SDK provider strings', () => {
+    // Unknown Claude models used to fall through to the 128K default.
+    expect(getModelCapabilities('claude-sonnet-5-5', 'anthropic.messages').contextWindow).toBe(
+      200_000,
+    );
+    expect(getModelCapabilities('qwen3:8b', 'ollama.responses').contextWindow).toBe(32_768);
+  });
+
+  it('does not size Ollama cloud models like local ones', () => {
+    expect(getModelCapabilities('qwen3-coder:480b-cloud', 'ollama.responses').contextWindow).toBe(
+      128_000,
+    );
   });
 
   it('returns conservative 128K default for fully unknown model', () => {

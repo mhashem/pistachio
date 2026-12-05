@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it } from 'vitest';
-import { TodoStore, TodoWriteTool, TodoReadTool } from '../todo.js';
+import { TodoStore, TodoWriteTool } from '../todo.js';
 
 describe('TodoStore', () => {
   let store: TodoStore;
@@ -139,36 +139,5 @@ describe('TodoWriteTool', () => {
     const result = await tool.execute({ operation: 'clear' });
     expect(result).toContain('cleared');
     expect(store.list()).toHaveLength(0);
-  });
-});
-
-describe('TodoReadTool', () => {
-  let store: TodoStore;
-  let tool: TodoReadTool;
-  beforeEach(() => {
-    store = new TodoStore();
-    tool = new TodoReadTool(store);
-  });
-
-  it('is safe', () => {
-    expect(tool.isSafe).toBe(true);
-  });
-
-  it('returns (no tasks) when empty', async () => {
-    expect(await tool.execute()).toBe('(no tasks)');
-  });
-
-  it('returns formatted list', async () => {
-    store.add('alpha');
-    store.add('beta');
-    const result = await tool.execute();
-    expect(result).toContain('alpha');
-    expect(result).toContain('beta');
-  });
-
-  it('shares state with TodoWriteTool using same store', async () => {
-    const writer = new TodoWriteTool(store);
-    await writer.execute({ operation: 'add', text: 'shared' });
-    expect(await tool.execute()).toContain('shared');
   });
 });

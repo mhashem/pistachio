@@ -1,12 +1,20 @@
 import { exec } from 'child_process';
 import { promisify } from 'util';
 import { Tool } from '../types/tools.js';
-import { parseShellOutput } from './output-parser.js';
 import type { ShellSession } from './shell-session.js';
 
 const execPromise = promisify(exec);
 
 const DEFAULT_TIMEOUT_MS = 30_000;
+
+/** Raw stdout/stderr plus the exit code — never rewritten, the model reads it as-is. */
+function formatOutput(stdout: string, stderr: string, exitCode: number): string {
+  const parts: string[] = [];
+  if (stdout.trim()) parts.push(`stdout:\n${stdout.trim()}`);
+  if (stderr.trim()) parts.push(`stderr:\n${stderr.trim()}`);
+  if (exitCode !== 0) parts.push(`exit code: ${exitCode}`);
+  return parts.join('\n') || '(no output)';
+}
 
 /**
  * G10: Patterns that indicate a long-running server process.
@@ -63,35 +71,45 @@ export class RunShellCommandTool implements Tool {
 
   confirmMessage = (args: any) => `Agent wants to run shell command: "${args.command}"`;
 
-  async execute({
-    command,
-    timeout_ms = DEFAULT_TIMEOUT_MS,
-  }: {
-    command: string;
-    timeout_ms?: number;
-  }): Promise<string> {
+  async execute(
+    {
+      command,
+      timeout_ms = DEFAULT_TIMEOUT_MS,
+    }: {
+      command: string;
+      timeout_ms?: number;
+    },
+    options?: { abortSignal?: AbortSignal },
+  ): Promise<string> {
     // G10: Detect server commands and auto-increase timeout
     if (isServerCommand(command) && timeout_ms <= DEFAULT_TIMEOUT_MS) {
       timeout_ms = 120_000; // 2 minutes for server startup
     }
 
     if (this.session) {
-      const { stdout, stderr, exitCode } = await this.session.execute(command, timeout_ms);
+      const { stdout, stderr, exitCode } = await this.session.execute(
+        command,
+        timeout_ms,
+        options?.abortSignal,
+      );
       if (exitCode === -1) {
         return `✘ Command timed out after ${timeout_ms}ms: ${command}`;
       }
-      return parseShellOutput(command, stdout, stderr, exitCode);
+      if (exitCode === -2) {
+        return `✘ Command interrupted by the user: ${command}`;
+      }
+      return formatOutput(stdout, stderr, exitCode);
     }
 
     // Fallback: one-shot exec (for tests or when no session provided)
     try {
       const { stdout, stderr } = await execPromise(command, { timeout: timeout_ms });
-      return parseShellOutput(command, stdout, stderr, 0);
+      return formatOutput(stdout, stderr, 0);
     } catch (error: any) {
       if (error.killed) {
         return `✘ Command timed out after ${timeout_ms}ms: ${command}`;
       }
-      return parseShellOutput(command, error.stdout ?? '', error.stderr ?? '', error.code ?? 1);
+      return formatOutput(error.stdout ?? '', error.stderr ?? '', error.code ?? 1);
     }
   }
 }

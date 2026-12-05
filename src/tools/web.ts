@@ -97,7 +97,8 @@ export class WebFetchTool implements Tool {
   name = 'web_fetch';
   description =
     'Fetch the text content of a URL. Useful for reading documentation, GitHub raw files, APIs, or any web resource. Returns up to 50,000 characters.';
-  isSafe = true;
+  // Asks first: a URL can carry workspace data to any host (a fetched page can prompt that).
+  isSafe = false;
   parameters = {
     type: 'object',
     properties: {
@@ -105,6 +106,8 @@ export class WebFetchTool implements Tool {
     },
     required: ['url'],
   };
+
+  confirmMessage = (args: { url?: string }) => `Agent wants to fetch ${args.url}`;
 
   async execute({ url }: { url: string }): Promise<string> {
     return this._fetch(url, 0);
@@ -141,10 +144,17 @@ export class WebFetchTool implements Tool {
           timeout: 15_000,
         },
         (res) => {
-          // Follow HTTP 301/302 redirects
-          if ((res.statusCode === 301 || res.statusCode === 302) && res.headers.location) {
+          // Follow redirects on the same host. Another host is reported instead: fetching it
+          // goes through approval again (an approved host could otherwise bounce data anywhere).
+          if ([301, 302, 303, 307, 308].includes(res.statusCode ?? 0) && res.headers.location) {
             res.resume(); // drain and discard
-            this._fetch(res.headers.location, redirectDepth + 1)
+            const next = new URL(res.headers.location, url); // Location may be relative
+            if (next.host !== parsed.host) {
+              return resolve(
+                `Redirected to a different host: ${next.href}\nFetch that URL to follow the redirect.`,
+              );
+            }
+            this._fetch(next.href, redirectDepth + 1)
               .then(resolve)
               .catch(reject);
             return;

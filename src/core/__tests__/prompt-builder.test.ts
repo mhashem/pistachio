@@ -43,17 +43,20 @@ describe('PromptBuilder', () => {
     expect(promptWithMem).toContain('We use tabs.');
   });
 
-  it('includes skills', () => {
-    const prompt = builder.buildSystemPrompt(emptyContext, [{ name: 'TestSkill', description: 'desc', instructions: 'instr' }]);
+  it('lists skills by name and description; invoke_skill returns the instructions', () => {
+    const prompt = builder.buildSystemPrompt(emptyContext, [
+      { name: 'TestSkill', description: 'desc', instructions: 'long instructions' },
+    ]);
     expect(prompt).toContain('## Available Skills');
-    expect(prompt).toContain('TestSkill');
-    expect(prompt).toContain('instr');
+    expect(prompt).toContain('- **TestSkill**: desc');
+    expect(prompt).toContain('invoke_skill');
+    expect(prompt).not.toContain('long instructions');
   });
 
-  it('supports splitting stable and dynamic parts', () => {
-    const { stable, dynamic } = builder.buildSplitPrompt({ name: 'App' }, noSkills);
-    expect(stable).toContain('You are **Pistachio**');
-    expect(dynamic).toContain('## Project Context');
-    expect(dynamic).toContain('App');
+  it('states the working directory, platform and date', () => {
+    const prompt = builder.buildSystemPrompt(emptyContext, noSkills);
+    expect(prompt).toContain(`- Working directory: ${process.cwd()}`);
+    expect(prompt).toContain(`- Platform: ${process.platform}`);
+    expect(prompt).toMatch(/- Date: \d{4}-\d{2}-\d{2}/);
   });
 });

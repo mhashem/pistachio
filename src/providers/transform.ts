@@ -8,9 +8,9 @@
  * What it does NOT do:
  *   - Message storage / history management     → AgentCoreV2
  *   - Token counting / context pruning          → TokenManager
- *   - Tool registration / HITL                  → ai-sdk-adapter
+ *   - Tool registration / HITL                  → tools/adapter
  */
-import type { LanguageModelMiddleware } from 'ai';
+import { generateId, type LanguageModelMiddleware } from 'ai';
 
 export type ProviderId = 'anthropic' | 'openai' | 'gemini' | 'ollama' | string;
 
@@ -26,21 +26,14 @@ export interface LLMOptions {
 export const ProviderTransform = {
   /**
    * Provider-specific LLM parameter defaults.
-   * Injected by ConfigPipeline as the `base` layer so per-model or variant
-   * config can override them without touching provider logic.
+   *
+   * Only Gemini's override was ever applied: provider IDs from the AI SDK
+   * ("anthropic.messages", "ollama.responses") didn't match the old anthropic/ollama
+   * entries, so those models always ran on their own defaults. Normalizing IDs (3.6.3)
+   * would have switched them on untested, so they were removed instead.
    */
   options(providerId: ProviderId): LLMOptions {
-    switch (providerId) {
-      case 'anthropic':
-        return { temperature: 1 }; // Claude default; models tuned to expect ~1.0
-      case 'gemini':
-        return { temperature: 0.8 };
-      case 'ollama':
-        return { temperature: 0.7 };
-      case 'openai':
-      default:
-        return {};
-    }
+    return providerId === 'gemini' ? { temperature: 0.8 } : {};
   },
 
   /**
@@ -54,7 +47,109 @@ export const ProviderTransform = {
     if (providerId === 'anthropic') {
       return anthropicCacheMiddleware;
     }
+    if (providerId === 'ollama') {
+      return ollamaMiddleware;
+    }
     return null;
+  },
+};
+
+// ── Ollama quirks ──────────────────────────────────────────────────────────────
+
+type StreamPart =
+  Awaited<
+    ReturnType<NonNullable<LanguageModelMiddleware['wrapStream']>>
+  >['stream'] extends ReadableStream<infer P>
+    ? P
+    : never;
+
+/**
+ * Tool calls written out as text: qwen3-coder sometimes emits `<function=read_file>
+ * <parameter=path>src/a.ts</parameter></function>` without the <tool_call> wrapper Ollama's
+ * parser looks for, so the step ends with no tool call. Returns those calls to known tools.
+ * ponytail: qwen3-coder's XML format only; add others when a model needs it.
+ */
+export function toolCallsInText(
+  text: string,
+  toolNames: string[],
+): { toolName: string; input: string }[] {
+  const calls: { toolName: string; input: string }[] = [];
+  for (const [, toolName, body] of text.matchAll(/<function=([\w-]+)>([\s\S]*?)<\/function>/g)) {
+    if (!toolNames.includes(toolName)) continue;
+    const input: Record<string, string> = {};
+    for (const [, key, value] of body.matchAll(
+      /<parameter=([\w-]+)>\n?([\s\S]*?)\n?<\/parameter>/g,
+    )) {
+      input[key] = value;
+    }
+    calls.push({ toolName, input: JSON.stringify(input) });
+  }
+  return calls;
+}
+
+/**
+ * - ollama-ai-provider-v2 (3.3) closes the open text/reasoning part when Ollama's final chunk
+ *   arrives and only then emits the content that chunk carries. The AI SDK rejects that late
+ *   delta ("text part … not found") and the step fails. End parts are held until `finish`.
+ * - A step with no tool calls whose text holds some (toolCallsInText) gets them as real calls.
+ */
+const ollamaMiddleware: LanguageModelMiddleware = {
+  specificationVersion: 'v3',
+
+  async wrapGenerate({ doGenerate, params }) {
+    const result = await doGenerate();
+    if (result.content.some((c) => c.type === 'tool-call')) return result;
+    const text = result.content.map((c) => (c.type === 'text' ? c.text : '')).join('');
+    const calls = toolCallsInText(
+      text,
+      (params.tools ?? []).map((t) => t.name),
+    );
+    if (calls.length === 0) return result;
+    return {
+      ...result,
+      content: [
+        ...result.content,
+        ...calls.map((c) => ({ type: 'tool-call' as const, toolCallId: generateId(), ...c })),
+      ],
+      finishReason: { ...result.finishReason, unified: 'tool-calls' as const },
+    };
+  },
+
+  async wrapStream({ doStream, params }) {
+    const { stream, ...rest } = await doStream();
+    const held: StreamPart[] = [];
+    let text = '';
+    let sawToolCall = false;
+    return {
+      ...rest,
+      stream: stream.pipeThrough(
+        new TransformStream<StreamPart, StreamPart>({
+          transform(part, controller) {
+            if (part.type === 'text-end' || part.type === 'reasoning-end') {
+              held.push(part);
+              return;
+            }
+            if (part.type === 'text-delta') text += part.delta;
+            if (part.type === 'tool-call') sawToolCall = true;
+            if (part.type === 'finish') {
+              held.splice(0).forEach((p) => controller.enqueue(p));
+              const names = (params.tools ?? []).map((t) => t.name);
+              const calls = sawToolCall ? [] : toolCallsInText(text, names);
+              for (const c of calls) {
+                controller.enqueue({ type: 'tool-call', toolCallId: generateId(), ...c });
+              }
+              if (calls.length > 0) {
+                part = { ...part, finishReason: { ...part.finishReason, unified: 'tool-calls' } };
+              }
+            }
+            controller.enqueue(part);
+          },
+          flush(controller) {
+            held.splice(0).forEach((p) => controller.enqueue(p));
+          },
+        }),
+      ),
+    };
   },
 };
 

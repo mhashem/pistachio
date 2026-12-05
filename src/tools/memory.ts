@@ -49,41 +49,6 @@ async function enforceLineCap(memPath: string): Promise<void> {
   }
 }
 
-export class MemoryReadTool implements Tool {
-  name = 'memory_read';
-  description =
-    'Read project memory — persistent notes that survive across sessions. ' +
-    'Contains project-specific commands, environment quirks, architecture decisions, ' +
-    'and other facts accumulated over time. Call this at the start of complex tasks. ' +
-    'Use the optional "topic" param to read a specific topic file.';
-  isSafe = true;
-  parameters = {
-    type: 'object',
-    properties: {
-      topic: {
-        type: 'string',
-        description:
-          'Optional topic name to read from .agent/memory/{topic}.md instead of main memory.',
-      },
-    },
-    required: [],
-  };
-
-  async execute({ topic }: { topic?: string } = {}): Promise<string> {
-    try {
-      const filePath = topic ? resolveTopicPath(topic) : resolveMemoryPath();
-      const content = await fs.readFile(filePath, 'utf-8');
-      return (
-        content.trim() || (topic ? `(topic "${topic}" is empty)` : '(project memory is empty)')
-      );
-    } catch {
-      return topic
-        ? `(no topic memory for "${topic}" — use memory_write with topic to create)`
-        : '(no project memory yet — use memory_write to add notes)';
-    }
-  }
-}
-
 export class MemoryWriteTool implements Tool {
   name = 'memory_write';
   description =

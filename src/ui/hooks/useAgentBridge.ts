@@ -5,7 +5,7 @@
  */
 import { useCallback, useEffect, useRef } from 'react';
 import type { AgentCoreV2 } from '../../core/agent.js';
-import type { SpinnerFns } from '../../tools/ai-sdk-adapter.js';
+import type { SpinnerFns } from '../../tools/adapter/middleware.js';
 import type {
   ToolStatusFns,
   HitlFns,
@@ -43,15 +43,7 @@ function formatStepLine(entry: StepLogEntry, allEntries: StepLogEntry[]): string
   return `   ${entry.step}. ${entry.tool}(${argDisplay}) \u2192 ${resultDisplay}${repeated}`;
 }
 
-const EDIT_TOOLS = new Set([
-  'write_file',
-  'edit_file',
-  'multi_edit',
-  'delete_file',
-  'move_file',
-  'create_directory',
-  'patch_file',
-]);
+const EDIT_TOOLS = new Set(['write_file', 'edit_file']);
 
 interface UseAgentBridgeParams {
   agent: AgentCoreV2;
@@ -223,12 +215,10 @@ export function useAgentBridge({
         : { id, name, status: 'error' as const, errorMessage, rationale };
 
       // Update active todo list if this was a todo tool
-      if (success && (name === 'todo_write' || name === 'todo_read') && output) {
+      if (success && name === 'todo_write' && output) {
         const parts = output.split('\n\n');
         if (parts.length > 1) {
           dispatch({ type: 'SET_TODO_LIST', content: parts.slice(1).join('\n\n') });
-        } else if (name === 'todo_read') {
-          dispatch({ type: 'SET_TODO_LIST', content: output });
         }
       }
 
@@ -357,12 +347,11 @@ export function useAgentBridge({
       }
 
       const summaryText =
-        `  \u26A0  Agent stopped after ${summary.stepCount}/${summary.maxSteps} steps` +
+        `  \u26A0  Agent paused after ${summary.stepCount}/${summary.maxSteps} steps` +
         (summary.loopDetected ? ' (loop detected)' : '') +
         '\n\n' +
         (stepLines.length > 0 ? '   Steps taken:\n' + stepLines.join('\n') + '\n\n' : '') +
-        `   Stop reason: ${stopReason}\n` +
-        '   The agent will ask for guidance on how to proceed.';
+        `   Stop reason: ${stopReason}`;
 
       setStaticItems((prev) => [
         ...prev,
@@ -372,22 +361,8 @@ export function useAgentBridge({
           content: chalk.yellow(summaryText),
         },
       ]);
-
-      const logForLLM = entries
-        .map(
-          (e) =>
-            `  ${e.step}. ${e.tool}(${e.argsSummary}) → ${e.error ? 'ERROR: ' : ''}${e.resultSummary || '(no output)'}`,
-        )
-        .join('\n');
-
-      agent.injectSyntheticContext(
-        'SYSTEM NOTICE: You have hit the maximum step limit. You may be stuck in a loop — ' +
-          'repeating the same actions without progress. STOP making tool calls. Instead, ' +
-          'summarize what you have tried so far, explain what is blocking you, and ask the ' +
-          'user for specific guidance on how to proceed. Do NOT retry the same approach.\n\n' +
-          `Stop reason: ${stopReason}\n` +
-          `Steps completed (${summary.stepCount}/${summary.maxSteps}):\n${logForLLM}`,
-      );
+      // Nothing is injected into the conversation: the user chooses to continue or redirect.
+      // (A "STOP making tool calls" notice used to be added, even when the user continued.)
     };
   }, [agent, dispatch, setStaticItems]);
 

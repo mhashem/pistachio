@@ -6,20 +6,14 @@ import { ContextManager } from './core/context-manager.js';
 import { createModel } from './providers/ai-sdk/index.js';
 import { selectCompactionModel } from './core/model-registry.js';
 import { adaptTools } from './tools/adapter/index.js';
-import type { SpinnerFns } from './tools/ai-sdk-adapter.js';
+import type { SpinnerFns } from './tools/adapter/middleware.js';
 import {
-  CreateDirectoryTool,
-  DeleteFileTool,
-  DiffFilesTool,
   EditFileTool,
-  GetFileInfoTool,
   ListDirectoryTool,
-  MoveFileTool,
   ReadFileTool,
-  ReadFileWindowTool,
   WriteFileTool,
 } from './tools/file-system.js';
-import { MemoryReadTool, MemoryWriteTool } from './tools/memory.js';
+import { MemoryWriteTool } from './tools/memory.js';
 import { AskUserClarificationTool } from './tools/clarification.js';
 import { FindFilesTool, SearchFilesTool } from './tools/search.js';
 import { RunShellCommandTool } from './tools/shell.js';
@@ -29,19 +23,10 @@ import {
   type SandboxConfig,
   DEFAULT_SANDBOX_CONFIG,
 } from './sandbox/sandbox.js';
-import { TodoStore, TodoWriteTool, TodoReadTool } from './tools/todo.js';
+import { TodoStore, TodoWriteTool } from './tools/todo.js';
 import { WebFetchTool } from './tools/web.js';
 import { WebSearchTool } from './tools/web-search.js';
-import {
-  GitCommitTool,
-  GitDiffTool,
-  GitLogTool,
-  GitShowTool,
-  GitStashTool,
-  GitStatusTool,
-} from './tools/git.js';
 import { SubagentTool } from './tools/subagent.js';
-import { MultiEditTool } from './tools/multi-edit.js';
 import {
   LspDiagnosticsTool,
   LspHoverTool,
@@ -69,12 +54,10 @@ import { SnapshotManager } from './snapshots/snapshot-manager.js';
 import { loadMcpConfig, buildMcpTools } from './mcp/loader.js';
 import type { McpClient } from './mcp/client.js';
 import { WorktreeManager, isGitRepo, getGitRoot } from './core/worktree.js';
-import { EnterWorktreeTool, ExitWorktreeTool } from './tools/worktree.js';
 import { InvokeSkillTool } from './tools/skill.js';
 import { PermissionManager } from './core/permissions.js';
 import { loadCustomCommands } from './core/command-loader.js';
 
-import { ThinkTool } from './tools/think.js';
 import * as fs from 'fs/promises';
 import * as path from 'path';
 
@@ -131,6 +114,7 @@ interface ChatOptions {
   print?: string;
   continue?: boolean;
   outputFormat?: 'text' | 'json';
+  dangerouslySkipPermissions?: boolean;
 }
 
 const startChat = async (options: ChatOptions) => {
@@ -157,8 +141,10 @@ const startChat = async (options: ChatOptions) => {
       console.log(chalk.dim(`  Branch: ${worktreeManager.getBranch()}`));
     }
 
-    // S52: Config validation at startup
-    const configIssues = validateConfig();
+    const providerName = options.provider ?? config.get('provider');
+
+    // S52: Config validation at startup (for the provider this run uses)
+    const configIssues = validateConfig(providerName);
     const configErrors = configIssues.filter((i) => i.level === 'error');
     const configWarnings = configIssues.filter((i) => i.level === 'warning');
     for (const w of configWarnings) {
@@ -172,8 +158,6 @@ const startChat = async (options: ChatOptions) => {
 
     const contextManager = new ContextManager();
     await contextManager.loadContext(process.cwd());
-
-    const providerName = options.provider ?? config.get('provider');
 
     // Resolve Gemini OAuth2 config (env vars → config store fallback)
     const geminiOAuth2 =
@@ -236,13 +220,16 @@ const startChat = async (options: ChatOptions) => {
       }
     }
 
-    // Resolve model name
+    // Resolve model name. The stored model belongs to the stored provider: with `--provider`
+    // set to another one, that provider's default applies (OpenAI/Claude defaults live in
+    // their factories).
+    const storedModel = providerName === config.get('provider') ? config.get('model') : undefined;
     const modelName =
       providerName === 'gemini'
-        ? (process.env.GEMINI_MODEL ?? config.get('model') ?? 'gemini-2.5-flash')
+        ? (process.env.GEMINI_MODEL ?? storedModel ?? 'gemini-2.5-flash')
         : providerName === 'ollama'
-          ? (process.env.OLLAMA_MODEL ?? config.get('model') ?? 'llama3.2')
-          : (config.get('model') ?? undefined);
+          ? (process.env.OLLAMA_MODEL ?? storedModel ?? 'llama3.2')
+          : storedModel;
 
     const geminiOptions =
       providerName === 'gemini'
@@ -300,6 +287,8 @@ const startChat = async (options: ChatOptions) => {
 
     // Sprint 33: Granular permission manager
     const permissionManager = new PermissionManager();
+    // Set for -p / piped input: nobody is there to answer a prompt.
+    let headless = false;
 
     const hitlConfirm = async (
       toolName: string,
@@ -315,12 +304,20 @@ const startChat = async (options: ChatOptions) => {
       if (decision === 'deny') return false;
       // 'ask' or undefined → fall through to HITL
 
-      if (!process.stdin.isTTY) return false;
+      // Nobody to ask in headless mode: only rules (above) or the explicit flag approve.
+      // Was "approve everything" from a terminal and "deny everything" when piped.
+      if (options.dangerouslySkipPermissions) return true;
+      if (headless || !process.stdin.isTTY) {
+        process.stderr.write(
+          `Denied ${toolName}: needs approval (add an allow rule in .agent/permissions.json or pass --dangerously-skip-permissions)\n`,
+        );
+        return false;
+      }
       const response = await hitlFns.request(toolName, message, diffPreview);
 
-      // I1: Session-scoped permission handling
+      // I1: Session-scoped permission handling (for shell: this command, not all commands)
       if (response.confirmed && response.allowTool) {
-        permissionManager.addSessionAllow(toolName);
+        permissionManager.addSessionAllow(toolName, args);
       }
       // allowAll is handled by App.tsx dispatch (SET_AUTO_APPROVE)
 
@@ -348,12 +345,12 @@ const startChat = async (options: ChatOptions) => {
       const originalExecute = t.execute.bind(t);
       return {
         ...t,
-        execute: async (args: any) => {
+        execute: async (args: any, options?: { abortSignal?: AbortSignal }) => {
           const execId = `exec-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
           const startTime = Date.now();
           toolStatusFns.onStart(execId, t.name, args);
           try {
-            const result = await originalExecute(args);
+            const result = await originalExecute(args, options);
             const durationMs = Date.now() - startTime;
             const output = typeof result === 'string' ? result : JSON.stringify(result);
 
@@ -454,11 +451,6 @@ const startChat = async (options: ChatOptions) => {
     // Lazy ref for the root agent — populated after construction
     const rootAgentRef: { current: AgentCoreV2 | null } = { current: null };
 
-    // Worktree tool ref — tracks the active LLM-created worktree
-    const worktreeToolRef: { current: WorktreeManager | null } = {
-      current: worktreeManager ?? null,
-    };
-
     // Skills ref — points to context manager's skills for invoke_skill tool
     const skillsRef: { current: import('./types/agent.js').Skill[] } = {
       current: contextManager.getSkills(),
@@ -466,7 +458,6 @@ const startChat = async (options: ChatOptions) => {
 
     const coreTools: Tool[] = [
       new ReadFileTool(),
-      new ReadFileWindowTool(),
       new WriteFileTool(),
       new ListDirectoryTool(),
       new RunShellCommandTool(shellSession),
@@ -474,24 +465,10 @@ const startChat = async (options: ChatOptions) => {
       new WebSearchTool(),
       new SearchFilesTool(),
       new FindFilesTool(),
-      new GetFileInfoTool(),
-      new CreateDirectoryTool(),
-      new MoveFileTool(),
-      new DeleteFileTool(),
-      new DiffFilesTool(),
       new EditFileTool(),
       new TodoWriteTool(todoStore),
-      new TodoReadTool(todoStore),
-      new MemoryReadTool(),
       new MemoryWriteTool(),
       new AskUserClarificationTool(clarificationRequest),
-      // Sprint 26: Native git tools
-      new GitStatusTool(),
-      new GitDiffTool(),
-      new GitLogTool(),
-      new GitShowTool(),
-      new GitCommitTool(),
-      new GitStashTool(),
 
       // Sprint 29 → S46: SubagentTool with profiles, session persistence
       // parentSessionId and sessionStore are set later, after SessionStore is created
@@ -506,13 +483,6 @@ const startChat = async (options: ChatOptions) => {
       new LspHoverTool(process.cwd(), lspClientRef),
       new LspDefinitionTool(process.cwd(), lspClientRef),
       new LspReferencesTool(process.cwd(), lspClientRef),
-      // Think tool — structured reasoning scratchpad
-      new ThinkTool(),
-      // Sprint 57: Multi-file batch edit
-      new MultiEditTool(),
-      // Worktree tools — LLM-accessible git worktree isolation
-      new EnterWorktreeTool({ repoRoot: workingDir, worktreeRef: worktreeToolRef }),
-      new ExitWorktreeTool({ repoRoot: workingDir, worktreeRef: worktreeToolRef }),
       // Skill invocation tool
       new InvokeSkillTool(skillsRef),
     ];
@@ -651,7 +621,7 @@ const startChat = async (options: ChatOptions) => {
     try {
       sessionStore = new SessionStore();
       sessionStore.create({ id: sessionId, agentName: 'build' });
-      logger.info(`SQLite session created: ${sessionId}`);
+      logger.info(`Session created: ${sessionId}`);
 
       // S46: Wire sessionStore and parentSessionId to SubagentTool
       const subagentTool = coreTools.find((t) => t.name === 'task_agent') as
@@ -693,6 +663,7 @@ const startChat = async (options: ChatOptions) => {
       aiTools,
       {
         maxSteps: config.get('maxSteps'),
+        streaming: config.get('streaming'),
         llmHooks,
         profile: BUILD_PROFILE,
         sessionStore,
@@ -716,11 +687,12 @@ const startChat = async (options: ChatOptions) => {
       // Try SQLite first
       if (sessionStore) {
         try {
-          const latest = sessionStore.getLatest();
-          if (latest && latest.id !== sessionId) {
+          const latest = sessionStore.getLatest(process.cwd(), sessionId);
+          if (latest) {
             const messages = sessionStore.getMessages(latest.id);
             if (messages.length > 0) {
               agent.loadHistory(messages as any);
+              sessionStore.replaceMessages(sessionId, messages); // so the next -c continues from here
               logger.info(`Resumed session from SQLite: ${latest.id} (${latest.title})`);
               if (!options.print) {
                 console.log(chalk.green(`${figures.tick} Resumed session: ${latest.title}`));
@@ -764,9 +736,7 @@ const startChat = async (options: ChatOptions) => {
 
     if (headlessPrompt) {
       logger.info(`Headless mode: prompt="${headlessPrompt.slice(0, 100)}"`);
-
-      // In headless mode, auto-approve all tools (no TTY for HITL)
-      hitlFns.request = () => Promise.resolve({ confirmed: true });
+      headless = true;
 
       try {
         const response = await agent.chat(headlessPrompt);
@@ -869,6 +839,7 @@ const startChat = async (options: ChatOptions) => {
         return changedFiles;
       },
       cancel: () => {
+        agent.abort();
         pauseGate.resume(); // Unblock any waiting tools
       },
       isPaused: () => pauseGate.isPaused,
@@ -885,7 +856,7 @@ const startChat = async (options: ChatOptions) => {
         hitlFns,
         clarificationFns,
         snapshotManager,
-        showOnboarding: needsOnboarding(),
+        showOnboarding: needsOnboarding(providerName),
         customCommands,
         planModeRef,
         profileRef,
@@ -921,6 +892,10 @@ program
   .option('-c, --continue', 'Continue the most recent session')
   .option('-w, --worktree [name]', 'Run in an isolated git worktree')
   .option('--output-format <format>', 'Output format: text (default) or json', 'text')
+  .option(
+    '--dangerously-skip-permissions',
+    'Run tools without asking for approval; deny rules still apply (use only in a sandbox)',
+  )
   .action(startChat);
 
 const configCmd = program.command('config').description('Manage persistent configuration');
@@ -956,47 +931,6 @@ configCmd
     } else {
       console.log(JSON.stringify(config.store, null, 2));
     }
-  });
-
-// S49: Server mode
-program
-  .command('serve')
-  .description('Start the Pistachio server (REST + SSE API)')
-  .option('--port <port>', 'Port to listen on', '3141')
-  .action(async (opts) => {
-    const port = Number(opts.port);
-    const { SessionStore } = await import('./core/session-store.js');
-    const { PistachioServer } = await import('./server/index.js');
-
-    let sessionStore: SessionStore;
-    try {
-      sessionStore = new SessionStore();
-    } catch (err: unknown) {
-      const msg = err instanceof Error ? err.message : String(err);
-      console.error(chalk.red(`${figures.cross} Failed to open session store: ${msg}`));
-      process.exit(1);
-    }
-
-    const server = new PistachioServer({
-      sessionStore,
-      processMessage: async (_sessionId, content, channel) => {
-        channel.emit('message.text', { text: `Echo: ${content}` });
-        channel.emit('message.done', {});
-        return `Echo: ${content}`;
-      },
-    });
-
-    const handle = server.listen(port);
-    console.log(
-      chalk.green(`${figures.tick} Pistachio server listening on http://localhost:${handle.port}`),
-    );
-    console.log(chalk.dim('  Press Ctrl+C to stop'));
-
-    process.on('SIGINT', () => {
-      handle.close();
-      sessionStore.close();
-      process.exit(0);
-    });
   });
 
 // Default: show help

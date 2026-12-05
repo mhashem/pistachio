@@ -1,5 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import { AgentCoreV2 } from '../agent.js';
+import { ContextOverflowError } from '../errors.js';
+import { LLMStream } from '../llm-stream.js';
 import type { LanguageModel } from 'ai';
 import { jsonSchema, tool } from 'ai';
 import { MockLanguageModelV3, simulateReadableStream } from 'ai/test';
@@ -30,7 +32,9 @@ function createTextModel(responses: string[]): LanguageModel {
       return {
         stream: simulateReadableStream({
           chunks: [
-            { type: 'text-delta' as const, delta: text },
+            { type: 'text-start' as const, id: 't' },
+            { type: 'text-delta' as const, id: 't', delta: text },
+            { type: 'text-end' as const, id: 't' },
             {
               type: 'finish' as const,
               finishReason: { unified: 'stop' as const, raw: undefined },
@@ -81,7 +85,9 @@ function createToolCallingModel(
       return {
         stream: simulateReadableStream({
           chunks: [
-            { type: 'text-delta' as const, delta: finalText },
+            { type: 'text-start' as const, id: 't' },
+            { type: 'text-delta' as const, id: 't', delta: finalText },
+            { type: 'text-end' as const, id: 't' },
             {
               type: 'finish' as const,
               finishReason: { unified: 'stop' as const, raw: undefined },
@@ -150,6 +156,60 @@ describe('AgentCoreV2', () => {
 
     expect(executeFn).toHaveBeenCalled();
     expect(response).toBe('Final answer');
+  });
+
+  it('streamChat surfaces an API error after saving the steps that already ran', async () => {
+    let calls = 0;
+    const usage = { inputTokens: 10, outputTokens: 5 };
+    const model = new MockLanguageModelV3({
+      doStream: async () => {
+        const chunks =
+          ++calls === 1
+            ? [
+                {
+                  type: 'tool-call',
+                  toolCallId: 'c1',
+                  toolName: 'test_tool',
+                  input: '{"arg":"x"}',
+                },
+                { type: 'finish', finishReason: { unified: 'tool-calls', raw: undefined }, usage },
+              ]
+            : [{ type: 'error', error: new Error('Overloaded') }];
+        return { stream: simulateReadableStream({ chunks: chunks as any[] }) } as any;
+      },
+    }) as LanguageModel;
+    const tools = {
+      test_tool: tool({
+        description: 'A test tool',
+        inputSchema: jsonSchema({ type: 'object', properties: { arg: { type: 'string' } } }) as any,
+        execute: async () => 'done',
+      }),
+    };
+    const agent = new AgentCoreV2(model, { name: 'Test' }, [], tools, { streaming: true });
+
+    await expect(
+      (async () => {
+        for await (const chunk of agent.streamChat('go')) void chunk;
+      })(),
+    ).rejects.toThrow('Overloaded');
+    expect(agent.getMessages().map((m) => m.role)).toEqual(['user', 'assistant', 'tool']);
+  });
+
+  it('abort() ends the running turn without an error', async () => {
+    const model = new MockLanguageModelV3({
+      doGenerate: ({ abortSignal }: any) =>
+        new Promise((_, reject) =>
+          abortSignal?.addEventListener('abort', () =>
+            reject(Object.assign(new Error('aborted'), { name: 'AbortError' })),
+          ),
+        ),
+    }) as LanguageModel;
+    const agent = new AgentCoreV2(model, { name: 'Test' }, [], {});
+
+    const pending = agent.chat('long task');
+    setTimeout(() => agent.abort(), 20);
+
+    await expect(pending).resolves.toBe('');
   });
 
   it('should return legacy Message format from getMessages()', async () => {
@@ -268,5 +328,233 @@ describe('AgentCoreV2', () => {
     const syntheticMsg = messages.find((m) => m.content.includes('SYSTEM NOTICE'));
     expect(syntheticMsg).toBeDefined();
     expect(syntheticMsg!.role).toBe('user');
+  });
+});
+
+// ── The agent loop (runTurn) ──────────────────────────────────────────────────
+
+describe('AgentCoreV2 agent loop', () => {
+  const usage = { inputTokens: 10, outputTokens: 5 };
+  const toolCall = (id: string) =>
+    ({
+      content: [{ type: 'tool-call', toolCallId: id, toolName: 'work', input: '{}' }],
+      finishReason: { unified: 'tool-calls', raw: undefined },
+      usage,
+      warnings: [],
+    }) as any;
+  const answer = (text: string) =>
+    ({
+      content: [{ type: 'text', text }],
+      finishReason: { unified: 'stop', raw: undefined },
+      usage,
+      warnings: [],
+    }) as any;
+  const workTool = (execute: () => Promise<string>) => ({
+    work: tool({
+      description: 'does work',
+      inputSchema: jsonSchema({ type: 'object', properties: {} }) as any,
+      execute,
+    }),
+  });
+
+  it('does not replay earlier tool calls when a later step fails', async () => {
+    // A retry around the whole multi-step call used to re-run step 1's tool 3×.
+    let calls = 0;
+    const execute = vi.fn().mockResolvedValue('written');
+    const model = new MockLanguageModelV3({
+      doGenerate: async () => {
+        if (++calls === 1) return toolCall('c1');
+        throw Object.assign(new Error('Headers Timeout Error'), { status: 503 });
+      },
+    }) as LanguageModel;
+    const agent = new AgentCoreV2(model, { name: 'Test' }, [], workTool(execute));
+
+    await expect(agent.chat('go')).rejects.toThrow('Headers Timeout Error');
+    expect(execute).toHaveBeenCalledTimes(1);
+    expect(calls).toBe(2);
+    // The finished step is kept even though the turn failed.
+    expect(agent.getMessages().map((m) => m.role)).toEqual(['user', 'assistant', 'tool']);
+  });
+
+  it("keeps going after a tool step even when the provider reports 'stop' (Ollama)", async () => {
+    let calls = 0;
+    const model = new MockLanguageModelV3({
+      doGenerate: async () =>
+        ++calls === 1
+          ? { ...toolCall('c1'), finishReason: { unified: 'stop', raw: 'stop' } }
+          : answer('15'),
+    }) as LanguageModel;
+    const agent = new AgentCoreV2(
+      model,
+      { name: 'Test' },
+      [],
+      workTool(async () => 'file body'),
+    );
+
+    expect(await agent.chat('what does shippingCost(7.5) return?')).toBe('15');
+    expect(calls).toBe(2);
+  });
+
+  it('pauses at the step cap, reports it, and says why', async () => {
+    let calls = 0;
+    const model = new MockLanguageModelV3({
+      doGenerate: async () => toolCall(`c${++calls}`),
+    }) as LanguageModel;
+    const execute = vi.fn(async () => `result ${Math.random()}`); // differing output: not a loop
+    const agent = new AgentCoreV2(model, { name: 'Test' }, [], workTool(execute), { maxSteps: 3 });
+    const onMaxStepsReached = vi.fn();
+    agent.onMaxStepsReached = onMaxStepsReached;
+
+    const result = await agent.chat('keep working');
+
+    expect(calls).toBe(3);
+    expect(onMaxStepsReached).toHaveBeenCalledOnce();
+    expect(onMaxStepsReached.mock.calls[0][0]).toMatchObject({ stepCount: 3, maxSteps: 3 });
+    expect(result).toMatch(/Stopped after 3 steps: the step limit was reached/);
+    expect(agent.wasLastTurnInterrupted()).toBe(true);
+  });
+
+  it('hands text typed mid-turn to the model before its next step', async () => {
+    const prompts: any[] = [];
+    let agent!: AgentCoreV2;
+    const model = new MockLanguageModelV3({
+      doGenerate: async ({ prompt }: any) => {
+        prompts.push(prompt);
+        return prompts.length === 1 ? toolCall('c1') : answer('done');
+      },
+    }) as LanguageModel;
+    agent = new AgentCoreV2(
+      model,
+      { name: 'Test' },
+      [],
+      workTool(async () => {
+        agent.enqueue('also update the README');
+        return 'ok';
+      }),
+    );
+
+    const result = await agent.chat('fix the bug');
+
+    expect(result).toBe('done');
+    const lastMessage = prompts[1].at(-1);
+    expect(lastMessage.role).toBe('user');
+    expect(JSON.stringify(lastMessage.content)).toContain('also update the README');
+  });
+
+  it('stops quietly when aborted mid-turn and keeps the finished step', async () => {
+    let calls = 0;
+    let agent!: AgentCoreV2;
+    const model = new MockLanguageModelV3({
+      doStream: async () => {
+        if (++calls === 1) {
+          return {
+            stream: simulateReadableStream({
+              chunks: [
+                { type: 'tool-call', toolCallId: 'c1', toolName: 'work', input: '{}' },
+                { type: 'finish', finishReason: { unified: 'tool-calls', raw: undefined }, usage },
+              ] as any[],
+            }),
+          } as any;
+        }
+        agent.abort(); // user presses Esc while step 2 is in flight
+        return {
+          stream: simulateReadableStream({
+            chunks: [
+              { type: 'text-start', id: 't' },
+              { type: 'text-delta', id: 't', delta: 'never shown' },
+              { type: 'finish', finishReason: { unified: 'stop', raw: undefined }, usage },
+            ] as any[],
+            chunkDelayInMs: 20,
+          }),
+        } as any;
+      },
+    }) as LanguageModel;
+    agent = new AgentCoreV2(
+      model,
+      { name: 'Test' },
+      [],
+      workTool(async () => 'ok'),
+      {
+        streaming: true,
+      },
+    );
+
+    let text = '';
+    for await (const chunk of agent.streamChat('go')) text += chunk;
+
+    expect(text).toBe('');
+    expect(agent.wasLastTurnInterrupted()).toBe(true);
+    expect(agent.getMessages().map((m) => m.role)).toEqual(['user', 'assistant', 'tool']);
+  });
+
+  it('checks the context between steps, not only when the turn starts', async () => {
+    let calls = 0;
+    const model = new MockLanguageModelV3({
+      doGenerate: async () => (++calls === 1 ? toolCall('c1') : answer('done')),
+    }) as LanguageModel;
+    let agent!: AgentCoreV2;
+    const usagePct = vi.fn(() => 0.1);
+    agent = new AgentCoreV2(
+      model,
+      { name: 'Test' },
+      [],
+      workTool(async () => {
+        usagePct.mockReturnValue(0.95); // a big tool result fills the window mid-turn
+        return 'big result';
+      }),
+    );
+    vi.spyOn(agent, 'getTokenUsagePct').mockImplementation(usagePct);
+    const compact = vi.spyOn(agent, 'compact').mockResolvedValue('');
+
+    await agent.chat('go');
+
+    expect(compact).toHaveBeenCalledTimes(1);
+  });
+
+  it('sends the history as stored, reasoning parts included', async () => {
+    // A per-request round trip through the legacy message format used to drop these.
+    const prompts: any[] = [];
+    const model = new MockLanguageModelV3({
+      doGenerate: async ({ prompt }: any) => {
+        prompts.push(prompt);
+        if (prompts.length > 1) return answer('done');
+        const step = toolCall('c1');
+        return { ...step, content: [{ type: 'reasoning', text: 'check the file' }, ...step.content] };
+      },
+    }) as LanguageModel;
+    const agent = new AgentCoreV2(model, { name: 'Test' }, [], workTool(async () => 'ok'));
+
+    await agent.chat('go');
+
+    const assistant = prompts[1].find((m: any) => m.role === 'assistant');
+    expect(assistant.content.map((p: any) => p.type)).toEqual(['reasoning', 'tool-call']);
+  });
+
+  it('compacts and retries a step that would overflow, keeping less history the second time', async () => {
+    const agent = new AgentCoreV2(
+      new MockLanguageModelV3({ doGenerate: async () => answer('unused') }) as LanguageModel,
+      { name: 'Test' },
+      [],
+      {},
+    );
+    const compact = vi.spyOn(agent, 'compact').mockResolvedValue('');
+    const generate = vi
+      .spyOn(LLMStream, 'generate')
+      .mockRejectedValueOnce(new ContextOverflowError(200, 100, 'm'))
+      .mockRejectedValueOnce(new ContextOverflowError(150, 100, 'm'))
+      .mockResolvedValueOnce({
+        text: 'fits now',
+        responseMessages: [{ role: 'assistant', content: 'fits now' }],
+        finishReason: 'stop',
+        loopDetected: false,
+        stepCount: 1,
+      } as any);
+
+    expect(await agent.chat('go')).toBe('fits now');
+    expect(compact.mock.calls).toEqual([
+      [undefined, 10],
+      [undefined, 2],
+    ]);
+    generate.mockRestore();
   });
 });

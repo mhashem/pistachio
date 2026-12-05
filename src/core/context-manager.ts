@@ -335,10 +335,11 @@ export class ContextManager {
       sections.push(`# Parent Instructions (${relDir || 'root'})\n${pi.content}`);
     }
 
-    // 3. Project root PISTACHIO.md
-    const projectPath = path.join(workspaceRoot, 'PISTACHIO.md');
-    const projectContent = await this.loadInstructionFile(projectPath, 0);
-    if (projectContent) sections.push(`# Project Instructions\n${projectContent}`);
+    // 3. Project root PISTACHIO.md, and the files other agents read (AGENTS.md, CLAUDE.md)
+    for (const name of ['PISTACHIO.md', 'AGENTS.md', 'CLAUDE.md']) {
+      const content = await this.loadInstructionFile(path.join(workspaceRoot, name), 0);
+      if (content) sections.push(`# Project Instructions (${name})\n${content}`);
+    }
 
     // 4. .agent/PISTACHIO.md
     const agentPath = path.join(workspaceRoot, '.agent', 'PISTACHIO.md');
@@ -366,7 +367,7 @@ export class ContextManager {
         const importPath = path.resolve(path.dirname(filePath), match[1]);
         const imported = await this.loadInstructionFile(importPath, depth + 1);
         if (imported) {
-          content = content.replace(match[0], imported);
+          content = content.replace(match[0], () => imported);
         } else {
           content = content.replace(match[0], `<!-- import not found: ${match[1]} -->`);
         }

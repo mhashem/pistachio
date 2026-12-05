@@ -1,6 +1,6 @@
 {
   "name": "pistachio",
-  "version": "0.3.8",
+  "version": "0.3.9",
   "type": "module",
   "description": "",
   "main": "dist/cli.js",
@@ -8,10 +8,11 @@
     "pistachio": "dist/cli.js"
   },
   "scripts": {
-    "build": "tsc && cp -r src/core/profiles dist/core/profiles && cp -r src/core/templates dist/core/templates && chmod +x dist/cli.js",
+    "build": "tsc && cp -R src/core/profiles src/core/templates dist/core/ && chmod +x dist/cli.js",
     "start": "NODE_EXTRA_CA_CERTS=./ca-cert.pem node dist/cli.js chat",
     "test": "vitest run src",
     "smoke": "node smoke-test.mjs",
+    "eval": "node evals/run.mjs",
     "lint": "eslint 'src/**/*.ts'",
     "format": "prettier --write 'src/**/*.ts'"
   },
@@ -38,7 +39,6 @@
     "@ai-sdk/anthropic": "^3.0.45",
     "@ai-sdk/google-vertex": "^4.0.61",
     "@ai-sdk/openai": "^3.0.30",
-    "@hono/node-server": "^1.19.9",
     "@inkjs/ui": "^2.0.0",
     "ai": "^6.0.92",
     "chalk": "^5.6.2",
@@ -48,7 +48,6 @@
     "dotenv": "^17.3.1",
     "figures": "^6.1.0",
     "google-auth-library": "^10.5.0",
-    "hono": "^4.12.2",
     "ignore": "^7.0.5",
     "ink": "^6.8.0",
     "js-tiktoken": "^1.0.21",

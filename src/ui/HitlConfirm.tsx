@@ -17,6 +17,14 @@ const OPTIONS = [
   { label: 'No',                              value: 'no'        as const },
 ];
 
+/** "Always" covers one shell command or fetched host (PermissionManager.addSessionAllow), any other tool entirely. */
+export const alwaysLabel = (toolName?: string) =>
+  toolName === 'run_shell_command'
+    ? 'Yes, always for this command'
+    : toolName === 'web_fetch'
+      ? 'Yes, always for this domain'
+      : 'Yes, always for this tool';
+
 interface HitlConfirmProps {
   toolName: string;
   message?: string;
@@ -29,7 +37,7 @@ interface HitlConfirmProps {
 /**
  * Bordered approval dialog with 4 numbered options:
  *   1. Yes
- *   2. Yes, always for this tool
+ *   2. Yes, always for this tool (shell: this command)
  *   3. Yes, allow all tools this session
  *   4. No
  *
@@ -84,7 +92,9 @@ export const HitlConfirm: React.FC<HitlConfirmProps> = ({ toolName, message, dif
           <Text color={i === selected ? theme.colors.warning : undefined}>
             {i === selected ? '› ' : '  '}
           </Text>
-          <Text bold={i === selected}>{`${i + 1}. ${opt.label}`}</Text>
+          <Text bold={i === selected}>
+            {`${i + 1}. ${opt.value === 'allow_tool' ? alwaysLabel(toolName) : opt.label}`}
+          </Text>
         </Box>
       ))}
       <Text>{''}</Text>

@@ -40,7 +40,6 @@ export interface CommandContext {
   providerName: string;
   modelName?: string;
   envVarCount: number;
-  isStreaming: boolean;
   turnCounter: React.MutableRefObject<number>;
   ctrlCCount: React.MutableRefObject<number>;
   branchPoints: React.MutableRefObject<Map<string, { messages: any[]; history: HistoryEntry[] }>>;
@@ -78,7 +77,6 @@ const helpHandler: CommandHandler = (_args, ctx) => {
         `  ${chalk.green('/plan')}      Toggle plan mode (read-only)`,
         `  ${chalk.green('/redo')}      Redo previously undone file changes`,
         `  ${chalk.green('/restore')}   Restore workspace to a git checkpoint`,
-        `  ${chalk.green('/resume')}    Load a previously exported session`,
         `  ${chalk.green('/rewind')}    List snapshots or rewind to a checkpoint`,
         `  ${chalk.green('/settings')}  Change provider, model, or preferences`,
         `  ${chalk.green('/skill')}     Invoke a skill (/skill <name> [args])`,
@@ -1021,10 +1019,10 @@ const commitHandler: CommandHandler = async (_args, ctx) => {
     const response = await ctx.agent.chat(
       '[SYSTEM COMMAND — /commit]\n' +
         'The user wants to commit their current changes. Follow these steps:\n' +
-        '1. Run git_status to see what changed\n' +
-        '2. Run git_diff to see the actual changes\n' +
+        '1. Run `git status` to see what changed\n' +
+        '2. Run `git diff` (and `git diff --staged`) to see the actual changes\n' +
         '3. Based on the diff, generate a concise commit message (imperative mood, max 72 chars for subject line)\n' +
-        '4. Run git_commit with that message\n' +
+        '4. Stage the changed files and run `git commit -m "<message>"`\n' +
         '5. Report the result to the user\n' +
         'If there are no changes to commit, tell the user.',
     );
@@ -1318,18 +1316,12 @@ async function runAgentTurn(
   const startTime = Date.now();
   let fullResponse = '';
   try {
-    if (ctx.state.planMode) {
-      fullResponse = await ctx.agent.chat(
-        `[PLAN MODE — read-only exploration, do NOT modify files]\n${prompt}`,
-      );
-    } else if (ctx.isStreaming) {
-      const stream = ctx.agent.streamChat(prompt);
-      for await (const chunk of stream) {
-        fullResponse += chunk;
-        ctx.dispatch({ type: 'STREAM_CHUNK', chunk });
-      }
-    } else {
-      fullResponse = await ctx.agent.chat(prompt);
+    const input = ctx.state.planMode
+      ? `[PLAN MODE — read-only exploration, do NOT modify files]\n${prompt}`
+      : prompt;
+    for await (const chunk of ctx.agent.streamChat(input)) {
+      fullResponse += chunk;
+      ctx.dispatch({ type: 'STREAM_CHUNK', chunk });
     }
   } catch (error: unknown) {
     logError(error, 'Chat');

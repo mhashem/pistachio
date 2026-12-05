@@ -103,5 +103,5 @@ export async function loadCustomCommands(workspaceRoot?: string): Promise<Custom
  * Replaces `$ARGUMENTS` with the provided text.
  */
 export function expandCommandTemplate(template: string, args: string): string {
-  return template.replace(/\$ARGUMENTS/g, args || '');
+  return template.replace(/\$ARGUMENTS/g, () => args || '');
 }

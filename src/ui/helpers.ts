@@ -128,7 +128,7 @@ export const expandMentions = async (
     try {
       const content = await fetchUrl(url);
       const block = `Content of <${url}>:\n\`\`\`\n${content}\n\`\`\``;
-      expanded = expanded.replace(match[0], block);
+      expanded = expanded.replace(match[0], () => block);
       const wasTruncated = content.includes('[Truncated at');
       loaded.push(url + (wasTruncated ? ' (truncated)' : ''));
     } catch {
@@ -181,7 +181,8 @@ export const expandMentions = async (
 
       const extStr = ext.slice(1); // remove the dot
       const block = `\`${relative}\`:\n\`\`\`${extStr}\n${content}\n\`\`\``;
-      expanded = expanded.replace(match[0], block);
+      // Function replacer: file content containing $& or $$ must be inserted verbatim
+      expanded = expanded.replace(match[0], () => block);
       loaded.push(relative + (wasTruncated ? ' (truncated)' : ''));
     } catch {
       // file not found — leave as-is

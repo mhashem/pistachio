@@ -6,13 +6,7 @@ import type { ToolMiddleware } from './middleware.js';
 import { detectDestructivePatternsChainAware } from '../../sandbox/destructive-patterns.js';
 import { logger } from '../../core/logger.js';
 
-const SNAPSHOT_TOOLS = new Set([
-  'write_file',
-  'delete_file',
-  'move_file',
-  'edit_file',
-  'multi_edit',
-]);
+const SNAPSHOT_TOOLS = new Set(['write_file', 'edit_file']);
 
 export const snapshotMiddleware: ToolMiddleware = async (ctx, next) => {
   const { tool, args, snapshotManager, destructivePatterns } = ctx;
@@ -20,7 +14,7 @@ export const snapshotMiddleware: ToolMiddleware = async (ctx, next) => {
   // Snapshot capture before destructive tools
   if (snapshotManager && SNAPSHOT_TOOLS.has(tool.name)) {
     try {
-      const capturedPath = tool.name === 'move_file' ? args.source : args.path;
+      const capturedPath = args.path;
       await snapshotManager.capture(capturedPath);
 
       ctx.emitFeedback?.({

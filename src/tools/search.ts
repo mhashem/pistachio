@@ -2,6 +2,7 @@ import * as fs from 'fs/promises';
 import * as path from 'path';
 import ignore from 'ignore';
 import { Tool } from '../types/tools.js';
+import { globToRegExp as makeGlob } from '../core/file-utils.js';
 
 const MAX_SEARCH_RESULTS = 100;
 const MAX_LINE_LENGTH = 300;
@@ -19,17 +20,6 @@ const SEARCH_IGNORE = [
 // ---------------------------------------------------------------------------
 // Shared helpers
 // ---------------------------------------------------------------------------
-
-/** Simpler, cleaner glob-to-regex used throughout. */
-function makeGlob(pattern: string): RegExp {
-  const escaped = pattern
-    .replace(/[.+^${}()|[\]\\]/g, '\\$&')
-    .replace(/\*\*/g, '\u0000') // placeholder for **
-    .replace(/\*/g, '[^/]*')
-    .replace(/\?/g, '[^/]')
-    .replace(/\u0000/g, '.*'); // restore **
-  return new RegExp(`^${escaped}$`);
-}
 
 async function loadIgnore(root: string): Promise<ReturnType<typeof ignore>> {
   const ig = ignore();
