@@ -8,7 +8,7 @@
 //   PISTACHIO_CLI=/other/build/cli.js node evals/run.mjs      (compare two builds)
 //   EVAL_ONLY=rename node evals/run.mjs                        (tasks whose name matches)
 //
-// Tasks edit files and run `npm test` in their directory (allowed by the permissions below),
+// Tasks run with --yolo: the model edits files and runs commands in its temp directory,
 // so the model's code runs on this machine.
 import { execFileSync, spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
@@ -20,9 +20,6 @@ const CLI = resolve(
   process.env.PISTACHIO_CLI ?? join(dirname(fileURLToPath(import.meta.url)), '../dist/cli.js'),
 );
 const cliArgs = process.argv.slice(2); // e.g. --provider ollama
-
-// What a user would allow for this kind of work; everything else is denied (headless).
-const PERMISSIONS = { allow: ['Edit', 'Write', 'Bash(npm test:*)', 'Bash(node --test:*)'] };
 
 const PRICING_TS = `// Pricing rules for the storefront checkout.
 import { roundToCents } from './money';
@@ -136,7 +133,6 @@ function commitAll(dir, message) {
   const git = (...args) => execFileSync('git', args, { cwd: dir, stdio: 'ignore' });
   if (!existsSync(join(dir, '.git'))) {
     git('init', '-q');
-    writeFileSync(join(dir, '.git/info/exclude'), '.agent/\n'); // the CLI's own logs
   }
   git('add', '-A');
   git('-c', 'user.name=eval', '-c', 'user.email=eval@example.com', 'commit', '-qm', message);
@@ -145,7 +141,11 @@ function commitAll(dir, message) {
 let failed = 0;
 const selected = tasks.filter((t) => !process.env.EVAL_ONLY || t.name.includes(process.env.EVAL_ONLY));
 for (const task of selected) {
-  const dir = mkdtempSync(join(tmpdir(), 'pistachio-eval-'));
+  // The project sits alone in its own folder: models sometimes search `..`, and must not find
+  // other runs.
+  const root = mkdtempSync(join(tmpdir(), 'pistachio-eval-'));
+  const dir = join(root, 'project');
+  mkdirSync(dir);
   writeFiles(dir, task.files);
   if (task.commits) {
     commitAll(dir, 'Initial commit');
@@ -154,23 +154,18 @@ for (const task of selected) {
       commitAll(dir, c.message);
     }
   }
-  writeFiles(dir, { '.agent/permissions.json': JSON.stringify(PERMISSIONS) });
-
   const started = Date.now();
-  const run = spawnSync(process.execPath, [CLI, 'chat', ...cliArgs, '-p', task.prompt], {
+  const run = spawnSync(process.execPath, [CLI, ...cliArgs, '--yolo', '-p', task.prompt], {
     cwd: dir,
+    env: { ...process.env, PISTACHIO_HOME: join(root, '.eval') },
     encoding: 'utf8',
     timeout: 600_000,
   });
-  writeFileSync(join(dir, '.agent/eval-output.txt'), `${run.stdout}\n--- stderr ---\n${run.stderr}`);
+  mkdirSync(join(root, '.eval'), { recursive: true });
+  writeFileSync(join(root, '.eval/output.txt'), `${run.stdout}\n--- stderr ---\n${run.stderr}`);
   const ok = run.status === 0 && task.pass(run.stdout, dir);
   if (!ok) failed++;
-  let toolCalls = '?';
-  try {
-    toolCalls = read(dir, '.agent/logs/debug.log').split('\n').filter((l) => l.includes('[Tool] ') && l.includes(' — args: ')).length;
-  } catch {
-    // no log
-  }
+  const toolCalls = (run.stderr ?? '').split('\n').filter((l) => l.includes('● ')).length;
   const secs = Math.round((Date.now() - started) / 1000);
   console.log(`${ok ? 'PASS' : 'FAIL'}  ${task.name}  (${secs}s, ${toolCalls} tool calls)`);
   if (!ok) {

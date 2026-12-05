@@ -1,8 +1,0 @@
-{
-  "name": "build",
-  "description": "Default agent — broad permissions to read, write, execute, and modify the codebase.",
-  "toolRules": [],
-  "defaultToolAccess": "allow",
-  "maxSteps": 100,
-  "canSpawnSubagents": true
-}
