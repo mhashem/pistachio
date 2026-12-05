@@ -9,6 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [0.4.0] - 2026-12-06
 
+Pre-release. Pistachio is versioned as 0.x until 1.0: the minor number counts the real development cycles (February build-out, March 3.6 work, the September and October cleanup, this rewrite). This release was first tagged `v0.4.0` and renumbered the same day. Earlier entries keep the numbers they shipped with.
+
 A rewrite in the style of [Pi](https://github.com/badlogic/pi-mono): a few tools the model already knows, a short prompt, and no orchestration. The source went from about 19,000 lines in 150 files to about 1,150 lines in 7 (`src/{cli,agent,tools,providers,session,prompt,version}.ts`). Verified with `npm test` (17 tests) and `npm run eval`: 4/4 twice on `gemini-3.8-flash` (about 40k tokens per round) and 4/4 twice on local `gpt-oss:20b`.
 
 ### Added
@@ -20,6 +22,7 @@ A rewrite in the style of [Pi](https://github.com/badlogic/pi-mono): a few tools
 - When an `edit` doesn't match, the error shows the closest line in the file. Weaker models otherwise re-send the same wrong `old_string`.
 - When Ollama rejects a malformed tool call (`error parsing tool call`), the model is told and retries instead of the turn ending.
 - `pistachio config unset <key>`.
+- A landing page in `docs/index.html`, ready for GitHub Pages: light pistachio colours, works on phones.
 
 ### Changed
 - **Breaking:** four tools, `read`, `write`, `edit` and `bash`, replace 18. Search, git, directory listing and web access go through `bash`. The `edit` parameters are `path`, `old_string` and `new_string`. The `bash` `timeout` is in milliseconds (default 120000, max 600000).
@@ -373,5 +376,5 @@ The "Ponytail" architectural refactor (commits 4f02a2e to 58cf40c; the package v
 - **Context Manager (`context-manager.ts`)**: Deprecating custom `.gitignore` parsing and manual repo mapping in favor of standard CLI tools (e.g., `fd` or `tree`) and lightweight `fs` utilities.
 - **Agent Orchestration**: Removing rigidly enforced "Assess -> Route -> Plan -> Implement" state machines to allow the AI SDK's native ReAct loop to operate more efficiently without artificial constraints.
 
-[Unreleased]: https://github.com/mhashem/pistachio/compare/v4.0.0...HEAD
-[0.4.0]: https://github.com/mhashem/pistachio/releases/tag/v4.0.0
+[Unreleased]: https://github.com/mhashem/pistachio/compare/v0.4.0...HEAD
+[0.4.0]: https://github.com/mhashem/pistachio/releases/tag/v0.4.0
