@@ -1,3 +1,5 @@
+<p align="center"><img src="docs/logo.svg" width="112" alt="Pistachio logo: a cracked pistachio with a terminal prompt on the kernel"></p>
+
 # Pistachio
 
 A small coding agent for the terminal. It has four tools (`read`, `write`, `edit` and `bash`), a short system prompt, and sessions saved as plain JSONL. It runs on Claude, OpenAI, Gemini (Vertex AI with OAuth2) or a local Ollama model.
