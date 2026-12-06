@@ -1,15 +1,39 @@
 <p align="center"><img src="docs/logo.svg" width="112" alt="Pistachio logo: a cracked pistachio with a terminal prompt on the kernel"></p>
 
-# Pistachio
+<h1 align="center">Pistachio</h1>
 
-A small coding agent for the terminal. It has four tools (`read`, `write`, `edit` and `bash`), a short system prompt, and sessions saved as plain JSONL. It runs on Claude, OpenAI, Gemini (Vertex AI with OAuth2) or a local Ollama model.
+<p align="center">
+  A small coding agent for the terminal.<br>
+  <a href="https://github.com/mhashem/pistachio/actions/workflows/ci.yml"><img src="https://github.com/mhashem/pistachio/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-ISC-blue.svg" alt="License: ISC"></a>
+  <img src="https://img.shields.io/badge/status-pre--release-orange.svg" alt="Status: pre-release">
+</p>
+
+Pistachio has four tools (`read`, `write`, `edit` and `bash`), a short system prompt, and sessions saved as plain JSONL. It runs on Claude, OpenAI, Gemini (Developer API, or Vertex AI with OAuth2) or a local Ollama model. The whole agent is about 1,200 lines in seven files.
+
+> **Status:** pre-release (0.x). It works and is tested, but expect rough edges and breaking changes. Treat it as a learning project as much as a tool.
+
+## Why it's small
+
+Pistachio started as a much bigger harness: sub-agents, orchestration, plan modes, MCP, LSP, about 19,000 lines. It never got good at its actual job, because the features kept hiding the bugs. This version, inspired by [Pi](https://github.com/badlogic/pi-mono), starts from the other end. It gives the model a few tools it already knows how to use and stays out of the way. New features have to earn their place with an eval.
+
+## Quick start
+
+Requires Node.js 20 or later.
 
 ```
+git clone https://github.com/mhashem/pistachio.git
+cd pistachio
 npm install && npm run build
-node dist/cli.js                      # interactive
-node dist/cli.js -p "why does npm test fail?"
-git diff | node dist/cli.js -p "review this"
+npm link                              # optional: puts `pistachio` on your PATH
+
+export ANTHROPIC_API_KEY=...          # or OPENAI_API_KEY, GEMINI_API_KEY, or a local Ollama
+pistachio --provider claude           # interactive
+pistachio -p "why does npm test fail?"
+git diff | pistachio -p "review this"
 ```
+
+Without `npm link`, run `node dist/cli.js` in place of `pistachio`.
 
 ## Options
 
@@ -33,7 +57,7 @@ Settings are stored with `pistachio config set <key> <value>` (`config list` sho
 
 The agent reads instructions from `~/.pistachio/AGENTS.md`, and from `AGENTS.md` or `CLAUDE.md` in every directory from `/` down to the working directory. Sessions are stored in `~/.pistachio/sessions/<directory>/`.
 
-## Code
+## How it works
 
 | File | Role |
 |---|---|
@@ -45,3 +69,23 @@ The agent reads instructions from `~/.pistachio/AGENTS.md`, and from `AGENTS.md`
 | `src/prompt.ts` | system prompt and context files |
 
 `npm test` runs the unit tests. `npm run eval` runs four real tasks through the built CLI; for example, `OLLAMA_MODEL=qwen3-coder:30b npm run eval -- --provider ollama`.
+
+## Contributing
+
+Contributions are welcome: bug reports, fixes, docs, new provider quirks, and honest criticism.
+
+- **Open an issue first** for anything bigger than a small fix, so we can agree on the approach before you write code.
+- **Keep it small.** Pistachio's main feature is how little there is. A change that adds a tool, a flag or a dependency needs a good reason, ideally an eval that fails without it.
+- **Before opening a PR**, run:
+  ```
+  npm run lint
+  npx prettier --check 'src/**/*.ts'
+  npm run build && npm test
+  ```
+  If you changed the agent loop, the prompt or a provider, also run `npm run eval` against at least one model and paste the result in the PR.
+- **Write one PR per change** with a clear description of what changed and why. Add a line under `[Unreleased]` in [CHANGELOG.md](CHANGELOG.md).
+- **Never commit secrets.** Keys go in `.env` (gitignored) or `pistachio config set`.
+
+## License
+
+[ISC](LICENSE) © 2026 Mahmoud Hachem

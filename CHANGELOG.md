@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+- README: quick start, project status, a contributing guide and the license.
+- `package.json`: author, repository, homepage, keywords, and `engines.node >=20`.
+
 ## [0.4.0] - 2026-12-06
 
 Pre-release. Pistachio is versioned as 0.x until 1.0: the minor number counts the real development cycles: 0.1 the early-February build-out, 0.2 the late-February feature sprints, 0.3 the March to October work, 0.4 this rewrite. Earlier releases first shipped as 0.2.x to 4.0.0 and were renumbered into this scheme.

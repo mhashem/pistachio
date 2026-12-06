@@ -15,8 +15,18 @@
     "lint": "eslint 'src/**/*.ts'",
     "format": "prettier --write 'src/**/*.ts'"
   },
-  "keywords": [],
-  "author": "",
+  "keywords": [
+    "ai",
+    "coding-agent",
+    "cli",
+    "llm",
+    "agent",
+    "claude",
+    "openai",
+    "gemini",
+    "ollama"
+  ],
+  "author": "Mahmoud Hachem",
   "license": "ISC",
   "devDependencies": {
     "@types/node": "^25.2.3",
@@ -43,5 +53,16 @@
   },
   "files": [
     "dist"
-  ]
+  ],
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/mhashem/pistachio.git"
+  },
+  "homepage": "https://mhashem.github.io/pistachio/",
+  "bugs": {
+    "url": "https://github.com/mhashem/pistachio/issues"
+  },
+  "engines": {
+    "node": ">=20"
+  }
 }
