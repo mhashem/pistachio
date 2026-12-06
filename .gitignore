@@ -53,7 +53,7 @@ gha-creds-*.json
 # Log files
 patch_output.log
 pistachio-debug.log
-.agent/logs/
+.agent/
 
 .genkit
 .pistachio-clipboard/
