@@ -62,7 +62,7 @@ Theme: the harness must hand the model faithful tool results and never corrupt o
 The last part halves the tool list and fixes what the evals showed local models tripping on.
 
 ### Fixed
-- **Reads returned a stub instead of the file.** Since ac2e50d (v0.3.7) every `read_file`,
+- **Reads returned a stub instead of the file.** Since f034241 (v0.3.7) every `read_file`,
   `read_file_window`, `find_files` and `list_directory` result over 500 chars was replaced by
   `[Summary: Read file — N lines … Use read_file again to see full content.]`, so models invented
   file contents. Tools now return the real output; only the existing head/tail truncation above
@@ -362,7 +362,7 @@ Related changes:
 
 ## [0.3.8] - 2026-09-20
 
-The "Ponytail" architectural refactor (commits 2021be8 to b972457; the package version stayed 0.3.8).
+The "Ponytail" architectural refactor (commits 8267c4d to a395b49; the package version stayed 0.3.8).
 
 ### Removed (Executed in PR #16)
 - **Circuit Breaker (`circuit-breaker.ts`)**: Removed the microservice-style closed/half-open/open state machine in favor of standard AI SDK retries and fast failures.
